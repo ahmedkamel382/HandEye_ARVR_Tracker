@@ -22,7 +22,7 @@ namespace osi::app {
 
 struct TrayOptions {
     bool dry_run = false;      // log mouse events instead of sending them
-    bool start_active = false; // overrides [app] start_active
+    bool start_active = false; // --active / --start-active: the only way to start active
     std::filesystem::path settings_path;
     std::filesystem::path log_path;
     std::optional<WizardKind> calibrate_on_start;
@@ -71,6 +71,7 @@ private:
     // UI thread.
     void show_menu();
     void on_command(UINT id);
+    void apply_startup_activation();
     void set_active(bool active, const char* reason);
     void refresh_status();
     void check_stale_input();

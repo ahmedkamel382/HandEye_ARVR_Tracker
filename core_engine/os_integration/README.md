@@ -35,7 +35,7 @@ filters when the tray's Smoothing menu changes (`TrayOptions::on_settings_change
 | `app/` | `handeye_tray.exe`: system-tray app, settings, and calibration wizard. |
 | `capi/` | `os_integration_capi.dll`: a plain-C interface to `OsController` (used by the tester). |
 | `tester/` | **HandEye Tester**: `HandEyeTester.exe` + a test-bench UI for every part of the system. |
-| `tests/` | 128 library and tray tests, 10 C-interface tests and a latency benchmark (no GoogleTest needed). |
+| `tests/` | 130 library and tray tests, 10 C-interface tests and a latency benchmark (no GoogleTest needed). |
 
 ### Library files
 
@@ -164,7 +164,7 @@ available.
 
 | Risk | Protection |
 | --- | --- |
-| The program takes over the mouse unexpectedly | It starts **paused** (unless started with `--active`, `--start-active` or `start_active = true`). Only Ctrl+Alt+P, the tray menu or the tester's Activate/Space switch control on. Gestures (eye closure, a fist set to pause) can pause it but never resume it, also after settings reloads, display changes, tracking loss and inhibition. |
+| The program takes over the mouse unexpectedly | It starts **paused** unless the command line asks for control (`handeye_tray --active`, `core_engine --start-active`). A saved `start_active = true` in `os_integration.ini` is ignored and logged, so a settings file can never switch the mouse on by itself. Only Ctrl+Alt+P, the tray menu or the tester's Activate/Space switch control on. Gestures (eye closure, a fist set to pause) can pause it but never resume it, also after settings reloads, display changes, tracking loss and inhibition. |
 | A cursor move is refused | It is not counted as sent. The target stays owed, also if tracking is lost: it is retried, and no press or click is sent until Windows accepts it. A drop waits up to 0.3 s for its move, then releases where the cursor is; a move that stays refused can never keep the button down longer. Pause, Esc, inhibit, stale input, Stop and exit release at once, without the wait. |
 | The tester changes mode or output | It releases held buttons before loading anything, keeps retrying refused releases (camera mode included) and releases after 0.5 s without camera frames. A watchdog thread does this, and handles Esc and Stop, even while a camera read is blocked. |
 | A saved Activate turns the real mouse on | The tester accepts Activate only for the configuration that is already running; Start, Stop and any option change cancel it. |
@@ -256,7 +256,7 @@ Warnings (`/W4 /permissive-`) apply only to Engineer 5 targets.
 | Check | Result |
 | --- | --- |
 | Debug and Release builds, MSVC 19.44 `/W4 /permissive-` | 0 warnings |
-| `os_integration_tests` | 128 / 128 passed |
+| `os_integration_tests` | 130 / 130 passed |
 | `os_integration_capi_tests` | 10 / 10 passed |
 | Tester logic (`pytest core_engine/os_integration/tester/tests`) | 179 / 179 passed |
 | `os_integration_benchmark` (Release, 1M frames) | 66 ns per frame p50 |

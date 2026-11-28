@@ -255,9 +255,7 @@ bool TrayApp::initialize() {
         }
     }
 
-    if (options_.start_active || settings_.app.start_active) {
-        set_active(true, "startup");
-    }
+    apply_startup_activation();
     SetTimer(hwnd_, kStatusTimer, 250, nullptr);
     refresh_status();
     if (options_.calibrate_on_start) {
@@ -649,6 +647,25 @@ void TrayApp::notify(const std::wstring& title, const std::wstring& text, bool w
     copy_text(data.szInfoTitle, std::size(data.szInfoTitle), title);
     copy_text(data.szInfo, std::size(data.szInfo), text);
     Shell_NotifyIconW(NIM_MODIFY, &data);
+}
+
+// Policy Decision 1: control starts PAUSED on every normal start. Only an
+// explicit command-line opt-in (handeye_tray --active, core_engine
+// --start-active) starts it active. A saved [app] start_active = true is
+// ignored, so a settings file can never switch the mouse on by itself.
+void TrayApp::apply_startup_activation() {
+    bool saved_start_active = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        saved_start_active = settings_.app.start_active;
+    }
+    if (saved_start_active && !options_.start_active) {
+        AppLog::warn("settings: start_active = true is ignored; control starts paused "
+                     "(start with --active or --start-active to start active)");
+    }
+    if (options_.start_active) {
+        set_active(true, "startup, command line");
+    }
 }
 
 void TrayApp::set_active(bool active, const char* reason) {

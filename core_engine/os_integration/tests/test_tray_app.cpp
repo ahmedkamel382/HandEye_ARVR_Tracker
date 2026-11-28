@@ -46,6 +46,8 @@ struct TrayAppTestAccess {
         app_.change_settings([](Settings& s) { apply_smoothing_preset(s, SmoothingPreset::Smooth); }, "smoothing");
     }
     void reload() { app_.reload_settings(); }
+    void startup() { app_.apply_startup_activation(); }
+    bool saved_start_active() const { return app_.settings_.app.start_active; }
     double wink() const { return app_.settings_.gestures.wink_onset_seconds; }
     bool event_posted() const { return app_.release_event_posted_.load(); }
     bool active() { return app_.controller_->active(); }
@@ -241,6 +243,66 @@ void eye_closure_never_resumes_the_tray() {
         access.eyes(EyeState::Neutral, 10);
     }
     require(!access.active(), "eye closure resumed the tray");
+}
+
+// Policy Decision 1: a saved start_active = true never starts control, with
+// real output or in a dry run, in a current or a version 1 file.
+void saved_start_active_never_starts_control() {
+    test_log();
+    const auto path = settings_test_file("start_active");
+    Settings saved;
+    saved.app.start_active = true;
+    const std::string current = serialize_settings(saved);
+    const std::string version1 = "[app]\nstart_active = true\n";
+    for (const std::string& text : {current, version1}) {
+        for (const bool dry_run : {false, true}) {
+            write_text_file(path, text);
+            TrayOptions options;
+            options.dry_run = dry_run;
+            TrayApp app(GetModuleHandleW(nullptr), options);
+            TrayAppTestAccess access(app);
+            access.pause(); // as a freshly built controller
+            access.use_settings_file(path);
+            require(access.saved_start_active(), "setup: start_active = true was not loaded");
+            const std::size_t before = log_text().size();
+            access.startup();
+            const std::string logged = log_text().substr(before);
+            require(!access.active(), "a saved start_active = true started control");
+            require(logged.find("start_active = true is ignored") != std::string::npos,
+                    "the ignored setting was not logged: " + logged);
+            access.frames(HandGesture::Pinch, 8);
+            access.frames(HandGesture::Neutral, 4);
+            require(access.sink->events.empty(), "input was sent after startup");
+            require(read_text_file(path) == text, "startup rewrote the settings file");
+        }
+    }
+    remove_with_backup(path);
+}
+
+// The explicit command-line opt-in (--active / --start-active) still works,
+// whatever the file says; without it, control stays paused.
+void only_the_command_line_starts_control() {
+    test_log();
+    const auto path = settings_test_file("start_cli");
+    for (const bool command_line : {false, true}) {
+        for (const bool saved_value : {false, true}) {
+            Settings saved;
+            saved.app.start_active = saved_value;
+            write_text_file(path, serialize_settings(saved));
+            TrayOptions options;
+            options.start_active = command_line;
+            TrayApp app(GetModuleHandleW(nullptr), options);
+            TrayAppTestAccess access(app);
+            access.pause();
+            access.use_settings_file(path);
+            access.startup();
+            require(access.active() == command_line,
+                    std::string("command line ") + (command_line ? "on" : "off") + ", saved " +
+                        (saved_value ? "true" : "false") + ": control " +
+                        (access.active() ? "started" : "stayed paused"));
+        }
+    }
+    remove_with_backup(path);
 }
 
 } // namespace osi_tray_tests

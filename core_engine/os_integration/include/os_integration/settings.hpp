@@ -47,7 +47,7 @@ struct StabilizationSettings {
 
 struct AppSettings {
     int settings_version = kSettingsVersion; // the meaning of the saved values; always written as the current one
-    bool start_active = false; // tray app starts paused until the user enables it
+    bool start_active = false; // kept for old files; ignored at startup (only --active / --start-active)
     double physical_mouse_yield_seconds = 1.5;
     double stale_input_seconds = 0.5; // release buttons when frames stop arriving
 };

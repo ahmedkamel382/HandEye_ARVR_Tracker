@@ -34,6 +34,8 @@ void menu_change_keeps_external_edits();
 void invalid_file_is_never_overwritten();
 void invalid_reload_keeps_running_settings();
 void eye_closure_never_resumes_the_tray();
+void saved_start_active_never_starts_control();
+void only_the_command_line_starts_control();
 } // namespace osi_tray_tests
 #endif
 
@@ -1777,6 +1779,9 @@ int main() {
     run_test("tray_invalid_file_is_never_overwritten", osi_tray_tests::invalid_file_is_never_overwritten);
     run_test("tray_invalid_reload_keeps_running_settings", osi_tray_tests::invalid_reload_keeps_running_settings);
     run_test("tray_eye_closure_never_resumes", osi_tray_tests::eye_closure_never_resumes_the_tray);
+    run_test("tray_saved_start_active_never_starts_control",
+             osi_tray_tests::saved_start_active_never_starts_control);
+    run_test("tray_only_the_command_line_starts_control", osi_tray_tests::only_the_command_line_starts_control);
 #endif
 
     // ================================================================ settings written before the gaze Y-sign fix

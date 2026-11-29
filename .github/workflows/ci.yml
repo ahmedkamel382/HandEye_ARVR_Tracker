@@ -304,8 +304,10 @@ jobs:
             }
             Write-Host "Running negative check for invalid --blink-mode ..."
             .\build\core_engine.exe --check --blink-mode invalid --video $tmpAvi
-            if ($LASTEXITCODE -eq 0) { throw "core_engine accepted invalid --blink-mode value (expected non-zero exit)" }
-            Write-Host "Invalid --blink-mode correctly rejected with exit code $LASTEXITCODE."
+            $negExit = $LASTEXITCODE
+            $global:LASTEXITCODE = 0
+            if ($negExit -eq 0) { throw "core_engine accepted invalid --blink-mode value (expected non-zero exit)" }
+            Write-Host "Invalid --blink-mode correctly rejected with exit code $negExit."
           } finally {
             Remove-Item -Force $tmpAvi -ErrorAction SilentlyContinue
           }

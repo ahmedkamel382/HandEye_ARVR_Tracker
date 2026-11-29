@@ -34,6 +34,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cmath>
 #include <chrono>
 #include <csignal>
 #include <cstdio>
@@ -122,6 +123,7 @@ struct Config {
     bool        use_hand = true;
     int         hand_roi = 0;               // 0 = off. N = feed the hand model an NxN crop (experimental)
     bool        preview = false;            // debug window drawn by the AI thread
+    std::string target_zone;                // optional preview overlay: left | center | right (empty = none)
     std::string ai_root = core::paths::kAiPipelineDir;
     std::string site    = core::paths::kPySiteDir;
     std::string gaze_models;                // folder with gesture_model.dll, gaze_pitch.dll, gaze_yaw.dll (default <ai-root>/gaze_intent/models)
@@ -135,6 +137,8 @@ struct Config {
     std::string filter  = "auto";           // auto | dsp (Eng 4) | builtin
     std::vector<double> hand_filter, gaze_filter;   // optional "min_cutoff,beta,d_cutoff" overrides (Hz, -, Hz)
     std::string gaze_diag_log;                      // optional per-frame gaze diagnostic CSV (--gaze-diag-log FILE.csv)
+    std::string blink_diag_log;                     // optional per-frame blink diagnostic CSV (--blink-diag-log FILE.csv)
+    std::string blink_mode = "hybrid";              // hybrid | legacy (default hybrid; legacy uses gesture_model.dll)
     std::string dsp_record_dir;             // opt-in numerical diagnostics; empty = no recorder
     core::HandParams   hand;
 };
@@ -341,8 +345,47 @@ void captureThread(cv::VideoCapture& cap, Pipeline& P, bool paced, double fps) {
 }
 
 // -------------------------------------------------------------- AI thread ---
-void drawPreview(const cv::Mat& rgb, const core::TrackingResult& r, cv::Mat& bgr) {
+void drawPreview(const cv::Mat& rgb, const core::TrackingResult& r, cv::Mat& bgr,
+                 const std::string& target_zone) {
     cv::cvtColor(rgb, bgr, cv::COLOR_RGB2BGR);
+
+    // Preview-only positioning guide. Normalised coordinates are in the same
+    // mirrored frame as the landmarks and the CSV edge-margin measurements.
+    if (!target_zone.empty()) {
+        const int w = bgr.cols, h = bgr.rows;
+        cv::rectangle(bgr, cv::Point(int(0.10 * w), int(0.10 * h)),
+                      cv::Point(int(0.90 * w), int(0.90 * h)),
+                      cv::Scalar(0, 200, 0), 2);                       // 10% safe frame
+
+        double x0 = 0.10, x1 = 0.90;
+        if (target_zone == "left")        x1 = 1.0 / 3.0;
+        else if (target_zone == "center") { x0 = 1.0 / 3.0; x1 = 2.0 / 3.0; }
+        else if (target_zone == "right")  x0 = 2.0 / 3.0;
+
+        const cv::Point zone_tl(int(x0 * w), int(0.10 * h));
+        const cv::Point zone_br(int(x1 * w), int(0.90 * h));
+        cv::rectangle(bgr, zone_tl, zone_br, cv::Scalar(0, 255, 255), 3); // selected third
+        const char* label = target_zone == "left" ? "TARGET LEFT" :
+                            (target_zone == "center" ? "TARGET CENTER" : "TARGET RIGHT");
+        cv::putText(bgr, label, cv::Point(zone_tl.x + 6, zone_tl.y + 24),
+                    cv::FONT_HERSHEY_SIMPLEX, 0.6, cv::Scalar(0, 255, 255), 2);
+    }
+
+    // Actual hand bbox from the current frame's 21 image landmarks (same values as the
+    // Python diagnostic CSV). Outline only; drawn before the red fingertip dot.
+    if (r.hand.bbox_valid) {
+        const int w = bgr.cols, h = bgr.rows;
+        const auto px = [w](float v) { return std::clamp(int(v * w), 0, w - 1); };
+        const auto py = [h](float v) { return std::clamp(int(v * h), 0, h - 1); };
+        const cv::Point tl(px(r.hand.bbox_l), py(r.hand.bbox_t));
+        const cv::Point br(px(r.hand.bbox_r), py(r.hand.bbox_b));
+        cv::rectangle(bgr, tl, br, cv::Scalar(255, 0, 255), 2, cv::LINE_AA);
+        char bb[48];
+        std::snprintf(bb, sizeof bb, "bbox cx=%.2f", (r.hand.bbox_l + r.hand.bbox_r) * 0.5f);
+        cv::putText(bgr, bb, cv::Point(std::max(0, std::min(tl.x, w - 110)), std::max(tl.y - 6, 14)),
+                    cv::FONT_HERSHEY_SIMPLEX, 0.45, cv::Scalar(255, 0, 255), 1, cv::LINE_AA);
+    }
+
     if (r.gaze.state == -1)
         cv::putText(bgr, "GAZE CALIBRATING - keep both eyes open", {10, 54}, cv::FONT_HERSHEY_SIMPLEX, 0.6, {0, 200, 255}, 2);
     if (r.gaze.detected())
@@ -385,13 +428,16 @@ void aiBody(Pipeline& P) {
         P.ai_failed.store(true);
         return;
     }
+    const core::BlinkMode blink_mode =
+        (cfg.blink_mode == "legacy") ? core::BlinkMode::LegacyForest : core::BlinkMode::Hybrid;
     std::printf("[ai] ready | gaze: %s | hand: %s%s\n",
-                cfg.use_gaze ? (std::string("face landmarks + native math, models = ") + gaze_models.wink->name() + " + pitch/yaw").c_str() : "off",
+                cfg.use_gaze ? (std::string("face landmarks + native math, blink = ") + cfg.blink_mode +
+                                ", models = " + gaze_models.wink->name() + " + pitch/yaw").c_str() : "off",
                 cfg.use_hand ? (std::string("hand landmarks + native features, model = ") + hand_model->name()).c_str() : "off",
                 cfg.hand_roi > 0 ? " | hand ROI crop ON" : "");
     P.ai_ready.store(true);
 
-    core::GazeNative gaze(gaze_models.wink.get(), gaze_models.pitch.get(), gaze_models.yaw.get());
+    core::GazeNative gaze(gaze_models.wink.get(), gaze_models.pitch.get(), gaze_models.yaw.get(), 30, 10, blink_mode);
     core::HandNative handn(hand_model.get(), cfg.hand);
     const cv::Size fs = P.pool.size();
     const int roi = std::min({cfg.hand_roi, fs.width, fs.height});
@@ -400,7 +446,7 @@ void aiBody(Pipeline& P) {
     bool hand_valid = false;                         // ROI state lives here: the AI thread is its only user
     float last_hx = 0.f, last_hy = 0.f;
     std::vector<float> face_pts, hand_pts;           // reused buffers: no per-frame allocation after warm-up
-    face_pts.reserve(size_t(core::GazeNative::kPacked) * 3);
+    face_pts.reserve(size_t(core::GazeNative::kPackedWithBlendshapes) * 3);
     hand_pts.reserve(size_t(core::kHandPacked) * 3);
 
     std::ofstream gaze_diag_out;
@@ -413,6 +459,17 @@ void aiBody(Pipeline& P) {
         }
     }
     const bool log_gaze_diag = gaze_diag_out.is_open();
+
+    std::ofstream blink_diag_out;
+    if (!cfg.blink_diag_log.empty()) {
+        blink_diag_out.open(cfg.blink_diag_log, std::ios::out | std::ios::trunc);
+        if (!blink_diag_out.is_open()) {
+            std::fprintf(stderr, "[warning] could not open --blink-diag-log file: %s\n", cfg.blink_diag_log.c_str());
+        } else {
+            blink_diag_out << core::kBlinkDiagCsvHeader << '\n';
+        }
+    }
+    const bool log_blink_diag = blink_diag_out.is_open();
 
     int64_t last_ts = -1;
     uint64_t err_printed = 0;
@@ -446,16 +503,36 @@ void aiBody(Pipeline& P) {
         if (cfg.use_gaze) {
             const auto t_g = Clock::now();
             const int n = face.call(frame, ts, face_pts);
-            if (!cfg.dsp_record_dir.empty()) r.gaze_landmarks = n;
+            if (!cfg.dsp_record_dir.empty()) {
+                // dsp_filter/evaluation/import_vs_trace.py:103 and evaluate_holds.py:161 strictly assert
+                // gaze_landmarks in (-1, 0, 484) without modifying dsp_filter/. Normalize 487 -> 484 here;
+                // --blink-diag-log exposes the active payload regime via detector_mode ('hybrid_bs_ear' vs 'hybrid_ear_only').
+                r.gaze_landmarks = (n == core::GazeNative::kPackedWithBlendshapes)
+                                       ? core::GazeNative::kPacked
+                                       : n;
+            }
+            core::GazeDiagRow diag_row;
+            core::BlinkDiagRow blink_row;
+            core::GazeDiagRow* diag_ptr = log_gaze_diag ? &diag_row : nullptr;
+            core::BlinkDiagRow* blink_ptr = log_blink_diag ? &blink_row : nullptr;
+            if (n >= 0) {
+                r.gaze = gaze.process(face_pts.data(), n, fs.width, fs.height, diag_ptr, ts, blink_ptr, r.capture_s);
+            } else {
+                // P0 fix: n == -1 (Python exception) must also reset GazeNative's temporal blink state, matching n == 0.
+                gaze.process(nullptr, 0, fs.width, fs.height, diag_ptr, ts, blink_ptr, r.capture_s);
+                r.gaze = core::ModuleOut{};
+            }
             if (log_gaze_diag) {
-                core::GazeDiagRow diag_row;
-                r.gaze = (n >= 0) ? gaze.process(face_pts.data(), n, fs.width, fs.height, &diag_row) : core::ModuleOut{};
                 diag_row.frame_id = r.frame_id;
                 diag_row.ts_ms = r.ts_ms;
                 diag_row.capture_s = r.capture_s;
                 gaze_diag_out << core::formatGazeDiagCsvRow(diag_row) << '\n';
-            } else {
-                r.gaze = (n >= 0) ? gaze.process(face_pts.data(), n, fs.width, fs.height) : core::ModuleOut{};
+            }
+            if (log_blink_diag) {
+                blink_row.frame_id = r.frame_id;
+                blink_row.ts_ms = r.ts_ms;
+                blink_row.capture_s = r.capture_s;
+                blink_diag_out << core::formatBlinkDiagCsvRow(blink_row) << '\n';
             }
             r.gaze_ms = usBetween(t_g, Clock::now()) / 1000.0;
         }
@@ -480,13 +557,40 @@ void aiBody(Pipeline& P) {
             if (!cfg.dsp_record_dir.empty()) r.hand_landmarks = n;
             hand_failed.tracking_state = core::TrackingState::Lost;
             r.hand = (n >= 0) ? handn.process(hand_pts.data(), n) : hand_failed;
+
+            // Preview-only: derive the same normalised bbox the Python diagnostic writes,
+            // straight from THIS frame's 21 image landmarks. No clamping of bad values.
+            if (cfg.preview && n == core::kHandPacked) {
+                float bx_l = 1.0f, bx_t = 1.0f, bx_r = 0.0f, bx_b = 0.0f;
+                bool bbox_ok = true;
+                const float eps = 1e-6f;
+                for (int i = 0; i < core::kHandPoints; ++i) {
+                    const float x = hand_pts[3 * i];
+                    const float y = hand_pts[3 * i + 1];
+                    if (!std::isfinite(x) || !std::isfinite(y) ||
+                        x < -eps || x > 1.0f + eps || y < -eps || y > 1.0f + eps) {
+                        bbox_ok = false;
+                        break;
+                    }
+                    bx_l = std::min(bx_l, x);
+                    bx_t = std::min(bx_t, y);
+                    bx_r = std::max(bx_r, x);
+                    bx_b = std::max(bx_b, y);
+                }
+                if (bbox_ok && bx_r > bx_l && bx_b > bx_t) {
+                    r.hand.bbox_l = bx_l; r.hand.bbox_t = bx_t;
+                    r.hand.bbox_r = bx_r; r.hand.bbox_b = bx_b;
+                    r.hand.bbox_valid = true;
+                }
+            }
+
             hand_valid = r.hand.detected();
             if (hand_valid) { last_hx = r.hand.x; last_hy = r.hand.y; }
             r.hand_ms = usBetween(t_h, Clock::now()) / 1000.0;
         }
 
         if (cfg.preview) {
-            drawPreview(frame, r, preview_bgr);
+            drawPreview(frame, r, preview_bgr, cfg.target_zone);
             if ((cv::waitKey(1) & 0xFF) == 'q') g_run.store(false);
         }
         P.pool.release(pkt.slot);                              // slot is reusable immediately
@@ -516,6 +620,10 @@ void aiBody(Pipeline& P) {
         gaze_diag_out.flush();
         gaze_diag_out.close();
     }
+    if (log_blink_diag) {
+        blink_diag_out.flush();
+        blink_diag_out.close();
+    }
     if (cfg.preview) cv::destroyAllWindows();
     face.shutdown();                                           // releases MediaPipe resources
     hand.shutdown();
@@ -535,9 +643,12 @@ void usage() {
 "core_engine - camera -> hand/gaze trackers -> filter -> OS output\n\n"
 "source:   --camera N | --video FILE | --width W --height H --fps F\n"
 "loop:     --pool N (frames in flight, default 8) | --process-all | --seconds N | --preview\n"
+"          --target-zone left|center|right (preview-only positioning overlay)\n"
 "modules:  --no-gaze | --no-hand | --hand-roi N (experimental crop) | --gaze-models DIR (default <ai-root>/gaze_intent/models)\n"
 "          --hand-forest auto|treelite|sklearn | --hand-model FILE.pkl (default assets/hand_gesture_rf.pkl)\n"
 "          --gaze-diag-log FILE.csv (optional per-frame gaze diagnostic CSV; disabled by default)\n"
+"          --blink-diag-log FILE.csv (optional per-frame blink v2 diagnostic CSV; disabled by default)\n"
+"          --blink-mode hybrid|legacy (default hybrid; legacy uses gesture_model.dll)\n"
 "hand:     --hand-anchor tip|knuckle|mid   (pointer source, margins and calibration: tray app / os_integration.ini)\n"
 "filter:   --filter auto|dsp|builtin (auto = Eng 4's dsp_filter when compiled in) | --no-filter\n"
 "          --hand-filter MIN,BETA,DCUT | --gaze-filter MIN,BETA,DCUT   (Hz, -, Hz; tune with real recordings)\n"
@@ -689,10 +800,19 @@ Config parseArgs(int argc, char** argv, bool& ok) {
         else if (a == "--no-hand")        c.use_hand = false;
         else if (a == "--hand-roi")       c.hand_roi = std::max(0, std::atoi(next()));
         else if (a == "--preview")        c.preview = true;
+        else if (a == "--target-zone")    c.target_zone = next();
         else if (a == "--ai-root")        c.ai_root = next();
         else if (a == "--site")           c.site = next();
         else if (a == "--gaze-models")    c.gaze_models = next();
         else if (a == "--gaze-diag-log")  { c.gaze_diag_log = next(); if (c.gaze_diag_log.empty()) { std::fprintf(stderr, "--gaze-diag-log needs FILE.csv\n"); ok = false; } }
+        else if (a == "--blink-diag-log") { c.blink_diag_log = next(); if (c.blink_diag_log.empty()) { std::fprintf(stderr, "--blink-diag-log needs FILE.csv\n"); ok = false; } }
+        else if (a == "--blink-mode") {
+            c.blink_mode = next();
+            if (c.blink_mode != "hybrid" && c.blink_mode != "legacy") {
+                std::fprintf(stderr, "--blink-mode must be hybrid or legacy\n");
+                ok = false;
+            }
+        }
         else if (a == "--selftest-hand-forest") c.selftest_hand = next();
         else if (a == "--hand-forest")    c.hand_forest = next();
         else if (a == "--hand-model")     c.hand_model = next();
@@ -716,6 +836,9 @@ Config parseArgs(int argc, char** argv, bool& ok) {
             else { std::fprintf(stderr, "--hand-anchor must be tip, knuckle or mid\n"); ok = false; }
         } else if (a == "--help" || a == "-h") { usage(); ok = false; }
         else { std::fprintf(stderr, "Unknown option: %s (try --help)\n", a.c_str()); ok = false; }
+    }
+    if (!c.target_zone.empty() && c.target_zone != "left" && c.target_zone != "center" && c.target_zone != "right") {
+        std::fprintf(stderr, "--target-zone must be left, center or right\n"); ok = false;
     }
     if (c.hand_forest != "auto" && c.hand_forest != "treelite" && c.hand_forest != "sklearn") {
         std::fprintf(stderr, "--hand-forest must be auto, treelite or sklearn\n"); ok = false;

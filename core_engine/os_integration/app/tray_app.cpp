@@ -21,7 +21,7 @@ constexpr UINT_PTR kStatusTimer = 1;
 constexpr int kToggleHotkey = 1;
 constexpr UINT kTrayIconId = 1;
 
-enum Event : WPARAM { FirstFrame = 1, GesturePause, GestureResume, InjectionBlocked, ReleaseBlocked };
+enum Event : WPARAM { FirstFrame = 1, GesturePause, InjectionBlocked, ReleaseBlocked };
 
 enum MenuId : UINT {
     IdStatus = 1,
@@ -255,9 +255,7 @@ bool TrayApp::initialize() {
         }
     }
 
-    if (options_.start_active || settings_.app.start_active) {
-        set_active(true, "startup");
-    }
+    apply_startup_activation();
     SetTimer(hwnd_, kStatusTimer, 250, nullptr);
     refresh_status();
     if (options_.calibrate_on_start) {
@@ -361,7 +359,7 @@ void TrayApp::submit_frame(const FramePayload& frame) noexcept {
         post_event(FirstFrame);
     }
     if (report.pause_toggled) {
-        post_event(report.active ? GestureResume : GesturePause);
+        post_event(GesturePause); // a gesture only ever pauses (OsController::update)
     }
     if (post_release_blocked) {
         post_event(ReleaseBlocked); // once per stuck episode; the UI timer keeps retrying
@@ -519,12 +517,8 @@ LRESULT TrayApp::handle(UINT message, WPARAM wparam, LPARAM lparam) {
             notify(L"Tracking data received", L"Press Ctrl+Alt+P to toggle mouse control.");
             break;
         case GesturePause:
-            AppLog::info("control paused by sustained eye closure");
-            notify(L"Control paused", L"Eyes closed. Close them again for a second to resume.");
-            break;
-        case GestureResume:
-            AppLog::info("control resumed by sustained eye closure");
-            notify(L"Control resumed", L"Eyes closed. Close them again for a second to pause.");
+            AppLog::info("control paused by a gesture (sustained eye closure or fist)");
+            notify(L"Control paused", L"Press Ctrl+Alt+P or use the tray menu to resume.");
             break;
         case ReleaseBlocked:
             retry_stuck_buttons();
@@ -653,6 +647,25 @@ void TrayApp::notify(const std::wstring& title, const std::wstring& text, bool w
     copy_text(data.szInfoTitle, std::size(data.szInfoTitle), title);
     copy_text(data.szInfo, std::size(data.szInfo), text);
     Shell_NotifyIconW(NIM_MODIFY, &data);
+}
+
+// Policy Decision 1: control starts PAUSED on every normal start. Only an
+// explicit command-line opt-in (handeye_tray --active, core_engine
+// --start-active) starts it active. A saved [app] start_active = true is
+// ignored, so a settings file can never switch the mouse on by itself.
+void TrayApp::apply_startup_activation() {
+    bool saved_start_active = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        saved_start_active = settings_.app.start_active;
+    }
+    if (saved_start_active && !options_.start_active) {
+        AppLog::warn("settings: start_active = true is ignored; control starts paused "
+                     "(start with --active or --start-active to start active)");
+    }
+    if (options_.start_active) {
+        set_active(true, "startup, command line");
+    }
 }
 
 void TrayApp::set_active(bool active, const char* reason) {

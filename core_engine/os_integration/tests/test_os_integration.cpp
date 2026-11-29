@@ -13,11 +13,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <limits>
 #include <random>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -31,6 +33,9 @@ void release_event_rearms_for_each_stuck_episode();
 void menu_change_keeps_external_edits();
 void invalid_file_is_never_overwritten();
 void invalid_reload_keeps_running_settings();
+void eye_closure_never_resumes_the_tray();
+void saved_start_active_never_starts_control();
+void only_the_command_line_starts_control();
 } // namespace osi_tray_tests
 #endif
 
@@ -177,6 +182,38 @@ struct MoveRefusingSink final : IInputSink {
         return ClickResult::Clicked;
     }
 };
+
+// Pinch at the left, then drag right. With `refuse` set, Windows refuses every move after the press.
+double start_drag(OsController& c, MoveRefusingSink& sink, double t, bool refuse) {
+    sink.refuse = false;    // the hand moves to the start, and the press is accepted where the user aims
+    for (int i = 0; i < 8; ++i, t += kDt) {
+        c.update(hand_frame(t, NormalizedPoint{0.3, 0.5}));
+    }
+    for (int i = 0; i < 8; ++i, t += kDt) {
+        c.update(hand_frame(t, NormalizedPoint{0.3, 0.5}, HandGesture::Pinch));
+    }
+    sink.refuse = refuse;
+    for (int i = 0; i < 6; ++i, t += kDt) {
+        c.update(hand_frame(t, NormalizedPoint{0.7, 0.5}, HandGesture::Pinch));
+    }
+    return t;
+}
+
+// Opens the hand with 1 ms frames for `seconds` and returns the frame time of the first button-up (or -1).
+// Lost: the hand vanishes as it opens (tracking lost during the drop wait).
+double open_hand(OsController& c, MoveRefusingSink& sink, double& t, double seconds, TrackerState tracking) {
+    const int ups = sink.ups;
+    double released = -1.0;
+    for (const double end = t + seconds; t < end; t += 0.001) {
+        const std::optional<NormalizedPoint> point =
+            tracking == TrackerState::Lost ? std::nullopt : std::optional<NormalizedPoint>(NormalizedPoint{0.7, 0.5});
+        c.update(hand_frame_tracking(t, point, HandGesture::Neutral, tracking));
+        if (released < 0.0 && sink.ups > ups) {
+            released = t;
+        }
+    }
+    return released;
+}
 
 // ------------------------------------------------------------ calibration helpers
 
@@ -842,7 +879,8 @@ int main() {
         c.update(hand_frame(t, kCentre));
         require(count(sink, SinkEvent::Kind::Move) == 1, "no move after inhibition ended");
     });
-    run_test("controller_eye_closure_resumes_hands_free", [] {
+    // ---- activation policy: gestures may pause, but only an explicit command resumes ----
+    run_test("controller_eye_closure_never_resumes", [] {
         RecordingInputSink sink;
         OsController c(unit_regions(), kFullHd, sink);
         double t = 0.0;
@@ -850,12 +888,73 @@ int main() {
             c.update(gaze_frame(t, kCentre));
         }
         bool toggled = false;
-        for (int i = 0; i < 40 && !toggled; ++i, t += kDt) {
-            require(sink.events.empty(), "input sent while paused");
-            toggled = c.update(gaze_frame(t, kCentre, EyeState::SustainedClosure)).pause_toggled;
+        for (int round = 0; round < 3; ++round) {       // repeated closures, separated by open eyes
+            for (int i = 0; i < 45; ++i, t += kDt) {
+                toggled |= c.update(gaze_frame(t, kCentre, EyeState::SustainedClosure)).pause_toggled;
+            }
+            for (int i = 0; i < 10; ++i, t += kDt) {
+                c.update(gaze_frame(t, kCentre));
+            }
         }
-        require(toggled && c.active(), "closure did not resume control");
-        require(count(sink, SinkEvent::Kind::Click) == 0, "closure clicked");
+        require(!c.active() && !toggled, "a gesture resumed control");
+        require(sink.events.empty(), "input sent while paused");
+    });
+    run_test("controller_fist_toggle_never_resumes", [] {
+        Settings settings = unit_regions();
+        settings.gestures.fist_action = FistAction::TogglePause;
+        RecordingInputSink sink;
+        OsController c(settings, kFullHd, sink);
+        double t = 0.0;
+        for (int round = 0; round < 3; ++round) {
+            for (int i = 0; i < 20; ++i, t += kDt) {
+                c.update(hand_frame(t, kCentre, HandGesture::Fist));
+            }
+            for (int i = 0; i < 10; ++i, t += kDt) {
+                c.update(hand_frame(t, kCentre));
+            }
+        }
+        require(!c.active() && sink.events.empty(), "a fist resumed control");
+    });
+    run_test("controller_gestures_still_pause", [] {
+        Settings settings = unit_regions();
+        settings.gestures.fist_action = FistAction::TogglePause;
+        for (int which = 0; which < 2; ++which) {
+            RecordingInputSink sink;
+            OsController c(settings, kFullHd, sink);
+            c.set_active(true);
+            double t = 0.0;
+            bool paused = false;
+            for (int i = 0; i < 45; ++i, t += kDt) {
+                const FrameReport r = c.update(which == 0 ? gaze_frame(t, kCentre, EyeState::SustainedClosure)
+                                                          : hand_frame(t, kCentre, HandGesture::Fist));
+                paused |= r.pause_toggled && !r.active;
+            }
+            require(paused && !c.active(), which == 0 ? "eye closure did not pause" : "fist did not pause");
+            for (int i = 0; i < 60; ++i, t += kDt) {   // keep closing: the next toggle must not resume
+                c.update(which == 0 ? gaze_frame(t, kCentre, EyeState::SustainedClosure)
+                                    : hand_frame(t, kCentre, HandGesture::Fist));
+            }
+            require(!c.active(), "held gesture resumed control");
+        }
+    });
+    run_test("controller_paused_survives_every_reset_path", [] {
+        RecordingInputSink sink;
+        OsController c(unit_regions(), kFullHd, sink);
+        double t = 0.0;
+        c.update(hand_frame(t, kCentre));
+        c.apply_settings(unit_regions());                              // settings reload, clock restart
+        c.set_screen_geometry(kFullHd);                                // display change
+        c.set_inhibited(true);                                         // wizard, physical mouse
+        c.set_inhibited(false);
+        for (int i = 0; i < 10; ++i) {
+            t += kDt;
+            c.update(hand_frame_tracking(t, kCentre, HandGesture::Pinch, i % 2 ? TrackerState::Held
+                                                                                : TrackerState::Lost));
+        }
+        require(!c.active() && sink.events.empty(), "a reset path switched control on");
+        c.set_active(true);                                            // the explicit command still works
+        c.update(hand_frame(t + kDt, kCentre));
+        require(c.active() && count(sink, SinkEvent::Kind::Move) == 1, "explicit activation failed");
     });
     run_test("controller_rejects_bad_timestamps", [] {
         RecordingInputSink sink;
@@ -1060,9 +1159,75 @@ int main() {
         c.set_active(false);
         require(sink.ups == 1 && !c.button_held(MouseButton::Left), "pause left a waiting drop held");
     });
+    // ---- 0.3 s drop wait (os_controller.cpp kDropWaitSeconds): boundaries and every bypass ----
+    run_test("controller_drop_wait_ends_at_exactly_0_3_s", [] {
+        for (const TrackerState tracking : {TrackerState::Tracked, TrackerState::Lost}) {
+            // The same frames twice: the accepting run shows when the gesture's button-up happens.
+            MoveRefusingSink accepting_sink, refusing_sink;
+            OsController accepting(unit_regions(), kFullHd, accepting_sink), refusing(unit_regions(), kFullHd, refusing_sink);
+            accepting.set_active(true);
+            refusing.set_active(true);
+            double ta = start_drag(accepting, accepting_sink, 0.0, false);
+            double tr = start_drag(refusing, refusing_sink, 0.0, true);
+            const double up = open_hand(accepting, accepting_sink, ta, 1.0, tracking);
+            const double drop = open_hand(refusing, refusing_sink, tr, 1.0, tracking);
+            require(up >= 0.0 && drop >= 0.0, "no release at all");
+            double first_after = up;         // the first 1 ms frame at or after up + 0.3 s
+            while (first_after < up + 0.30) {
+                first_after += 0.001;
+            }
+            require(drop == first_after, "the drop wait did not end at exactly 0.3 s");
+            require(drop - 0.001 < up + 0.30, "released before the 0.3 s wait was over");
+            require(refusing_sink.downs == 1 && refusing_sink.ups == 1 && !refusing.button_held(MouseButton::Left),
+                    "wrong button state after the wait");
+        }
+    });
+    run_test("controller_permanently_refused_drop_never_holds_the_button", [] {
+        MoveRefusingSink sink;
+        OsController c(unit_regions(), kFullHd, sink);
+        c.set_active(true);
+        double t = 0.0;
+        for (int drag = 1; drag <= 3; ++drag) {   // repeated drags, every move refused, for 5 s of frames each
+            t = start_drag(c, sink, t, true);
+            const double opened = t;
+            const double released = open_hand(c, sink, t, 5.0, TrackerState::Tracked);
+            require(released >= 0.0 && released - opened <= 0.30 + 0.25, "a refused drop held the button");
+            require(sink.released_at && sink.released_at->x < 960, "the drop was not at the last accepted position: drag " + std::to_string(drag) + " x=" + (sink.released_at ? std::to_string(sink.released_at->x) : std::string("none")));
+            require(sink.downs == drag && sink.ups == drag && !c.button_held(MouseButton::Left),
+                    "button pressed again or still held");
+            require(!c.update(hand_frame(t, NormalizedPoint{0.7, 0.5})).release_pending, "release still pending");
+        }
+    });
+    run_test("controller_waiting_drop_is_released_at_once_by_every_safety_path", [] {
+        // pause/Esc, wizard or physical mouse (inhibit), stale-input watchdog and Tester Stop (release_all), shutdown
+        for (int path = 0; path < 4; ++path) {
+            MoveRefusingSink sink;
+            std::optional<OsController> c;
+            c.emplace(unit_regions(), kFullHd, sink);
+            c->set_active(true);
+            double t = start_drag(*c, sink, 0.0, true);
+            open_hand(*c, sink, t, 0.15, TrackerState::Tracked);
+            require(sink.ups == 0 && c->button_held(MouseButton::Left), "the drop was not waiting");
+            switch (path) {
+            case 0: c->set_active(false); break;
+            case 1: c->set_inhibited(true); break;
+            case 2: require(c->release_all_buttons(), "release_all failed"); break;
+            default: c.reset(); break;
+            }
+            require(sink.ups == 1, "a safety path waited for the drop");
+            if (c) {
+                require(!c->button_held(MouseButton::Left), "button still held");
+                for (int i = 0; i < 20; ++i, t += kDt) {     // the old wait must not fire or press later
+                    c->update(hand_frame(t, NormalizedPoint{0.7, 0.5}));
+                }
+                require(sink.ups == 1 && sink.downs == 1, "the cancelled wait acted later");
+            }
+        }
+    });
     // ---- R1: settings files ----
     run_test("settings_accept_utf8_bom", [] {
-        const auto loaded = parse_settings("\xEF\xBB\xBF[mapping]\ngaze_region = 0.71 0.33 0.29 0.08\n");
+        const auto loaded =
+            parse_settings("\xEF\xBB\xBF[mapping]\ngaze_region = 0.71 0.33 0.29 0.08\n[app]\nsettings_version = 2\n");
         require(loaded.warnings.empty(), "byte-order mark rejected");
         require_region(loaded.settings.mapping.gaze_region, {0.71, 0.33, 0.29, 0.08}, 1e-12);
     });
@@ -1374,6 +1539,102 @@ int main() {
     });
 
     // ================================================================ calibration
+    run_test("calibration_reports_each_target_and_reproduces_rms", [] {
+        const InputRegion truth{0.268, 0.646, 0.783, 0.753};          // shape of a real gaze calibration
+        const auto observations = synthetic_observations(truth, 11, 0.01, 3);
+        const auto result = fit_input_region(observations);
+        require(result.fit.has_value(), result.error);
+        require(result.targets.size() == observations.size(), "per-target results missing");
+        double squared = 0.0;
+        for (std::size_t k = 0; k < result.targets.size(); ++k) {
+            const TargetFit& t = result.targets[k];
+            require(t.target.u == observations[k].target.u && t.target.v == observations[k].target.v, "wrong target");
+            require(t.samples == observations[k].samples.size(), "sample count wrong");
+            squared += t.error_u * t.error_u + t.error_v * t.error_v;
+        }
+        close_to(std::sqrt(squared / static_cast<double>(result.targets.size())), result.fit->rms_error, 1e-12,
+                 "rms from the per-target errors");
+        // Targets are kept for a rejected fit too, so a failure can be examined.
+        auto inconsistent = observations;
+        for (NormalizedPoint& p : inconsistent[2].samples) {
+            p.x += 0.3; // the user looked somewhere else for one target
+        }
+        const auto bad = fit_input_region(inconsistent);
+        require(!bad.fit, "an inconsistent calibration was accepted");
+        require(bad.targets.size() == 5 && std::isfinite(bad.targets[2].error_u),
+                "rejected fit lost its per-target results");
+    });
+    // Reads observations_csv() back: target_index,target_u,target_v,x,y; empty x,y = a target without samples.
+    static const auto read_samples_csv = [](const std::string& text) {
+        std::istringstream csv(text);
+        std::string line;
+        std::getline(csv, line);
+        require(line == "target_index,target_u,target_v,x,y", "header changed: " + line);
+        std::vector<TargetObservation> reread;
+        while (std::getline(csv, line)) {
+            std::istringstream fields(line);
+            std::size_t k = 0;
+            double u = 0, v = 0;
+            char c1 = 0, c2 = 0, c3 = 0;
+            require(static_cast<bool>(fields >> k >> c1 >> u >> c2 >> v >> c3) && c1 == ',' && c2 == ',' && c3 == ',',
+                    "bad line: " + line);
+            require(k == reread.size() || k + 1 == reread.size(), "targets out of order: " + line);
+            if (k == reread.size()) {
+                reread.push_back({CalibrationTarget{u, v}, {}});
+            }
+            std::string rest;
+            std::getline(fields, rest);
+            if (rest == ",") {
+                continue; // the target had no sample
+            }
+            std::istringstream xy(rest);
+            double x = 0, y = 0;
+            char c4 = 0;
+            require(static_cast<bool>(xy >> x >> c4 >> y) && c4 == ',', "bad sample: " + line);
+            reread.back().samples.push_back({x, y});
+        }
+        return reread;
+    };
+    run_test("calibration_samples_csv_reproduces_the_fit_exactly", [] {
+        const auto observations = synthetic_observations(InputRegion{0.268, 0.646, 0.783, 0.753}, 5, 0.01, 2);
+        const auto reread = read_samples_csv(observations_csv(observations));
+        const auto a = fit_input_region(observations), b = fit_input_region(reread);
+        require(a.fit && b.fit, "fit failed");
+        require(a.fit->rms_error == b.fit->rms_error && a.fit->region.x_min == b.fit->region.x_min &&
+                    a.fit->region.y_min == b.fit->region.y_min && a.fit->region.x_max == b.fit->region.x_max &&
+                    a.fit->region.y_max == b.fit->region.y_max,
+                "the saved samples do not reproduce the fit bit for bit");
+    });
+    run_test("calibration_keeps_the_evidence_of_every_rejection", [] {
+        const auto good = synthetic_observations(InputRegion{0.268, 0.646, 0.783, 0.753}, 5, 0.01, 2);
+        // A computed fit above the limit: no accepted fit, but its region and RMS are kept.
+        auto inconsistent = good;
+        for (NormalizedPoint& p : inconsistent[2].samples) {
+            p.x += 0.3;
+        }
+        const auto over = fit_input_region(inconsistent);
+        require(!over.fit && over.computed && over.computed->rms_error > RegionFitOptions{}.max_rms_error,
+                "a rejected computed fit lost its numbers");
+        // A fit that never existed: a target without usable samples. Every target is still kept, in order.
+        auto empty = good;
+        empty[3].samples.clear();
+        const auto none = fit_input_region(empty);
+        require(!none.fit && !none.computed, "a fit was reported although it could not be computed");
+        require(none.targets.size() == good.size(), "targets after the empty one were lost");
+        require(none.targets[3].index == 3 && none.targets[3].samples == 0 && std::isnan(none.targets[3].median_x),
+                "the empty target is not recorded as empty");
+        require(none.targets[4].samples == good[4].samples.size(), "a later target lost its samples");
+        // The CSV keeps the empty target too, and reading it back gives the same observations.
+        const auto reread = read_samples_csv(observations_csv(empty));
+        require(reread.size() == empty.size() && reread[3].samples.empty() &&
+                    reread[4].samples.size() == empty[4].samples.size(),
+                "the CSV lost a target");
+        // Non-finite samples are kept in the CSV as they were measured (and ignored by the fit).
+        auto odd = good;
+        odd[0].samples.push_back({std::numeric_limits<double>::infinity(), 0.5});
+        require(observations_csv(odd).find("inf,0.5") != std::string::npos, "a non-finite sample was dropped");
+        require(fit_input_region(odd).targets[0].samples == good[0].samples.size(), "a non-finite sample was used");
+    });
     run_test("calibration_recovers_region", [] {
         const InputRegion truth{0.3, 0.25, 0.7, 0.65};
         const auto result = fit_input_region(synthetic_observations(truth, 7, 0.005));
@@ -1517,7 +1778,278 @@ int main() {
     run_test("tray_menu_change_keeps_external_edits", osi_tray_tests::menu_change_keeps_external_edits);
     run_test("tray_invalid_file_is_never_overwritten", osi_tray_tests::invalid_file_is_never_overwritten);
     run_test("tray_invalid_reload_keeps_running_settings", osi_tray_tests::invalid_reload_keeps_running_settings);
+    run_test("tray_eye_closure_never_resumes", osi_tray_tests::eye_closure_never_resumes_the_tray);
+    run_test("tray_saved_start_active_never_starts_control",
+             osi_tray_tests::saved_start_active_never_starts_control);
+    run_test("tray_only_the_command_line_starts_control", osi_tray_tests::only_the_command_line_starts_control);
 #endif
+
+    // ================================================================ settings written before the gaze Y-sign fix
+    // Version 1 files map y = 0.5 + pitch/60; version 2 maps y = 0.5 - pitch/60, so y_old = 1 - y_new.
+    run_test("settings_v1_placeholder_gaze_region_becomes_the_new_default", [] {
+        const auto loaded = parse_settings("[mapping]\ngaze_region = 0.3 0.3 0.7 0.7\n");
+        require(loaded.error.empty(), "old default rejected: " + loaded.error);
+        require_region(loaded.settings.mapping.gaze_region, Settings{}.mapping.gaze_region, 1e-12);
+        require(!loaded.migrated.empty(), "migration not reported");
+    });
+    run_test("settings_v1_calibrated_gaze_region_keeps_its_screen_mapping", [] {
+        // A region calibrated under the old sign: the same physical gaze must land on the same pixel.
+        const InputRegion old_region{0.62, 0.21, 0.36, 0.33};
+        const auto loaded = parse_settings("[mapping]\ngaze_region = 0.62 0.21 0.36 0.33\n");
+        const ScreenMapper mapper(kFullHd);
+        for (const double pitch : {-20.0, -13.0, -5.0, 3.0}) {
+            const double old_y = 0.5 + pitch / 60.0;
+            const double new_y = 0.5 - pitch / 60.0;
+            const PixelPoint before = mapper.map(old_region, {0.5, old_y});
+            const PixelPoint after = mapper.map(loaded.settings.mapping.gaze_region, {0.5, new_y});
+            require(before == after, "pitch " + std::to_string(pitch) + ": " + str(before) + " became " + str(after));
+        }
+    });
+    run_test("settings_v2_files_are_not_converted_again", [] {
+        Settings calibrated;
+        calibrated.mapping.gaze_region = {0.71, 0.28, 0.29, 0.62};
+        const std::string text = serialize_settings(calibrated);
+        require(text.find("settings_version = 2") != std::string::npos, "version not written");
+        for (int round = 0; round < 3; ++round) {
+            const auto loaded = parse_settings(text);
+            require(loaded.migrated.empty(), "a current file was converted");
+            require_region(loaded.settings.mapping.gaze_region, calibrated.mapping.gaze_region, 1e-12);
+        }
+    });
+    run_test("settings_v1_without_gaze_region_uses_the_new_default", [] {
+        const auto loaded = parse_settings("[mapping]\nhand_region = 0.1 0.1 0.9 0.9\n");
+        require_region(loaded.settings.mapping.gaze_region, Settings{}.mapping.gaze_region, 1e-12);
+        require_region(loaded.settings.mapping.hand_region, {0.1, 0.1, 0.9, 0.9}, 1e-12);
+    });
+    run_test("settings_from_a_newer_version_are_refused", [] {
+        const auto loaded = parse_settings("[app]\nsettings_version = 3\n");
+        require(!loaded.error.empty(), "a file from a newer version was accepted");
+    });
+    // ---- migration acceptance (Engineer 4 request, 25 Nov) ----
+    run_test("settings_migration_rejects_invalid_versions", [] {
+        for (const char* bad : {"0", "-1", "two", "2.5", ""}) {
+            const auto loaded = parse_settings(std::string("[app]\nsettings_version = ") + bad + "\n");
+            require(!loaded.error.empty(), std::string("settings_version = '") + bad + "' accepted");
+        }
+    });
+    run_test("settings_migration_converts_once_across_restarts", [] {
+        // Version 1 file with a custom region: converted on the first load, then stable through save/load cycles.
+        const auto first = parse_settings("[mapping]\ngaze_region = 0.62 0.21 0.36 0.33\n");
+        require(!first.migrated.empty() && first.settings.mapping.gaze_calibrated, "first load not converted");
+        require_region(first.settings.mapping.gaze_region, {0.62, 0.79, 0.36, 0.67}, 1e-12);
+        std::string text = serialize_settings(first.settings);
+        for (int restart = 0; restart < 4; ++restart) {
+            const auto again = parse_settings(text);
+            require(again.migrated.empty(), "converted again after restart " + std::to_string(restart));
+            require_region(again.settings.mapping.gaze_region, {0.62, 0.79, 0.36, 0.67}, 1e-12);
+            require(again.settings.mapping.gaze_calibrated, "calibration flag lost after restart");
+            text = serialize_settings(again.settings);
+        }
+    });
+    run_test("settings_migration_window_files_are_repaired_by_a_version_line", [] {
+        // Known limitation: builds from 8f98cfa up to (not including) 7070bd7 saved the corrected Y direction but
+        // wrote neither settings_version nor gaze_calibrated, so their files look like version 1.
+        const std::string window_file = "[mapping]\ngaze_region = 0.62 0.79 0.36 0.67\n";
+        const auto unrepaired = parse_settings(window_file);
+        require(!unrepaired.migrated.empty(), "the limitation is no longer there: update the README");
+        require_region(unrepaired.settings.mapping.gaze_region, {0.62, 0.21, 0.36, 0.33}, 1e-12); // flipped wrongly
+        // Documented repair: back the file up and add "settings_version = 2" under [app] before the first start.
+        const auto repaired = parse_settings(window_file + "[app]\nsettings_version = 2\n");
+        require(repaired.error.empty() && repaired.migrated.empty(), "the repaired file was converted");
+        require_region(repaired.settings.mapping.gaze_region, {0.62, 0.79, 0.36, 0.67}, 1e-12);
+        require(repaired.settings.mapping.gaze_calibrated, "the repaired calibration is not marked calibrated");
+        std::string text = serialize_settings(repaired.settings);
+        for (int restart = 0; restart < 3; ++restart) {
+            const auto again = parse_settings(text);
+            require(again.migrated.empty() && again.settings.mapping.gaze_calibrated, "changed after restart");
+            require_region(again.settings.mapping.gaze_region, {0.62, 0.79, 0.36, 0.67}, 1e-12);
+            text = serialize_settings(again.settings);
+        }
+    });
+    run_test("settings_migration_keeps_every_unrelated_value", [] {
+        const std::string v1 =
+            "[mapping]\nhand_region = 0.1 0.2 0.8 0.9\ngaze_region = 0.62 0.21 0.36 0.33\n"
+            "cursor_source = gaze_only\nscreen_target = all_monitors\n"
+            "[stabilization]\ndrag_threshold_px = 42\n"
+            "[gestures]\nwink_onset_seconds = 0.4\nfist_action = middle_click\n"
+            "[hand_filter]\nbeta = 3.5\n[gaze_filter]\nmin_cutoff_hz = 0.9\n";
+        const auto loaded = parse_settings(v1);
+        const Settings& s = loaded.settings;
+        require(loaded.error.empty(), "valid version 1 file rejected: " + loaded.error);
+        require_region(s.mapping.hand_region, {0.1, 0.2, 0.8, 0.9}, 1e-12);
+        require(s.mapping.cursor_source == CursorSourceMode::GazeOnly &&
+                    s.mapping.screen_target == ScreenTarget::VirtualDesktop,
+                "mapping options changed");
+        require(s.stabilization.drag_threshold_px == 42.0 && s.gestures.wink_onset_seconds == 0.4 &&
+                    s.gestures.fist_action == FistAction::MiddleClick,
+                "gesture values changed");
+        require(s.hand_filter.beta == 3.5 && s.gaze_filter.min_cutoff_hz == 0.9, "filter values changed");
+    });
+    run_test("settings_migration_never_switches_control_on", [] {
+        for (const char* text : {"[mapping]\ngaze_region = 0.3 0.3 0.7 0.7\n",
+                                 "[mapping]\ngaze_region = 0.62 0.21 0.36 0.33\n", ""}) {
+            const auto loaded = parse_settings(text);
+            require(!loaded.settings.app.start_active, "migration enabled start_active");
+            RecordingInputSink sink;
+            OsController c(loaded.settings, kFullHd, sink);
+            require(!c.active(), "a migrated controller started active");
+        }
+    });
+    run_test("settings_migration_skips_files_with_errors", [] {
+        // A broken gaze_region keeps the default and reports the error; nothing is "converted".
+        const auto loaded = parse_settings("[mapping]\ngaze_region = 0.62 0.21 oops 0.33\n");
+        require(!loaded.error.empty(), "bad region accepted");
+        require(loaded.migrated.empty(), "a file with errors was converted");
+        require_region(loaded.settings.mapping.gaze_region, Settings{}.mapping.gaze_region, 1e-12);
+    });
+    run_test("settings_migration_empty_file_uses_defaults", [] {
+        const auto loaded = parse_settings("");
+        require(loaded.error.empty() && loaded.migrated.empty(), "empty text reported a problem");
+        require(!loaded.settings.mapping.gaze_calibrated, "empty file marked calibrated");
+        require_region(loaded.settings.mapping.gaze_region, Settings{}.mapping.gaze_region, 1e-12);
+        require(loaded.settings.app.settings_version == kSettingsVersion, "version not current");
+    });
+    run_test("settings_migration_placeholders_are_exact", [] {
+        // Only the three known placeholders are replaced; a region close to one is a real calibration.
+        const auto close_one = parse_settings("[mapping]\ngaze_region = 0.31 0.3 0.7 0.7\n");
+        require(close_one.settings.mapping.gaze_calibrated, "a near-placeholder region was discarded");
+        require_region(close_one.settings.mapping.gaze_region, {0.31, 0.7, 0.7, 0.3}, 1e-12);
+    });
+
+    // ================================================================ E3 + E5 joint gaze contract
+    run_test("joint_default_gaze_region_avoids_edge_pinning_and_preserves_directions", [] {
+        const Settings defaults;
+        const ScreenMapper mapper(kFullHd);
+
+        // Candidate HGB abs_pitch + ET rel_yaw golden neutral: abs_yaw=+0.837 deg -> norm_x=0.514, abs_pitch=-16.277 deg -> norm_y=0.771
+        const PixelPoint neutral = mapper.map(defaults.mapping.gaze_region, {0.514, 0.771});
+        require(neutral.x > 400 && neutral.x < 1520, "uncalibrated neutral X pinned near horizontal edge");
+        require(neutral.y > 100 && neutral.y < 980, "uncalibrated neutral Y pinned near vertical edge");
+
+        // Directional sweeps inside default region {0.25, 0.58, 0.75, 0.82}
+        const PixelPoint left = mapper.map(defaults.mapping.gaze_region, {0.207, 0.697});
+        const PixelPoint right = mapper.map(defaults.mapping.gaze_region, {0.787, 0.697});
+        const PixelPoint up = mapper.map(defaults.mapping.gaze_region, {0.514, 0.640});
+        const PixelPoint down = mapper.map(defaults.mapping.gaze_region, {0.514, 0.780});
+        require(left.x == 0 && right.x == 1919 && left.x < right.x, "LEFT->RIGHT X direction failed");
+        require(up.y > 0 && down.y < 1079 && up.y < down.y, "UP->DOWN Y direction failed or pinned to edge");
+    });
+    run_test("joint_calibration_fits_candidate_live_gaze_range_non_inverted", [] {
+        // Real live Candidate range observed at 12%/88% targets:
+        // X: ~0.24..0.76 (full-screen 0.16..0.84), Y: ~0.697..0.722 (slope_y ~ 0.0322 >= kMinRegionSpan=0.02)
+        const InputRegion live_truth{0.16, 0.693, 0.84, 0.725};
+        const auto obs = synthetic_observations(live_truth, 42, 0.0018);
+        const auto result = fit_input_region(obs);
+        require(result.fit.has_value(), "Candidate live vertical range rejected: " + result.error);
+        require(result.fit->region.x_min < result.fit->region.x_max, "fitted X should not be inverted");
+        require(result.fit->region.y_min < result.fit->region.y_max, "fitted Y should not be inverted");
+        require(result.fit->rms_error <= 0.12, "RMS error exceeded calibration threshold");
+
+        const ScreenMapper mapper(kFullHd);
+        const PixelPoint top_left = mapper.map(result.fit->region, {0.16, 0.693});
+        const PixelPoint bottom_right = mapper.map(result.fit->region, {0.84, 0.725});
+        require(top_left.x < 100 && top_left.y < 150, "fitted top-left failed");
+        require(bottom_right.x > 1820 && bottom_right.y > 930, "fitted bottom-right failed");
+
+        // Flat / saturated vertical span (< kMinRegionSpan = 0.02) must still be rejected cleanly
+        const auto flat_v = fit_input_region(synthetic_observations({0.20, 0.710, 0.80, 0.722}, 7, 0.0));
+        require(!flat_v.fit && flat_v.error.find("up-down") != std::string::npos,
+                "flat vertical span should be rejected with up-down guidance");
+    });
+    run_test("joint_gaze_safety_calibrating_and_pause_never_click_or_stick", [] {
+        Settings s;
+        s.mapping.cursor_source = CursorSourceMode::GazeOnly;
+        RecordingInputSink sink;
+        OsController c(s, kFullHd, sink);
+        c.set_active(true);
+
+        double t = 0.0;
+        // Calibrating / invalid frames never move cursor or click
+        c.update(gaze_frame(t, std::nullopt, EyeState::Calibrating));
+        t += kDt;
+        require(sink.events.empty(), "calibrating frame sent mouse output");
+
+        // Neutral active frames map inside screen, never pin or false-click
+        for (int i = 0; i < 6; ++i, t += kDt) {
+            c.update(gaze_frame(t, NormalizedPoint{0.514, 0.771}, EyeState::Neutral));
+        }
+        require(count(sink, SinkEvent::Kind::Move) >= 1 && count(sink, SinkEvent::Kind::Click) == 0,
+                "neutral gaze failed to move safely");
+        const auto last_move = last_move_before(sink, sink.events.size());
+        require(last_move && last_move->y > 100 && last_move->y < 980, "neutral gaze stuck to edge");
+
+        // Pause immediately keeps held buttons released
+        c.set_active(false);
+        require(!c.button_held(MouseButton::Left) && !c.button_held(MouseButton::Right),
+                "button stayed held after pause");
+    });
+    run_test("settings_legacy_gaze_migration_and_calibrated_flag", [] {
+        const Settings defaults;
+        require(!defaults.mapping.gaze_calibrated, "defaults should start uncalibrated");
+
+        // Legacy uncalibrated placeholder regions migrate to current default and remain uncalibrated.
+        for (const char* legacy : {"0.3 0.3 0.7 0.7", "0.25 0.25 0.75 0.75", "0.25 0.60 0.75 0.80"}) {
+            const auto loaded = parse_settings(std::string("[mapping]\ngaze_region = ") + legacy + "\n");
+            require(loaded.warnings.empty(), "legacy placeholder generated warnings");
+            require(!loaded.settings.mapping.gaze_calibrated, "legacy placeholder marked calibrated");
+            require_region(loaded.settings.mapping.gaze_region, defaults.mapping.gaze_region, 1e-9);
+        }
+
+        // A custom fitted region with neither settings_version nor gaze_calibrated was saved before the Y-sign fix:
+        // it stays calibrated and is converted to the new convention (y -> 1 - y, same pixels for the same pitch).
+        const auto custom = parse_settings("[mapping]\ngaze_region = 0.20 0.63 0.80 0.81\n");
+        require(custom.warnings.empty(), "custom legacy INI generated warnings");
+        require(custom.settings.mapping.gaze_calibrated, "legacy custom region lost calibrated flag");
+        require_region(custom.settings.mapping.gaze_region, {0.20, 0.37, 0.80, 0.19}, 1e-9);
+
+        // The same region saved by a build that already wrote gaze_calibrated is in the new convention: unchanged.
+        const auto current = parse_settings("[mapping]\ngaze_region = 0.20 0.63 0.80 0.81\ngaze_calibrated = true\n");
+        require(current.settings.mapping.gaze_calibrated, "calibrated flag lost");
+        require_region(current.settings.mapping.gaze_region, {0.20, 0.63, 0.80, 0.81}, 1e-9);
+
+        // Marked not calibrated but still holding an old placeholder: the current default applies.
+        const auto stale = parse_settings("[mapping]\ngaze_region = 0.3 0.3 0.7 0.7\ngaze_calibrated = false\n");
+        require(!stale.settings.mapping.gaze_calibrated, "placeholder marked calibrated");
+        require_region(stale.settings.mapping.gaze_region, defaults.mapping.gaze_region, 1e-9);
+
+        // Explicit gaze_calibrated = true preserves even a region matching a placeholder.
+        Settings explicit_cal;
+        explicit_cal.mapping.gaze_calibrated = true;
+        const auto round_trip = parse_settings(serialize_settings(explicit_cal));
+        require(round_trip.warnings.empty(), "explicit calibrated round-trip warned");
+        require(round_trip.settings.mapping.gaze_calibrated, "gaze_calibrated=true did not round-trip");
+    });
+    run_test("controller_clicks_disabled_keeps_gaze_blink_lock_and_toggle_pause", [] {
+        Settings settings = unit_regions();
+        settings.mapping.cursor_source = CursorSourceMode::GazeOnly;
+        settings.gestures.closure_toggles_pause = true;
+        RecordingInputSink sink;
+        OsController c(settings, kFullHd, sink);
+        c.set_active(true);
+        c.set_clicks_enabled(false);
+        require(!c.clicks_enabled(), "clicks_enabled did not update");
+
+        double t = 0.0;
+        for (int i = 0; i < 8; ++i, t += kDt) {
+            c.update(gaze_frame(t, NormalizedPoint{0.50, 0.77}, EyeState::Neutral));
+        }
+        const std::size_t moves_before_wink = count(sink, SinkEvent::Kind::Move);
+
+        // Closed eye wink causes wild raw coordinates: must freeze cursor AND emit zero clicks.
+        for (int i = 0; i < 12; ++i, t += kDt) {
+            const auto rep = c.update(gaze_frame(t, NormalizedPoint{0.95, 0.05}, EyeState::LeftWink));
+            require(rep.executed.empty(), "clicks-disabled emitted an action during wink");
+        }
+        require(count(sink, SinkEvent::Kind::Move) == moves_before_wink,
+                "cursor moved during wink while clicks disabled");
+        require(count(sink, SinkEvent::Kind::Click) == 0, "click sent while clicks disabled");
+
+        // Bilateral closure still toggles pause.
+        for (int i = 0; i < 40; ++i, t += kDt) {
+            c.update(gaze_frame(t, NormalizedPoint{0.50, 0.77}, EyeState::SustainedClosure));
+        }
+        require(!c.active(), "closure_toggles_pause did not toggle pause when clicks disabled");
+    });
 
     std::cout << "SUMMARY passed=" << passes << " failed=" << failures << '\n';
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;

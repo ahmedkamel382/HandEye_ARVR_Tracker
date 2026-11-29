@@ -6,7 +6,9 @@ Needs a built os_integration_capi.dll (out/build/...); those tests skip without 
 """
 
 import csv
+import gc
 import math
+import random
 import sys
 import threading
 import time
@@ -638,6 +640,69 @@ def test_non_finite_points_are_never_published(dsp_filter, bad, axis):
     assert dsp_filter.update(point, 2.0) == (osi_capi.FILTER_INVALID, None)
 
 
+@pytest.mark.parametrize("bad, replayed", [(math.inf, True), (-math.inf, False), (math.nan, False)])
+@pytest.mark.parametrize("axis", [0, 1])
+def test_held_sample_with_non_finite_coordinates_follows_the_core_gate(dsp_filter, bad, replayed, axis):
+    """freshness_gate.hpp: detected() is x >= 0 && y >= 0, and a HELD sample's coordinates are never used.
+    So HELD +Inf replays the cached point and keeps the filter history; HELD -Inf or NaN is not a detection and
+    ends tracking. (PR #7's Smoother reset on HELD +Inf: 2705 of 200,000 random frames differed from core.)"""
+    point = (bad, 0.4) if axis == 0 else (0.4, bad)
+    for with_filter in (True, False):
+        filt = dsp_filter if with_filter else None
+        gate = Smoother(filt)
+        gate.apply((0.2, 0.2), TRACKED, 1.0)
+        cached = gate.apply((0.3, 0.3), TRACKED, 1.033)[0]
+        assert gate.apply(point, HELD, 1.066) == ((cached, HELD) if replayed else (None, LOST))
+        after, state = gate.apply((0.4, 0.4), TRACKED, 1.1)
+        assert state == TRACKED
+        if with_filter and replayed:
+            assert after[0] < 0.4           # history kept: still smoothed
+        else:
+            assert after == (0.4, 0.4)      # history cleared (or no filter): the first sample is unsmoothed
+        if filt:
+            filt.reset()
+
+
+def test_smoother_drops_a_non_finite_filter_output_like_core():
+    """freshness_gate.hpp checks the point again after FilterOutcome::Ok and calls lose() (which resets the filter)
+    if it is not finite. The C API never returns such a point (next test); the Tester still applies core's rule."""
+    class InfiniteOk(FakeFilter):
+        def update(self, point, t):
+            self.calls.append(point)
+            return osi_capi.FILTER_OK, (math.inf, point[1])
+    f = InfiniteOk()
+    s = Smoother(f)
+    s._has_history = True                       # as after an earlier published point
+    assert s.apply((0.2, 0.4), TRACKED, 0.0) == (None, LOST)
+    assert f.calls[-1] is None, "the filter was not reset"
+    assert s.apply((0.2, 0.4), HELD, 0.1) == (None, LOST), "nothing may be replayed"
+
+
+@pytest.mark.parametrize("params", [(1.2, 4.0, 1.0), (0.8, 6.0, 1.5)], ids=["hand", "gaze"])
+def test_filter_ok_always_returns_a_finite_point_inside_the_screen(lib, params):
+    """The C API guarantee the Smoother relies on: FILTER_OK always comes with a finite point in [0, 1]."""
+    filt = lib.smoothing_filter(*params)
+    if filt is None:
+        pytest.skip("built without dsp_filter")
+    g = random.Random(7)
+    t = 0.0
+    oks = 0
+    try:
+        for i in range(20000):
+            q = g.random()
+            t += 1e-6 if q < 0.05 else 0.2501 if q < 0.08 else 1e6 if q < 0.081 else g.uniform(0.001, 0.05)
+            v = g.random()
+            x = g.choice([-1e300, -1.0, 0.0, 1.0, 2.0, 1e300]) if v < 0.1 else g.uniform(-0.2, 1.2)
+            status, point = filt.update((x, g.uniform(0.0, 1.0)), t)
+            if status == osi_capi.FILTER_OK:
+                oks += 1
+                assert math.isfinite(point[0]) and math.isfinite(point[1]), (i, x, t, point)
+                assert 0.0 <= point[0] <= 1.0 and 0.0 <= point[1] <= 1.0, (i, x, t, point)
+    finally:
+        filt.close()
+    assert oks > 15000
+
+
 def test_held_without_smoothing_replays_the_last_observation():
     gate = Smoother(None)
     assert gate.apply((0.9, 0.8), HELD, 0.0) == (None, LOST)
@@ -681,6 +746,13 @@ def test_uncalibrated_gaze_is_detected(lib):
     doc = IniDoc(defaults)
     doc.set("mapping", "gaze_region", "0.71 0.33 0.29 0.08")
     assert not gaze_is_uncalibrated(doc.text(), defaults)
+    for legacy in ("0.3 0.3 0.7 0.7", "0.25 0.25 0.75 0.75", "0.25 0.60 0.75 0.80"):
+        legacy_doc = IniDoc(defaults)
+        legacy_doc.set("mapping", "gaze_region", legacy)
+        assert gaze_is_uncalibrated(legacy_doc.text(), defaults)
+    explicit_cal = IniDoc(defaults)
+    explicit_cal.set("mapping", "gaze_calibrated", "true")
+    assert not gaze_is_uncalibrated(explicit_cal.text(), defaults)
 
 
 # ---------------------------------------------------------------- #7 Run checks
@@ -715,6 +787,88 @@ def test_run_checks_dialog_can_be_closed_early(make_app, tk_root, monkeypatch, c
     if not close_first:
         assert "ALL CHECKS PASSED" in text.get("1.0", "end")
 
+
+def _pending_timers(tk_root):
+    return set(tk_root.tk.splitlist(tk_root.tk.call("after", "info")))
+
+
+@pytest.mark.parametrize("schedule", ["startup", "run_checks", "tuning_edit"])
+def test_closing_the_window_cancels_its_tk_timers(make_app, tk_root, monkeypatch, schedule):
+    """Root cause of the intermittent test_run_checks_dialog_can_be_closed_early failure.
+
+    Destroying a window deletes its Python callbacks but leaves their Tcl `after` timers pending. Tkinter names a
+    callback after the memory address of a temporary object plus the function name ('<lambda>' for the patched
+    tick), so a later callback can be given the same name - for example a Scrollable `lambda e:` binding. When the
+    stale timer fires it calls that binding with no event argument (TypeError). The test that pumps the event loop
+    for 0.8 s is the one that runs the stale timers of earlier tests, hence the rare failure there.
+    Here the address reuse is simulated, so the failure is deterministic."""
+    monkeypatch.setattr(tester_app, "system_checks", lambda *a, **k: [(True, "fake check", "")])
+    before = _pending_timers(tk_root)
+    app = make_app()
+    if schedule == "run_checks":
+        app.run_checks()
+    elif schedule == "tuning_edit":
+        app._tuning_changed()
+    mine = _pending_timers(tk_root) - before
+    assert mine, "the app scheduled no timer, so this test checks nothing"
+
+    errors = []
+    monkeypatch.setattr(tk_root, "report_callback_exception", lambda *info: errors.append(info[1]))
+    app.root.destroy()
+    stale = _pending_timers(tk_root) & mine
+    for timer in stale:     # what address reuse does: a new event handler takes the stale timer's command name
+        name = tk_root.tk.splitlist(tk_root.tk.call("after", "info", timer))[0]
+        tk_root.tk.createcommand(name, tk.CallWrapper(lambda e: None, None, tk_root).__call__)
+        tk_root.tk.call("after", "cancel", timer)
+        tk_root.tk.call("after", 0, name)
+    for _ in range(5):
+        tk_root.update()
+    assert not stale and not errors, f"timers left running after the window closed: {sorted(stale)} {errors}"
+
+
+def test_no_timer_is_scheduled_after_the_window_closed(make_app, tk_root):
+    """A callback that runs during or after teardown must not start a timer that nothing would cancel."""
+    app = make_app()
+    app.root.destroy()
+    before = _pending_timers(tk_root)
+    assert app._after(10, lambda: None) is None
+    app._tuning_changed()                     # e.g. a slider trace firing late
+    assert _pending_timers(tk_root) == before and not app._timers
+
+
+def test_destroyed_windows_leave_no_tk_garbage_for_a_worker_thread(lib, tk_root, monkeypatch, request):
+    """CI: the Tk variables of destroyed Tester windows were freed by a garbage collection that happened to run on a
+    worker thread, where Tkinter raises "main thread is not in main loop". conftest.py now collects after every test
+    on the main thread. This reproduces the hazard, then shows that a main-thread collection leaves nothing behind."""
+    assert "collect_tk_garbage_on_the_main_thread" in request.fixturenames, "conftest.py no longer collects"
+    monkeypatch.setattr(tester_app.TesterApp, "tick", lambda self: None)
+    errors = []
+    monkeypatch.setattr(sys, "unraisablehook", lambda info: errors.append(info.exc_value))
+
+    def leave_a_destroyed_app():
+        window = tk.Toplevel(tk_root)
+        window.withdraw()
+        tester_app.TesterApp(window, lib, lambda text: None)
+        window.destroy()
+
+    def collect_on_a_worker_thread():
+        worker = threading.Thread(target=gc.collect)
+        worker.start()
+        worker.join()
+
+    gc.collect()
+    gc.disable()                                    # only the explicit collections below may run
+    try:
+        leave_a_destroyed_app()
+        collect_on_a_worker_thread()
+        assert errors and all(isinstance(e, RuntimeError) for e in errors), "setup: the hazard did not reproduce"
+        errors.clear()
+        leave_a_destroyed_app()
+        gc.collect()                                # what the conftest fixture does after every test
+        collect_on_a_worker_thread()
+        assert not errors, errors[:3]
+    finally:
+        gc.enable()
 
 # ---------------------------------------------------------------- Space shortcut
 
@@ -1052,6 +1206,246 @@ def test_middle_click_counts_in_the_accuracy_test(make_app, monkeypatch):
     assert seen == [True]
 
 
+def test_gaze_source_matches_engine_vertical_sign_and_directions(monkeypatch):
+    tester_engine.prepare_ai_imports()
+    import gaze_intent as gi
+
+    class FakeTracker:
+        def __init__(self):
+            self.detector = object()
+            self.outputs = iter([
+                (-12.0, 10.0, 0.0, 0.0, 0, [object()]),   # UP-LEFT: negative yaw, positive pitch
+                (12.0, -10.0, 0.0, 0.0, 0, [object()]),   # DOWN-RIGHT: positive yaw, negative pitch
+            ])
+
+        def process_frame(self, rgb, ts):
+            return next(self.outputs)
+
+        def shutdown(self):
+            pass
+
+    monkeypatch.setattr(gi, "GazeIntent", FakeTracker)
+    src = tester_engine.GazeSource()
+    blank = np.zeros((16, 16, 3), dtype=np.uint8)
+    try:
+        up_left = src.process(blank)
+        down_right = src.process(blank)
+    finally:
+        src.close()
+
+    assert up_left.point is not None and down_right.point is not None
+    assert up_left.point[0] == pytest.approx(0.3, abs=1e-9)
+    assert up_left.point[1] == pytest.approx(0.5 - 10.0 / 60.0, abs=1e-9)
+    assert down_right.point[0] == pytest.approx(0.7, abs=1e-9)
+    assert down_right.point[1] == pytest.approx(0.5 + 10.0 / 60.0, abs=1e-9)
+    assert up_left.point[0] < down_right.point[0] and up_left.point[1] < down_right.point[1]
+
+
+def test_uncalibrated_default_gaze_region_keeps_candidate_neutral_inside_screen(lib):
+    defaults = IniDoc(lib.default_settings_ini())
+    defaults.set("mapping", "cursor_source", "gaze_only")
+    c = lib.controller(defaults.text(), all_monitors=False, real_mouse=False)
+    try:
+        target, _ = c.geometry()
+        # Candidate HGB abs_pitch + ET rel_yaw golden neutral: abs_yaw=+0.837 deg -> 0.514, abs_pitch=-16.277 deg -> 0.771
+        r = c.update(0.0, None, osi_capi.TrackerInput((0.514, 0.771), 0))
+        assert r.cursor is not None
+        cx, cy = r.cursor
+        assert target[0] + 50 < cx < target[0] + target[2] - 50
+        assert target[1] + 50 < cy < target[1] + target[3] - 50
+    finally:
+        c.close()
+
+
+def test_clicks_disabled_keeps_gaze_blink_lock_and_blocks_clicks(lib, worker, monkeypatch):
+    # Direct C API check
+    doc = IniDoc(lib.default_settings_ini())
+    doc.set("mapping", "cursor_source", "gaze_only")
+    c = lib.controller(doc.text(), all_monitors=False, real_mouse=False)
+    try:
+        c.set_active(True)
+        c.set_clicks_enabled(False)
+        t = 0.0
+        for _ in range(6):
+            r = c.update(t, None, osi_capi.TrackerInput((0.50, 0.77), 0))
+            t += 1.0 / 32.0
+        base_cursor = r.cursor
+        for _ in range(12):
+            rw = c.update(t, None, osi_capi.TrackerInput((0.95, 0.05), 1))
+            assert rw.cursor == base_cursor
+            assert not any(
+                e.kind in (osi_capi.EVENT_CLICK, osi_capi.EVENT_DOWN) for e in c.drain_events()
+            )
+            t += 1.0 / 32.0
+    finally:
+        c.close()
+
+    # Worker _step check: clicks=False must still forward gaze.state (not overwrite with 0)
+    class _WinkGaze(FakeGaze):
+        def process(self, rgb):
+            return tester_engine.GazeObs(point=(0.95, 0.05), state=1, ms=1.0, face=True)
+
+    engine, state, _, cv2 = worker("gaze")
+    state.gaze = _WinkGaze()
+    seen_states = []
+    orig_update = state.controller.update
+
+    def _spy_update(t_val, hand_in, gaze_in):
+        if gaze_in is not None:
+            seen_states.append(gaze_in.state)
+        return orig_update(t_val, hand_in, gaze_in)
+
+    monkeypatch.setattr(state.controller, "update", _spy_update)
+    cfg = replace(state.config, clicks=False)
+    engine._apply_config(state, cfg, engine.settings_text(), cv2)
+    engine._step(state, cfg, cv2)
+    assert seen_states == [1]
+    assert state.controller.count(osi_capi.EVENT_CLICK) == 0
+
+
+# ---- [Engineer 5] P1 #4: Non-finite validation & recovery across Tester & osi_capi ----
+
+@pytest.mark.parametrize("bad", [math.inf, -math.inf, math.nan])
+def test_smoother_rejects_nonfinite_and_recovers(dsp_filter, bad):
+    for filt in (dsp_filter, None):
+        gate = Smoother(filt)
+        pt0, trk0 = gate.apply((0.3, 0.4), TRACKED, 1.0)
+        assert pt0 is not None and trk0 == TRACKED
+        assert gate.apply((bad, 0.4), TRACKED, 1.1) == (None, LOST)
+        assert gate.apply((0.3, bad), TRACKED, 1.2) == (None, LOST)
+        # Held must not replay after invalid reset
+        assert gate.apply((0.3, 0.4), HELD, 1.3) == (None, LOST)
+        # Clean frame recovers immediately
+        pt_rec, trk_rec = gate.apply((0.6, 0.7), TRACKED, 1.4)
+        assert pt_rec is not None and trk_rec == TRACKED
+        assert math.isfinite(pt_rec[0]) and math.isfinite(pt_rec[1])
+
+
+def test_hand_source_rejects_nonfinite_index_and_hand_and_recovers():
+    # Bypass __init__ to test HandSource.process normalization without loading MediaPipe weights
+    blank = np.zeros((16, 16, 3), dtype=np.uint8)
+
+    # Index mode
+    src_idx = tester_engine.HandSource.__new__(tester_engine.HandSource)
+    src_idx.kind = "index"
+
+    class _FakeIdx:
+        def __init__(self, seq):
+            self._seq = iter(seq)
+
+        def track(self, _):
+            return next(self._seq)
+
+    src_idx.tracker = _FakeIdx([
+        type("R", (), {"valid": True, "x": float("inf"), "y": 0.5, "camera_x": 0.5, "camera_y": 0.5, "status": "TRACKING"})(),
+        type("R", (), {"valid": True, "x": 0.4, "y": 0.6, "camera_x": 0.4, "camera_y": 0.6, "status": "TRACKING"})(),
+    ])
+    obs_bad = src_idx.process(blank)
+    assert obs_bad.point is None and obs_bad.tracking == LOST
+    obs_ok = src_idx.process(blank)
+    assert obs_ok.point == (0.4, 0.6) and obs_ok.tracking == TRACKED
+
+    # Hand gesture mode
+    src_hand = tester_engine.HandSource.__new__(tester_engine.HandSource)
+    src_hand.kind = "hand"
+
+    class _FakeHand:
+        def __init__(self):
+            self.status = "DETECTED"
+            self._last_bbox = None
+            self.last_confidence = 0.9
+            self._seq = iter([
+                (float("nan"), 0.5, 1),
+                (float("inf"), 0.5, 1),
+                (0.25, 0.75, 1),
+            ])
+
+        def process_frame(self, _):
+            return next(self._seq)
+
+    src_hand.tracker = _FakeHand()
+    for _ in range(2):
+        bad_obs = src_hand.process(blank)
+        assert bad_obs.point is None and bad_obs.tracking == LOST
+    ok_obs = src_hand.process(blank)
+    assert ok_obs.point == (0.25, 0.75) and ok_obs.tracking == TRACKED and ok_obs.state == 1
+
+
+@pytest.mark.parametrize("bad", [math.inf, -math.inf, math.nan])
+def test_osi_capi_rejects_nonfinite_tracker_points_and_recovers(lib, bad):
+    ini = lib.default_settings_ini()
+    c = lib.controller(ini, all_monitors=False, real_mouse=False)
+    try:
+        c.set_active(True)
+        # Before any valid sample, non-finite input must not produce a cursor
+        r0 = c.update(0.05, osi_capi.TrackerInput((bad, 0.5), 0, TRACKED), None)
+        assert r0.cursor is None and not r0.moved
+
+        # Establish a valid cursor, then inject non-finite X and Y
+        good = c.update(0.10, osi_capi.TrackerInput((0.5, 0.5), 0, TRACKED), None)
+        assert good.cursor is not None and good.moved
+        r1 = c.update(0.20, osi_capi.TrackerInput((bad, 0.5), 0, TRACKED), None)
+        assert not r1.moved and r1.cursor == good.cursor
+        r2 = c.update(0.30, osi_capi.TrackerInput((0.5, bad), 0, TRACKED), None)
+        assert not r2.moved and r2.cursor == good.cursor
+
+        # Next clean sample moves cleanly to the new position
+        rec = c.update(0.40, osi_capi.TrackerInput((0.6, 0.4), 0, TRACKED), None)
+        assert rec.moved and rec.cursor is not None and rec.cursor != good.cursor
+    finally:
+        c.close()
+
+
+def test_old_placeholder_gaze_region_counts_as_uncalibrated(lib):
+    old = IniDoc(lib.default_settings_ini())
+    old.lines = [line for line in old.lines if not line.startswith("settings_version")]
+    old.set("mapping", "gaze_region", "0.3 0.3 0.7 0.7")
+    assert gaze_is_uncalibrated(old.text(), lib.default_settings_ini())
+
+
+def test_real_mouse_clicks_disabled_keeps_blink_lock_pauses_and_never_resumes(worker, monkeypatch):
+    engine, state, log, cv2 = worker("gaze")
+    monkeypatch.setattr(engine, "_escape_pressed", lambda: False)
+    monkeypatch.setattr(engine, "_physical_mouse_check", lambda *args: False)
+    config = replace(state.config, real_mouse=True, clicks=False)   # keep worker's record-only controller
+    start_paused(state, config, active=True)
+    state.controller.set_clicks_enabled(config.clicks)
+
+    gaze_seq = iter([
+        *([GazeObs(point=(0.50, 0.77), state=0, face=True)] * 6),
+        *([GazeObs(point=(0.95, 0.05), state=1, face=True)] * 10),   # left wink with noisy coordinates
+    ])
+
+    class _SeqGaze:
+        def process(self, frame):
+            return next(gaze_seq, GazeObs(point=(0.50, 0.77), state=0, face=True))
+
+        def close(self):
+            pass
+
+    state.gaze = _SeqGaze()
+    for _ in range(6):
+        time.sleep(0.015)
+        engine._step(state, config, cv2)
+    base_cursor = state.last_report.cursor
+    assert base_cursor is not None
+
+    # During wink with real_mouse=True and clicks=False: blink lock freezes cursor and emits zero clicks.
+    for _ in range(10):
+        time.sleep(0.015)
+        engine._step(state, config, cv2)
+        assert state.last_report.cursor == base_cursor
+    assert state.controller.count(osi_capi.EVENT_CLICK) == 0
+
+    # 1 s eye closure pauses active real-mouse output even with clicks=False, then never resumes it.
+    state.gaze = ClosedEyes()
+    run_for(engine, state, config, cv2, 1.6)
+    assert not state.last_report.active
+    assert state.controller.count(osi_capi.EVENT_CLICK) == 0
+    run_for(engine, state, config, cv2, 1.6)
+    assert not state.last_report.active
+
+
 # ============================================================ 23 Nov: same input validation as core_engine
 
 from types import SimpleNamespace  # noqa: E402
@@ -1083,6 +1477,18 @@ class ScriptedDetector:
 
     def detect(self, image):
         return SimpleNamespace(hand_landmarks=[], hand_world_landmarks=[], handedness=[])
+
+    def close(self):
+        pass
+
+
+# ---------------------------------------------------------------- real mouse: gestures may pause, never resume
+
+class ClosedEyes:
+    """Eyes closed for the whole test (gaze state 3 = sustained closure)."""
+
+    def process(self, frame):
+        return GazeObs(point=(0.5, 0.5), state=3, face=True)
 
     def close(self):
         pass
@@ -1173,3 +1579,170 @@ def test_invalid_face_input_never_becomes_a_gaze_point(scripted_mediapipe, label
     assert observations[39].point is not None, "setup: no gaze point after calibration"
     assert observations[40].point is None, f"{label} produced a gaze point"
     assert not observations[40].face
+
+
+class Fist:
+    def process(self, frame):
+        return HandObs(point=(0.5, 0.5), state=2, tracking=TRACKED, status="DETECTED")
+
+    def close(self):
+        pass
+
+
+def run_for(engine, state, config, cv2, seconds):
+    end = time.perf_counter() + seconds
+    while time.perf_counter() < end:
+        time.sleep(0.015)
+        engine._step(state, config, cv2)
+
+
+def start_paused(state, config, active=False):
+    state.config = config
+    state.controller.set_active(active)
+    state.last_report = osi_capi.Report(active=active)
+
+
+@pytest.mark.parametrize("clicks", [True, False])
+def test_real_mouse_eye_closure_never_switches_output_on(worker, monkeypatch, clicks):
+    engine, state, log, cv2 = worker("gaze")
+    monkeypatch.setattr(engine, "_escape_pressed", lambda: False)
+    monkeypatch.setattr(engine, "_physical_mouse_check", lambda *args: False)
+    config = replace(state.config, real_mouse=True, clicks=clicks)   # record-only controller: no real output
+    start_paused(state, config)
+    state.gaze = ClosedEyes()
+    run_for(engine, state, config, cv2, 1.6)                         # closure onset is 1.0 s
+    assert not state.last_report.active
+
+
+def test_real_mouse_eye_closure_still_pauses(worker, monkeypatch):
+    engine, state, log, cv2 = worker("gaze")
+    monkeypatch.setattr(engine, "_escape_pressed", lambda: False)
+    monkeypatch.setattr(engine, "_physical_mouse_check", lambda *args: False)
+    config = replace(state.config, real_mouse=True)
+    start_paused(state, config, active=True)                         # switched on with Activate
+    state.gaze = ClosedEyes()
+    run_for(engine, state, config, cv2, 1.6)
+    assert not state.last_report.active
+
+
+def test_simulation_eye_closure_never_resumes_either(worker, monkeypatch):
+    engine, state, log, cv2 = worker("gaze")
+    config = replace(state.config, real_mouse=False)
+    start_paused(state, config)
+    state.gaze = ClosedEyes()
+    run_for(engine, state, config, cv2, 1.6)
+    assert not state.last_report.active                              # the controller itself never resumes
+
+
+def test_real_mouse_fist_toggle_never_switches_output_on(worker, monkeypatch, lib):
+    engine, state, log, cv2 = worker("hand")
+    monkeypatch.setattr(engine, "_escape_pressed", lambda: False)
+    monkeypatch.setattr(engine, "_physical_mouse_check", lambda *args: False)
+    doc = IniDoc(lib.default_settings_ini())
+    doc.set("gestures", "fist_action", "toggle_pause")
+    assert state.controller.apply_settings(doc.text()) is None
+    state.zone = IniDoc(doc.text())
+    config = replace(state.config, real_mouse=True)
+    start_paused(state, config)
+    state.hand = Fist()
+    run_for(engine, state, config, cv2, 0.8)                         # fist onset is 0.3 s
+    assert not state.last_report.active
+
+
+# ============================================================ Engineer 4 DSP contract through the Tester gate
+# The Tester feeds Engineer 4's real filter (os_integration_capi.dll) through Smoother, as core feeds it through
+# freshness_gate.hpp. Timing rules: dt >= 1 us accepted, dt > 250 ms re-initialises, dt == 250 ms does not.
+
+def fresh_gate(lib):
+    filt = lib.smoothing_filter(1.2, 4.0, 1.0)                     # Engineer 4's hand parameters
+    if filt is None:
+        pytest.skip("built without dsp_filter")
+    return Smoother(filt)
+
+
+def test_dsp_exactly_250_ms_keeps_history_and_longer_reinitialises(lib):
+    kept, reset = fresh_gate(lib), fresh_gate(lib)
+    for gate in (kept, reset):
+        gate.apply((0.2, 0.2), TRACKED, 1.0)
+    point, _ = kept.apply((0.8, 0.8), TRACKED, 1.25)               # exactly 0.25 s later (exact in binary)
+    assert point != (0.8, 0.8) and 0.2 < point[0] < 0.8, "a 250 ms gap must not reset the filter"
+    point, _ = reset.apply((0.8, 0.8), TRACKED, 1.2500001)         # strictly more than 0.25 s
+    assert point == (0.8, 0.8), "a gap over 250 ms must re-initialise to the new observation"
+
+
+def test_dsp_minimum_interval_is_one_microsecond(lib):
+    accepted, rejected = fresh_gate(lib), fresh_gate(lib)
+    for gate in (accepted, rejected):
+        gate.apply((0.2, 0.2), TRACKED, 0.0)
+    assert accepted.apply((0.8, 0.8), TRACKED, 1e-6)[1] == TRACKED   # exactly 1 us: accepted
+    assert rejected.apply((0.8, 0.8), TRACKED, 0.5e-6) == ((0.2, 0.2), HELD), "under 1 us must replay as held"
+
+
+def test_dsp_held_does_not_advance_the_filter(lib):
+    with_held, without = fresh_gate(lib), fresh_gate(lib)
+    for gate in (with_held, without):
+        gate.apply((0.2, 0.2), TRACKED, 0.0)
+        gate.apply((0.4, 0.4), TRACKED, 0.033)
+    assert with_held.apply((0.9, 0.9), HELD, 0.066)[1] == HELD
+    assert with_held.apply((0.5, 0.5), TRACKED, 0.1) == without.apply((0.5, 0.5), TRACKED, 0.1)
+
+
+def test_dsp_lost_clears_and_the_first_sample_after_recovery_is_unsmoothed(lib):
+    gate = fresh_gate(lib)
+    gate.apply((0.2, 0.2), TRACKED, 0.0)
+    gate.apply((0.4, 0.4), TRACKED, 0.033)
+    assert gate.apply(None, LOST, 0.066) == (None, LOST)
+    assert gate.apply((0.7, 0.3), HELD, 0.1) == (None, LOST), "a held frame after loss has nothing to replay"
+    assert gate.apply((0.7, 0.3), TRACKED, 0.133) == ((0.7, 0.3), TRACKED)
+
+
+def test_dsp_zero_zero_is_a_valid_coordinate(lib):
+    gate = fresh_gate(lib)
+    assert gate.apply((0.0, 0.0), TRACKED, 0.0) == ((0.0, 0.0), TRACKED)
+    assert gate.apply((0.0, 0.0), HELD, 0.033) == ((0.0, 0.0), HELD)
+
+
+def test_dsp_rejected_coordinates_never_become_published_or_cached(lib):
+    gate = fresh_gate(lib)
+    gate.apply((0.2, 0.3), TRACKED, 1.0)
+    for bad in [(math.nan, 0.5), (math.inf, 0.5), (0.5, -math.inf)]:
+        assert gate.apply(bad, TRACKED, 2.0) == (None, LOST)
+        assert gate.apply(bad, HELD, 2.1) == (None, LOST)
+    assert gate.apply((0.9, 0.9), TRACKED, 0.5) == ((0.9, 0.9), TRACKED)    # history cleared: an earlier time is fresh
+    gate2 = fresh_gate(lib)
+    gate2.apply((0.2, 0.3), TRACKED, 1.0)
+    assert gate2.apply((0.9, 0.8), TRACKED, 1.0) == ((0.2, 0.3), HELD)    # duplicate time: never the raw point
+    assert gate2.apply((0.9, 0.8), HELD, 1.1) == ((0.2, 0.3), HELD)
+
+
+def test_dsp_hand_and_gaze_channels_are_independent(lib):
+    hand, gaze = fresh_gate(lib), Smoother(lib.smoothing_filter(0.8, 6.0, 1.5))   # Engineer 4's gaze parameters
+    for gate in (hand, gaze):
+        gate.apply((0.2, 0.2), TRACKED, 0.0)
+        gate.apply((0.4, 0.4), TRACKED, 0.033)
+    reference = Smoother(lib.smoothing_filter(0.8, 6.0, 1.5))
+    reference.apply((0.2, 0.2), TRACKED, 0.0)
+    reference.apply((0.4, 0.4), TRACKED, 0.033)
+    hand.apply(None, LOST, 0.066)                                   # the hand is lost ...
+    assert gaze.apply((0.5, 0.5), TRACKED, 0.066) == reference.apply((0.5, 0.5), TRACKED, 0.066)   # ... gaze unaffected
+
+
+# ============================================================ C interface compatibility
+
+def test_library_refuses_a_dll_of_another_version(lib, monkeypatch):
+    monkeypatch.setattr(osi_capi, "EXPECTED_VERSION", lib.version + 1)
+    with pytest.raises(RuntimeError, match="rebuild"):
+        osi_capi.OsiLibrary(lib.path)
+
+
+def test_library_uses_the_dll_named_by_the_launcher(lib, monkeypatch, tmp_path):
+    monkeypatch.setenv("OSI_CAPI_DLL", str(lib.path))
+    assert osi_capi.find_dll(tmp_path) == lib.path
+    monkeypatch.setenv("OSI_CAPI_DLL", str(tmp_path / "missing.dll"))
+    assert osi_capi.find_dll(tmp_path) is None                      # no out/build under tmp_path either
+
+
+def test_library_reports_a_missing_dll_clearly(monkeypatch, tmp_path):
+    monkeypatch.setattr(osi_capi, "find_dll", lambda start=None: None)
+    with pytest.raises(FileNotFoundError, match="os_integration_capi.dll"):
+        osi_capi.OsiLibrary()

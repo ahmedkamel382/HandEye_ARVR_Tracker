@@ -112,6 +112,7 @@ std::wstring utf8ToWide(const std::string& s) {
 // ---------------------------------------------------------------- config ----
 struct Config {
     int         camera_index = 0;
+    std::string camera_backend = "auto";    // auto | dshow | msmf (Windows capture backend preference)
     std::string video_path;                 // read a file instead of a webcam (repeatable tests)
     int         width  = 640;
     int         height = 480;
@@ -641,7 +642,7 @@ void aiThread(Pipeline& P) {
 void usage() {
     std::printf(
 "core_engine - camera -> hand/gaze trackers -> filter -> OS output\n\n"
-"source:   --camera N | --video FILE | --width W --height H --fps F\n"
+"source:   --camera N | --video FILE | --width W --height H --fps F | --camera-backend auto|dshow|msmf\n"
 "loop:     --pool N (frames in flight, default 8) | --process-all | --seconds N | --preview\n"
 "          --target-zone left|center|right (preview-only positioning overlay)\n"
 "modules:  --no-gaze | --no-hand | --hand-roi N (experimental crop) | --gaze-models DIR (default <ai-root>/gaze_intent/models)\n"
@@ -685,6 +686,7 @@ std::string decodeFourcc(double raw_fourcc) {
 }
 
 struct CameraNegotiation {
+    std::string backend;
     std::string fourcc;
     int width = 0;
     int height = 0;
@@ -692,8 +694,48 @@ struct CameraNegotiation {
     double auto_exposure = 0.0;
 };
 
+struct FrameQuality {
+    double mean_luma = 0.0;
+    double est_noise_sigma = 0.0;
+};
+
+// Pure single-frame startup diagnostic (zero temporal state, zero mutation of tracked frames).
+// Uses Immerkaer (1996) 3x3 fast Laplacian noise estimator on grayscale luma.
+FrameQuality measureFrameQuality(const cv::Mat& bgr) {
+    FrameQuality q;
+    if (bgr.empty() || bgr.rows < 3 || bgr.cols < 3) return q;
+    cv::Mat gray;
+    if (bgr.channels() == 3) {
+        cv::cvtColor(bgr, gray, cv::COLOR_BGR2GRAY);
+    } else if (bgr.channels() == 1) {
+        gray = bgr;
+    } else {
+        return q;
+    }
+    q.mean_luma = cv::mean(gray)[0];
+    double abs_sum = 0.0;
+    const int H = gray.rows;
+    const int W = gray.cols;
+    for (int y = 1; y < H - 1; ++y) {
+        const uint8_t* prev = gray.ptr<uint8_t>(y - 1);
+        const uint8_t* curr = gray.ptr<uint8_t>(y);
+        const uint8_t* next = gray.ptr<uint8_t>(y + 1);
+        for (int x = 1; x < W - 1; ++x) {
+            const int v = int(prev[x - 1]) - 2 * int(prev[x]) + int(prev[x + 1])
+                        - 2 * int(curr[x - 1]) + 4 * int(curr[x]) - 2 * int(curr[x + 1])
+                        + int(next[x - 1]) - 2 * int(next[x]) + int(next[x + 1]);
+            abs_sum += double(v < 0 ? -v : v);
+        }
+    }
+    const double pixels = double(H - 2) * double(W - 2);
+    // sqrt(pi / 2) / 6 = 0.20888568955258338
+    q.est_noise_sigma = (pixels > 0.0) ? (0.20888568955258338 * abs_sum / pixels) : 0.0;
+    return q;
+}
+
 CameraNegotiation queryCameraNegotiation(cv::VideoCapture& cap, int fallback_w = 0, int fallback_h = 0) {
     CameraNegotiation n;
+    try { n.backend = cap.getBackendName(); } catch (...) { n.backend = "UNKNOWN"; }
     n.fourcc = decodeFourcc(cap.get(cv::CAP_PROP_FOURCC));
     const double gw = cap.get(cv::CAP_PROP_FRAME_WIDTH);
     const double gh = cap.get(cv::CAP_PROP_FRAME_HEIGHT);
@@ -704,8 +746,75 @@ CameraNegotiation queryCameraNegotiation(cv::VideoCapture& cap, int fallback_w =
     return n;
 }
 
-// Opens the camera (or the video file). On Windows the camera is tried with DirectShow first, then with the
-// default backend. Prints what to try when nothing works.
+void configureCameraFormat(cv::VideoCapture& cap, const Config& cfg) {
+    const double mjpg = cv::VideoWriter::fourcc('M', 'J', 'P', 'G');
+    cap.set(cv::CAP_PROP_FOURCC,       mjpg);
+    cap.set(cv::CAP_PROP_FRAME_WIDTH,  cfg.width);
+    cap.set(cv::CAP_PROP_FRAME_HEIGHT, cfg.height);
+    cap.set(cv::CAP_PROP_FPS,          cfg.fps);
+    cap.set(cv::CAP_PROP_BUFFERSIZE,   1);
+    // Some Windows DirectShow / Media Foundation UVC drivers reset FOURCC on size change or require size-first ordering.
+    if (decodeFourcc(cap.get(cv::CAP_PROP_FOURCC)) != "MJPG") {
+        cap.set(cv::CAP_PROP_FRAME_WIDTH,  cfg.width);
+        cap.set(cv::CAP_PROP_FRAME_HEIGHT, cfg.height);
+        cap.set(cv::CAP_PROP_FOURCC,       mjpg);
+        cap.set(cv::CAP_PROP_FPS,          cfg.fps);
+        cap.set(cv::CAP_PROP_BUFFERSIZE,   1);
+    }
+}
+
+// Frames per second the camera really delivers (reads n frames). Optionally captures the last
+// non-empty post-warmup frame so startup quality diagnostics avoid cold black frames.
+double measureFps(cv::VideoCapture& cap, int n = 30, cv::Mat* last_frame = nullptr) {
+    cv::Mat m, last;
+    const auto t0 = Clock::now();
+    int got = 0;
+    for (int i = 0; i < n; ++i) {
+        if (cap.read(m) && !m.empty()) {
+            ++got;
+            if (last_frame) last = m;
+        } else {
+            break;
+        }
+    }
+    const double sec = usBetween(t0, Clock::now()) / 1e6;
+    if (last_frame && !last.empty()) last.copyTo(*last_frame);
+    return (got > 1 && sec > 0.0) ? double(got) / sec : 0.0;
+}
+
+// Fast startup cadence probe used by --camera-backend auto to compare DSHOW vs MSMF real FPS
+// without adding multi-second startup stalls.
+double probeCameraCadence(cv::VideoCapture& cap, cv::Mat& sample_frame, int max_frames = 12, double max_sec = 0.8) {
+    sample_frame.release();
+    cv::Mat m;
+    int warmed = 0;
+    for (int i = 0; i < 15 && warmed < 3; ++i) {
+        if (cap.read(m) && !m.empty()) {
+            ++warmed;
+            m.copyTo(sample_frame);
+        }
+    }
+    if (sample_frame.empty() || sample_frame.type() != CV_8UC3) return 0.0;
+    const auto t0 = Clock::now();
+    int got = 0;
+    for (int i = 0; i < max_frames; ++i) {
+        if (cap.read(m) && !m.empty()) {
+            ++got;
+            m.copyTo(sample_frame);
+            const double elapsed = usBetween(t0, Clock::now()) / 1e6;
+            if (got >= 4 && elapsed >= max_sec) break;
+        } else {
+            break;
+        }
+    }
+    const double sec = usBetween(t0, Clock::now()) / 1e6;
+    return (got > 1 && sec > 0.0) ? double(got) / sec : 0.0;
+}
+
+// Opens the camera (or the video file). On Windows in 'auto' mode, DirectShow is tried first; if DirectShow
+// negotiates MJPG at >= 25 FPS, its open handle is kept immediately. Otherwise Media Foundation (CAP_MSMF) is
+// probed and kept open whenever it delivers valid CV_8UC3 frames at higher real cadence (>= 25 FPS or +3 FPS
+// faster than DSHOW), regardless of OpenCV's MSMF FOURCC reporting (e.g. 0x00000016 vs MJPG).
 bool openSource(const Config& cfg, cv::VideoCapture& cap) {
     if (!cfg.video_path.empty()) {
         std::string lower_ext;
@@ -724,49 +833,75 @@ bool openSource(const Config& cfg, cv::VideoCapture& cap) {
         if (!cap.isOpened()) std::fprintf(stderr, "Could not open the video file: %s\n", cfg.video_path.c_str());
         return cap.isOpened();
     }
-    bool ok;
+    bool ok = false;
 #ifdef _WIN32
-    ok = cap.open(cfg.camera_index, cv::CAP_DSHOW);
-    if (!ok) {
-        std::fprintf(stderr, "[camera] DirectShow could not open camera %d, trying the default backend...\n", cfg.camera_index);
-        ok = cap.open(cfg.camera_index);
+    if (cfg.camera_backend == "dshow") {
+        ok = cap.open(cfg.camera_index, cv::CAP_DSHOW);
+        if (ok) configureCameraFormat(cap, cfg);
+    } else if (cfg.camera_backend == "msmf") {
+        ok = cap.open(cfg.camera_index, cv::CAP_MSMF);
+        if (ok) configureCameraFormat(cap, cfg);
+    } else {
+        const bool dshow_ok = cap.open(cfg.camera_index, cv::CAP_DSHOW);
+        std::string dshow_fourcc = "NONE";
+        double dshow_fps = 0.0;
+        bool dshow_usable = false;
+        if (dshow_ok) {
+            configureCameraFormat(cap, cfg);
+            dshow_fourcc = decodeFourcc(cap.get(cv::CAP_PROP_FOURCC));
+            cv::Mat dshow_sample;
+            dshow_fps = probeCameraCadence(cap, dshow_sample);
+            dshow_usable = (!dshow_sample.empty() && dshow_sample.type() == CV_8UC3);
+        }
+        if (dshow_usable && dshow_fourcc == "MJPG" && dshow_fps >= 25.0) {
+            ok = true;
+        } else {
+            if (dshow_ok) cap.release();
+            cv::VideoCapture msmf_cap;
+            if (msmf_cap.open(cfg.camera_index, cv::CAP_MSMF)) {
+                configureCameraFormat(msmf_cap, cfg);
+                const std::string msmf_fourcc = decodeFourcc(msmf_cap.get(cv::CAP_PROP_FOURCC));
+                cv::Mat msmf_sample;
+                const double msmf_fps = probeCameraCadence(msmf_cap, msmf_sample);
+                const bool msmf_usable = (!msmf_sample.empty() && msmf_sample.type() == CV_8UC3);
+                const bool msmf_faster = (msmf_fps > dshow_fps) &&
+                                         (msmf_fps >= 25.0 || msmf_fps >= dshow_fps + 3.0);
+                if (msmf_usable && (!dshow_usable || msmf_faster)) {
+                    if (dshow_ok) {
+                        std::printf("[camera] DirectShow delivered %.1f FPS (%s); switched to Media Foundation (CAP_MSMF, %.1f FPS, FOURCC=%s)\n",
+                                    dshow_fps, dshow_fourcc.c_str(), msmf_fps, msmf_fourcc.c_str());
+                    }
+                    cap = std::move(msmf_cap);
+                    ok = true;
+                } else {
+                    msmf_cap.release();
+                }
+            }
+            if (!ok && dshow_ok) {
+                ok = cap.open(cfg.camera_index, cv::CAP_DSHOW);
+                if (ok) configureCameraFormat(cap, cfg);
+            }
+            if (!ok) {
+                std::fprintf(stderr, "[camera] DirectShow/MSMF could not open camera %d, trying the default backend...\n", cfg.camera_index);
+                ok = cap.open(cfg.camera_index);
+                if (ok) configureCameraFormat(cap, cfg);
+            }
+        }
     }
 #else
     ok = cap.open(cfg.camera_index);
+    if (ok) configureCameraFormat(cap, cfg);
 #endif
     if (!ok) {
         std::fprintf(stderr,
-            "Could not open camera %d.\n"
+            "Could not open camera %d (backend=%s).\n"
             "  - Another program may be using it (browser tab, Teams/Zoom, the Python collector scripts): close it.\n"
             "  - Windows: Settings > Privacy & security > Camera must allow desktop apps.\n"
-            "  - Try another camera: --camera 1\n", cfg.camera_index);
+            "  - Try another camera or backend: --camera 1 | --camera-backend msmf | --camera-backend dshow\n",
+            cfg.camera_index, cfg.camera_backend.c_str());
         return false;
     }
-    const double mjpg = cv::VideoWriter::fourcc('M', 'J', 'P', 'G');
-    cap.set(cv::CAP_PROP_FOURCC,       mjpg);
-    cap.set(cv::CAP_PROP_FRAME_WIDTH,  cfg.width);
-    cap.set(cv::CAP_PROP_FRAME_HEIGHT, cfg.height);
-    cap.set(cv::CAP_PROP_FPS,          cfg.fps);
-    cap.set(cv::CAP_PROP_BUFFERSIZE,   1);
-    // Verify FOURCC after resolution/FPS negotiation; some DirectShow drivers reset FOURCC on size changes.
-    if (decodeFourcc(cap.get(cv::CAP_PROP_FOURCC)) != "MJPG") {
-        cap.set(cv::CAP_PROP_FOURCC, mjpg);
-        cap.set(cv::CAP_PROP_FRAME_WIDTH,  cfg.width);
-        cap.set(cv::CAP_PROP_FRAME_HEIGHT, cfg.height);
-        cap.set(cv::CAP_PROP_FPS,          cfg.fps);
-        cap.set(cv::CAP_PROP_BUFFERSIZE,   1);
-    }
     return true;
-}
-
-// Frames per second the camera really delivers (reads n frames).
-double measureFps(cv::VideoCapture& cap, int n = 30) {
-    cv::Mat m;
-    const auto t0 = Clock::now();
-    int got = 0;
-    for (int i = 0; i < n; ++i) { if (cap.read(m) && !m.empty()) ++got; else break; }
-    const double sec = usBetween(t0, Clock::now()) / 1e6;
-    return (got > 1 && sec > 0.0) ? double(got) / sec : 0.0;
 }
 
 bool parseTriple(const std::string& s, std::vector<double>& out) {
@@ -789,6 +924,13 @@ Config parseArgs(int argc, char** argv, bool& ok) {
         const std::string a = argv[i];
         auto next = [&]() -> const char* { return (i + 1 < argc) ? argv[++i] : ""; };
         if      (a == "--camera")         c.camera_index = std::atoi(next());
+        else if (a == "--camera-backend") {
+            c.camera_backend = next();
+            if (c.camera_backend != "auto" && c.camera_backend != "dshow" && c.camera_backend != "msmf") {
+                std::fprintf(stderr, "--camera-backend must be auto, dshow or msmf\n");
+                ok = false;
+            }
+        }
         else if (a == "--video")          c.video_path = next();
         else if (a == "--width")          c.width  = std::atoi(next());
         else if (a == "--height")         c.height = std::atoi(next());
@@ -951,22 +1093,31 @@ int runCheck(const Config& cfg) {
         if (m.empty()) bad("video source", "opened, but no frame arrived", "another program may hold the camera");
         else {
             const CameraNegotiation neg = queryCameraNegotiation(cap, m.cols, m.rows);
-            char buf[256];
+            char buf[320];
             if (cfg.video_path.empty()) {
-                const double fps = measureFps(cap);
+                cv::Mat warm;
+                const double fps = measureFps(cap, 30, &warm);
+                const FrameQuality fq = measureFrameQuality(!warm.empty() ? warm : m);
                 std::snprintf(buf, sizeof buf,
-                              "%dx%d FOURCC=%s reported=%.1f FPS effective=%.1f FPS (asked %.0f) auto_exposure=%.3g",
-                              m.cols, m.rows, neg.fourcc.c_str(), neg.reported_fps, fps, cfg.fps, neg.auto_exposure);
-                if (fps > 0 && fps < 30.0) {
-                    warn("video source", std::string(buf) + "  - below 30 FPS: low light or slow driver mode will fail the 100 ms fresh-gap budget");
+                              "%dx%d backend=%s FOURCC=%s reported=%.1f FPS effective=%.1f FPS (asked %.0f) auto_exposure=%.3g luma=%.1f noise=%.2f",
+                              m.cols, m.rows, neg.backend.c_str(), neg.fourcc.c_str(), neg.reported_fps, fps,
+                              cfg.fps, neg.auto_exposure, fq.mean_luma, fq.est_noise_sigma);
+                if (fps > 0 && fps < 25.0) {
+                    warn("video source", std::string(buf) + "  - below 25 FPS (UVC low-light auto-exposure / non-MJPG throttles cadence & inflates iris jitter; increase frontal lighting or try --camera-backend msmf / 1280x720 MJPG)");
+                } else if (fq.mean_luma < 75.0 || fq.est_noise_sigma > 4.5) {
+                    warn("video source", std::string(buf) + "  - low luma or elevated sensor noise degrades single-frame iris stability; add frontal lighting");
+                } else if (fps > 0 && fps < 30.0) {
+                    warn("video source", std::string(buf) + "  - below 30 FPS: low light or slow driver mode may fail the 100 ms fresh-gap budget");
                 } else if (fps > 0 && fps < 50.0) {
                     warn("video source", std::string(buf) + "  - below 60 FPS: low light makes the camera slow its exposure; check the driver/mode");
                 } else {
                     ok("video source", buf);
                 }
             } else {
-                std::snprintf(buf, sizeof buf, "video file %dx%d FOURCC=%s reported=%.3f FPS",
-                              m.cols, m.rows, neg.fourcc.c_str(), neg.reported_fps);
+                const FrameQuality fq = measureFrameQuality(m);
+                std::snprintf(buf, sizeof buf, "video file %dx%d backend=%s FOURCC=%s reported=%.3f FPS luma=%.1f noise=%.2f",
+                              m.cols, m.rows, neg.backend.c_str(), neg.fourcc.c_str(), neg.reported_fps,
+                              fq.mean_luma, fq.est_noise_sigma);
                 ok("video source", buf);
             }
         }
@@ -1059,21 +1210,37 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 30 && first.empty(); ++i) cap.read(first);
     if (first.empty() || first.type() != CV_8UC3) { std::fprintf(stderr, "No usable frames from source\n"); return 1; }
     const CameraNegotiation neg = queryCameraNegotiation(cap, first.cols, first.rows);
+    FrameQuality fq = measureFrameQuality(first);
     const double reported_fps = neg.reported_fps;
     if (!from_file) {
-        const double eff = measureFps(cap);                       // what the driver REALLY delivers
-        std::printf("Camera delivers %.1f FPS (asked for %.0f | negotiated %dx%d FOURCC=%s reported=%.1f FPS auto_exposure=%.3g)\n",
-                    eff, cfg.fps, neg.width, neg.height, neg.fourcc.c_str(), reported_fps, neg.auto_exposure);
-        if (eff > 0 && eff < 30.0) {
+        cv::Mat warm;
+        const double eff = measureFps(cap, 30, &warm);            // what the driver REALLY delivers
+        if (!warm.empty()) fq = measureFrameQuality(warm);
+        std::printf("Camera delivers %.1f FPS (asked for %.0f | backend=%s negotiated %dx%d FOURCC=%s reported=%.1f FPS auto_exposure=%.3g luma=%.1f noise=%.2f)\n",
+                    eff, cfg.fps, neg.backend.c_str(), neg.width, neg.height, neg.fourcc.c_str(), reported_fps,
+                    neg.auto_exposure, fq.mean_luma, fq.est_noise_sigma);
+        if (eff > 0 && eff < 25.0) {
+            std::printf("[warning] camera effective rate %.1f FPS is below 25 FPS: UVC low-light auto-exposure or non-MJPG capture increases frame gaps & iris jitter.\n",
+                        eff);
+        } else if (eff > 0 && eff < 30.0) {
             std::printf("[warning] camera effective rate %.1f FPS is below 30 FPS: consecutive frame gaps may exceed the 100 ms fresh-gap budget.\n",
                         eff);
+        }
+        if (fq.mean_luma < 75.0 || fq.est_noise_sigma > 4.5) {
+            std::printf("[warning] low scene luminance (luma=%.1f) or elevated sensor noise (sigma=%.2f) degrades single-frame iris stability; improve frontal lighting.\n",
+                        fq.mean_luma, fq.est_noise_sigma);
+        }
+        if (neg.width >= 1280 && neg.fourcc != "MJPG" && eff > 0 && eff < 25.0) {
+            std::printf("[warning] %dx%d negotiated non-MJPG (%s) at %.1f FPS: USB 2.0 bandwidth may throttle FPS; try --camera-backend msmf.\n",
+                        neg.width, neg.height, neg.fourcc.c_str(), eff);
         }
         if (eff > 0 && eff < 50.0)
             std::printf("[warning] below 60 FPS. Common causes: low light (auto-exposure slows the camera), USB hub, "
                         "a driver mode without MJPG. The engine still works; it will just track at the camera's rate.\n");
     }
-    std::printf("Source: %dx%d FOURCC=%s @ %.3f FPS | pool=%d (%.1f MB) | policy=%s\n",
-                first.cols, first.rows, neg.fourcc.c_str(), reported_fps, cfg.pool_size,
+    std::printf("Source: %dx%d backend=%s FOURCC=%s @ %.3f FPS | luma=%.1f noise=%.2f | pool=%d (%.1f MB) | policy=%s\n",
+                first.cols, first.rows, neg.backend.c_str(), neg.fourcc.c_str(), reported_fps,
+                fq.mean_luma, fq.est_noise_sigma, cfg.pool_size,
                 double(cfg.pool_size) * first.total() * 3 / 1048576.0,
                 cfg.latest_only ? "latest-only" : "process-every-frame");
 

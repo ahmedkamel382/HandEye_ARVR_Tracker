@@ -81,7 +81,7 @@ def main():
           (t_tracked / max(len(t), 1), n_tracked / max(len(n), 1)))
     if tx is not None and nx is not None:
         print("  |mean x difference|=%.4f  |mean y difference|=%.4f" % (abs(tx - nx), abs(ty - ny)))
-    print("\nVerdict: %s" % ("CONSISTENT" if t_tracked and n_tracked else "INCONCLUSIVE"))
+    print("\nObservation: %s" % ("BOTH TRACKED (positions not judged)" if t_tracked and n_tracked else "INCONCLUSIVE"))
     print("UNSCORED comparison only. Static hold; no mouse movement; no scored trial.")
 
 

@@ -66,13 +66,12 @@ namespace {
 
 std::atomic<bool> g_run{true};
 
-void recordSignalShutdown(core::SignalSubtype subtype) noexcept {
-    (void)core::processSignalBridge().recordSignal(subtype);
+void recordSignalShutdownAndStop(core::SignalSubtype subtype) noexcept {
+    (void)core::processSignalBridge().recordSignalAndStop(g_run, subtype);
 }
 
 void onSignal(int sig) {
-    recordSignalShutdown(sig == SIGTERM ? core::SignalSubtype::SigTerm : core::SignalSubtype::SigInt);
-    g_run.store(false, std::memory_order_release);
+    recordSignalShutdownAndStop(sig == SIGTERM ? core::SignalSubtype::SigTerm : core::SignalSubtype::SigInt);
 }
 
 #ifdef _WIN32
@@ -83,26 +82,21 @@ std::atomic<bool> g_teardown_done{false};
 BOOL WINAPI consoleHandler(DWORD type) {
     switch (type) {
         case CTRL_C_EVENT:
-            recordSignalShutdown(core::SignalSubtype::CtrlC);
-            g_run.store(false, std::memory_order_release);
+            recordSignalShutdownAndStop(core::SignalSubtype::CtrlC);
             return TRUE;
         case CTRL_BREAK_EVENT:
-            recordSignalShutdown(core::SignalSubtype::CtrlBreak);
-            g_run.store(false, std::memory_order_release);
+            recordSignalShutdownAndStop(core::SignalSubtype::CtrlBreak);
             return TRUE;
         case CTRL_CLOSE_EVENT:
-            recordSignalShutdown(core::SignalSubtype::CtrlClose);
-            g_run.store(false, std::memory_order_release);
+            recordSignalShutdownAndStop(core::SignalSubtype::CtrlClose);
             for (int i = 0; i < 40 && !g_teardown_done.load(); ++i) Sleep(100);
             return TRUE;
         case CTRL_LOGOFF_EVENT:
-            recordSignalShutdown(core::SignalSubtype::CtrlLogoff);
-            g_run.store(false, std::memory_order_release);
+            recordSignalShutdownAndStop(core::SignalSubtype::CtrlLogoff);
             for (int i = 0; i < 40 && !g_teardown_done.load(); ++i) Sleep(100);
             return TRUE;
         case CTRL_SHUTDOWN_EVENT:
-            recordSignalShutdown(core::SignalSubtype::CtrlShutdown);
-            g_run.store(false, std::memory_order_release);
+            recordSignalShutdownAndStop(core::SignalSubtype::CtrlShutdown);
             for (int i = 0; i < 40 && !g_teardown_done.load(); ++i) Sleep(100);
             return TRUE;
         default:
@@ -1445,8 +1439,13 @@ int main(int argc, char** argv) {
 #ifdef _WIN32
         const bool f9 = (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
         if (f9 && !f9_prev) {
-            if (witness.enabled()) witness.shutdown().recordStop(core::ShutdownReason::HotkeyF9);
-            g_run.store(false, std::memory_order_release);
+            if (witness.enabled()) {
+                const int64_t f9_qpc = witness.recordTimerStop(Clock::now());
+                witness.shutdown().recordStop(core::ShutdownReason::HotkeyF9, f9_qpc);
+                (void)witness.shutdown().transitionGRunFalseFromProducer(g_run, f9_qpc);
+            } else {
+                g_run.store(false, std::memory_order_release);
+            }
         }
         f9_prev = f9;
 #endif
@@ -1484,15 +1483,7 @@ int main(int argc, char** argv) {
             l_cap = cap_n; l_proc = proc_n; l_lat = lat; l_gz = gz; l_hd = hd;
         }
         if (P.ai_done.load(std::memory_order_acquire)) {
-            if (witness.enabled() && g_run.load(std::memory_order_acquire)) {
-                if (P.source_lost.load(std::memory_order_acquire))
-                    witness.shutdown().recordStop(core::ShutdownReason::SourceLost);
-                else if (P.frame_format_changed.load(std::memory_order_acquire))
-                    witness.shutdown().recordStop(core::ShutdownReason::FrameFormatChanged);
-                else
-                    witness.shutdown().recordStop(core::ShutdownReason::AiDone);
-            }
-            break;                                                         // source finished, all drained
+            break;                                                         // source finished, all drained (stop reason already published by worker)
         }
         if (cfg.seconds > 0) {
             const auto now_timer = Clock::now();

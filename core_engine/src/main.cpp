@@ -65,17 +65,14 @@ using core::Clock;
 namespace {
 
 std::atomic<bool> g_run{true};
-std::atomic<core::ShutdownTracker*> g_shutdown_tracker{nullptr};
 
-void recordSignalShutdown(core::SignalSubtype subtype) {
-    if (auto* st = g_shutdown_tracker.load(std::memory_order_acquire)) {
-        st->recordStop(core::ShutdownReason::SignalInterrupt, core::queryQpcTicks(), subtype);
-    }
+void recordSignalShutdown(core::SignalSubtype subtype) noexcept {
+    (void)core::processSignalBridge().recordSignal(subtype);
 }
 
 void onSignal(int sig) {
     recordSignalShutdown(sig == SIGTERM ? core::SignalSubtype::SigTerm : core::SignalSubtype::SigInt);
-    g_run.store(false);
+    g_run.store(false, std::memory_order_release);
 }
 
 #ifdef _WIN32
@@ -87,25 +84,25 @@ BOOL WINAPI consoleHandler(DWORD type) {
     switch (type) {
         case CTRL_C_EVENT:
             recordSignalShutdown(core::SignalSubtype::CtrlC);
-            g_run.store(false);
+            g_run.store(false, std::memory_order_release);
             return TRUE;
         case CTRL_BREAK_EVENT:
             recordSignalShutdown(core::SignalSubtype::CtrlBreak);
-            g_run.store(false);
+            g_run.store(false, std::memory_order_release);
             return TRUE;
         case CTRL_CLOSE_EVENT:
             recordSignalShutdown(core::SignalSubtype::CtrlClose);
-            g_run.store(false);
+            g_run.store(false, std::memory_order_release);
             for (int i = 0; i < 40 && !g_teardown_done.load(); ++i) Sleep(100);
             return TRUE;
         case CTRL_LOGOFF_EVENT:
             recordSignalShutdown(core::SignalSubtype::CtrlLogoff);
-            g_run.store(false);
+            g_run.store(false, std::memory_order_release);
             for (int i = 0; i < 40 && !g_teardown_done.load(); ++i) Sleep(100);
             return TRUE;
         case CTRL_SHUTDOWN_EVENT:
             recordSignalShutdown(core::SignalSubtype::CtrlShutdown);
-            g_run.store(false);
+            g_run.store(false, std::memory_order_release);
             for (int i = 0; i < 40 && !g_teardown_done.load(); ++i) Sleep(100);
             return TRUE;
         default:
@@ -332,8 +329,8 @@ void captureThread(cv::VideoCapture& cap, Pipeline& P, bool paced, double fps) {
     while (g_run.load(std::memory_order_relaxed)) {
         if (!cap.read(frame) || frame.empty()) {               // end of the video file, or the camera is gone
             if (!paced && g_run.load()) {
-                P.source_lost.store(true);
                 if (P.timing_witness) P.timing_witness->shutdown().recordStop(core::ShutdownReason::SourceLost);
+                P.source_lost.store(true, std::memory_order_release);
                 std::fprintf(stderr, "[capture] the camera stopped delivering frames (unplugged, taken by another "
                                      "program, or the PC went to sleep). Shutting down cleanly.\n");
             }
@@ -341,13 +338,14 @@ void captureThread(cv::VideoCapture& cap, Pipeline& P, bool paced, double fps) {
         }
         const auto t_cap = Clock::now();
         if (frame.size() != P.pool.size() || frame.type() != CV_8UC3) {
-            P.frame_format_changed.store(true);
             if (P.timing_witness) P.timing_witness->shutdown().recordStop(core::ShutdownReason::FrameFormatChanged);
+            P.frame_format_changed.store(true, std::memory_order_release);
             std::fprintf(stderr, "[capture] frame size/type changed - stopping\n");
             break;
         }
         const uint64_t read_ordinal = P.stats.captured.fetch_add(1, std::memory_order_relaxed);
-        if (P.timing_witness) P.timing_witness->recordCaptureRead(read_ordinal, t_cap, witness_first_recorded);
+        const int64_t t_cap_qpc = P.timing_witness ? P.timing_witness->qpcTicksForCapture(t_cap) : 0;
+        if (P.timing_witness) P.timing_witness->recordCaptureRead(read_ordinal, t_cap_qpc, witness_first_recorded);
 
         uint32_t slot;
         if (!P.pool.acquire(slot)) {
@@ -368,7 +366,7 @@ void captureThread(cv::VideoCapture& cap, Pipeline& P, bool paced, double fps) {
 
         const int64_t ts_ms = std::chrono::duration_cast<std::chrono::milliseconds>(t_cap - P.t0).count();
         const uint64_t enq_id = id++;
-        if (P.timing_witness) P.timing_witness->recordCaptureEnqueue(enq_id, t_cap);
+        if (P.timing_witness) P.timing_witness->recordCaptureEnqueue(enq_id, t_cap_qpc);
         P.queue.enqueue(core::Packet{slot, enq_id, ts_ms, t_cap});
 
         if (paced) {                                           // video-file mode only
@@ -669,6 +667,17 @@ void aiBody(Pipeline& P) {
 
 void aiThread(Pipeline& P) {
     aiBody(P);
+    if (P.timing_witness && P.ai_ready.load(std::memory_order_acquire) &&
+        g_run.load(std::memory_order_acquire)) {
+        const int64_t qpc = core::queryQpcTicks();
+        if (P.source_lost.load(std::memory_order_acquire)) {
+            P.timing_witness->shutdown().recordStop(core::ShutdownReason::SourceLost, qpc);
+        } else if (P.frame_format_changed.load(std::memory_order_acquire)) {
+            P.timing_witness->shutdown().recordStop(core::ShutdownReason::FrameFormatChanged, qpc);
+        } else {
+            P.timing_witness->shutdown().recordStop(core::ShutdownReason::AiDone, qpc);
+        }
+    }
     P.ai_done.store(true, std::memory_order_release);
 }
 
@@ -1205,7 +1214,11 @@ int main(int argc, char** argv) {
         wcfg.requested_seconds = cfg.seconds;
         wcfg.frame_policy      = cfg.latest_only ? "latest-only" : "process-all";
         wcfg.os_mode           = cfg.os;
+#ifdef CORE_HAVE_DSP_FILTER
         wcfg.filter_mode       = !cfg.use_filter ? "none" : (cfg.filter == "builtin" ? "builtin" : "dsp");
+#else
+        wcfg.filter_mode       = !cfg.use_filter ? "none" : "builtin";
+#endif
         wcfg.hand_enabled      = cfg.use_hand;
         wcfg.gaze_enabled      = cfg.use_gaze;
         witness.setConfig(wcfg);
@@ -1216,19 +1229,23 @@ int main(int argc, char** argv) {
         wcam.requested_backend = cfg.camera_backend;
         wcam.requested_fps     = cfg.fps;
         witness.setCamera(wcam);
+        witness.bindShutdownTracker(&core::processSignalBridge().tracker());
     }
-    struct ShutdownTrackerGuard {
-        explicit ShutdownTrackerGuard(core::ShutdownTracker* t) { g_shutdown_tracker.store(t, std::memory_order_release); }
-        ~ShutdownTrackerGuard() { g_shutdown_tracker.store(nullptr, std::memory_order_release); }
-    } shutdown_tracker_guard(witness.enabled() ? &witness.shutdown() : nullptr);
+    core::ScopedProcessSignalBridge signal_bridge_guard(witness.enabled());
 
+    const bool recorder_requested = !cfg.dsp_record_dir.empty();
+    if (witness.enabled()) witness.setRecorderRequested(recorder_requested);
     bool has_recorder = false;
     auto writePreReadyFailure = [&](core::ShutdownReason reason, int rc) {
         if (!witness.enabled()) return;
         witness.shutdown().recordPreReadyFailure(reason);
+        (void)witness.sealShutdownSnapshot();
         core::WitnessCountsSnapshot wc;
-        wc.has_recorder      = has_recorder;
-        wc.recorder_complete = false;
+        wc.has_recorder       = has_recorder || recorder_requested;
+        wc.recorder_complete  = false;
+        wc.recorder_stored    = 0;
+        wc.recorder_attempted = 0;
+        wc.recorder_overflow  = 0;
         witness.setCounts(wc);
         witness.setExitCode(rc);
         std::string w_err;
@@ -1399,15 +1416,14 @@ int main(int argc, char** argv) {
     std::thread th_ai(aiThread, std::ref(P));
     while (!P.ai_ready.load() && !P.ai_failed.load() && g_run.load()) std::this_thread::sleep_for(20ms);
     if (P.ai_failed.load() || !P.ai_ready.load()) {
-        const bool ai_failed = P.ai_failed.load();
-        const int rc = ai_failed ? 2 : 130;  // 2 = AI stage failed to start, 130 = interrupted by the user
         g_run.store(false);
         P.capture_done.store(true);          // capture never started: tell the AI loop to exit, or join() hangs
         th_ai.join();
-        writePreReadyFailure(ai_failed ? core::ShutdownReason::InitFailed
-                                       : core::ShutdownReason::InterruptedBeforeReady,
-                             rc);
-        return rc;
+        const core::PreReadyExitDecision decision = core::classifyPreReadyExit(P.ai_failed.load());
+        if (witness.enabled()) {
+            writePreReadyFailure(decision.reason, decision.exit_code);
+        }
+        return decision.exit_code;           // 2 = AI stage failed to start, 130 = interrupted by the user
     }
 
     if (witness.enabled()) {
@@ -1439,7 +1455,7 @@ int main(int argc, char** argv) {
         const bool f9 = (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
         if (f9 && !f9_prev) {
             if (witness.enabled()) witness.shutdown().recordStop(core::ShutdownReason::HotkeyF9);
-            g_run.store(false);
+            g_run.store(false, std::memory_order_release);
         }
         f9_prev = f9;
 #endif
@@ -1489,19 +1505,7 @@ int main(int argc, char** argv) {
             if (now_timer - t_start >= std::chrono::seconds(cfg.seconds)) {
                 if (witness.enabled()) {
                     const int64_t stop_qpc = witness.recordTimerStop(now_timer);
-                    if (P.source_lost.load()) {
-                        witness.shutdown().recordStop(core::ShutdownReason::SourceLost, stop_qpc);
-                    } else if (P.frame_format_changed.load()) {
-                        witness.shutdown().recordStop(core::ShutdownReason::FrameFormatChanged, stop_qpc);
-                    } else if (P.ai_done.load()) {
-                        witness.shutdown().recordStop(core::ShutdownReason::AiDone, stop_qpc);
-                    } else if (!g_run.load()) {
-                        if (witness.shutdown().primaryReason() == core::ShutdownReason::None && cfg.preview) {
-                            witness.shutdown().recordStop(core::ShutdownReason::PreviewQuit, stop_qpc);
-                        }
-                    } else {
-                        witness.shutdown().tryLatchDurationElapsed(stop_qpc);
-                    }
+                    witness.shutdown().recordStop(core::ShutdownReason::DurationElapsed, stop_qpc);
                 }
                 break;
             }
@@ -1510,23 +1514,21 @@ int main(int argc, char** argv) {
 
     // ---- teardown (order matters) ----
     if (witness.enabled()) {
-        const int64_t stop_qpc = witness.recordTimerStop(Clock::now());
-        if (witness.shutdown().primaryReason() == core::ShutdownReason::None) {
-            if (P.source_lost.load()) {
-                witness.shutdown().recordStop(core::ShutdownReason::SourceLost, stop_qpc);
-            } else if (P.frame_format_changed.load()) {
-                witness.shutdown().recordStop(core::ShutdownReason::FrameFormatChanged, stop_qpc);
-            } else if (cfg.preview && !g_run.load()) {
-                witness.shutdown().recordStop(core::ShutdownReason::PreviewQuit, stop_qpc);
-            } else {
-                witness.shutdown().recordStop(core::ShutdownReason::AiDone, stop_qpc);
-            }
-        }
-    }
-    g_run.store(false);
-    if (witness.enabled()) {
-        const int64_t g_false_qpc = witness.recordGRunFalse();
-        witness.shutdown().enterTeardown(g_false_qpc);
+        bool expected_run = true;
+        const bool main_lowered_run = g_run.compare_exchange_strong(expected_run, false, std::memory_order_acq_rel);
+        const int64_t cutoff_qpc = witness.recordGRunFalse();
+        (void)witness.recordTimerStop(Clock::now()); // no-op if already recorded on timer expiry
+        core::TeardownBoundaryInputs tb;
+        tb.cutoff_qpc           = cutoff_qpc;
+        tb.main_lowered_run     = main_lowered_run;
+        tb.preview_enabled      = cfg.preview;
+        tb.source_lost          = P.source_lost.load(std::memory_order_acquire);
+        tb.frame_format_changed = P.frame_format_changed.load(std::memory_order_acquire);
+        tb.win32_tray_exited    = (cfg.os == "win32" && os->exited());
+        tb.ai_done              = P.ai_done.load(std::memory_order_acquire);
+        core::commitTeardownBoundary(witness.shutdown(), tb);
+    } else {
+        g_run.store(false);
     }
     th_cap.join();                  // capture stops, sets capture_done
     if (witness.enabled()) witness.recordCapJoin();
@@ -1541,6 +1543,9 @@ int main(int argc, char** argv) {
     if (witness.enabled()) {
         witness.recordOsStop();
         witness.emitAnchor("end", P.stats.captured.load(std::memory_order_relaxed), os->framesSent());
+        // Documented evidence cutoff: seal tracker, drain any in-flight callbacks, and lock ONE
+        // immutable FinalShutdownSnapshot before summary and atomic finalization.
+        (void)witness.sealShutdownSnapshot();
     }
     cap.release();
 

@@ -284,9 +284,10 @@ void testTeardownSeamPreviewQuitAiDoneAndTrayExit() {
         core::ShutdownTracker st;
         st.recordStop(core::ShutdownReason::DurationElapsed, kTimerQpc);
         core::TeardownBoundaryInputs tb;
-        tb.cutoff_qpc       = kCutoffQpc;
-        tb.main_lowered_run = true;
-        tb.ai_done          = true;
+        tb.cutoff_qpc                       = kCutoffQpc;
+        tb.main_lowered_run                 = true;
+        tb.ai_done                          = true;
+        tb.ai_done_observed_before_teardown = true;
         core::commitTeardownBoundary(st, tb);
         const auto snap = st.sealAndSnapshot(kCutoffQpc + 50);
         CHECK(snap.primary_reason == core::ShutdownReason::AiDone);
@@ -1040,6 +1041,478 @@ void testJsonStringEscapingAndPreReadyNulls() {
     CHECK(json.find("\"anchors\": []") != std::string::npos);
 }
 
+// ============================================================================
+//  Blocker 1: Teardown-induced vs independent AI completion on the ACTUAL
+//  production integration seam (executeMainTeardownSeam + notifyAiThreadCompletion),
+//  plus preview_quit competing with signals and late Win32 tray_exit immunity.
+// ============================================================================
+void testBlocker1ProductionSeamAiCompletionAndLateTrayExit() {
+    auto extractReasonQpc = [](const core::FinalShutdownSnapshot& snap, core::ShutdownReason r, int64_t& out_qpc) -> bool {
+        for (const auto& ev : snap.observed_stop_signals) {
+            if (ev.reason == r) {
+                out_qpc = ev.qpc_ticks;
+                return true;
+            }
+        }
+        return false;
+    };
+
+    // Case 1: Independent AI completion strictly BEFORE teardown initiation (tick < cutoff).
+    {
+        const auto dir = makeTempDir("blocker1_case1");
+        core::TimingWitness w;
+        std::string err;
+        CHECK(w.prepare((dir / "w.json").string(), err));
+        w.recordPipelineEpoch(core::Clock::now());
+        w.recordTimerStart(core::Clock::now());
+
+        std::atomic<bool> g_run{true}, teardown_initiated{false}, ai_ready{true};
+        std::atomic<bool> source_lost{false}, fmt_changed{false}, ai_done{false};
+        std::atomic<bool> worker_finished{false};
+
+        std::thread worker([&] {
+            core::notifyAiThreadCompletion(
+                &w, ai_ready, teardown_initiated, g_run, source_lost, fmt_changed, ai_done);
+            worker_finished.store(true, std::memory_order_release);
+        });
+        while (!worker_finished.load(std::memory_order_acquire)) std::this_thread::yield();
+        worker.join();
+
+        // Advance at least 1 real QPC tick so cutoff > ai_done tick.
+        const int64_t after_worker = core::queryQpcTicks();
+        while (core::queryQpcTicks() <= after_worker) {}
+
+        // Even if DurationElapsed was also observed, pre-teardown independent AiDone MUST win.
+        w.shutdown().recordStop(core::ShutdownReason::DurationElapsed, core::queryQpcTicks());
+        core::MainTeardownContext ctx{g_run, teardown_initiated, source_lost, fmt_changed, ai_done, false, false};
+        const auto res = core::executeMainTeardownSeam(w, ctx);
+        const auto snap = w.sealShutdownSnapshot();
+        CHECK(snap.primary_reason == core::ShutdownReason::AiDone);
+        int64_t ai_qpc = -1;
+        CHECK(extractReasonQpc(snap, core::ShutdownReason::AiDone, ai_qpc));
+        CHECK(ai_qpc < res.cutoff_qpc);
+
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
+
+    // Case 2: Independent AI completion competing AT the exact commitment boundary (tick == cutoff).
+    {
+        core::ShutdownTracker st;
+        st.recordStop(core::ShutdownReason::DurationElapsed, 90);
+        std::atomic<bool> g_run{true}, teardown_initiated{false}, ai_ready{true};
+        std::atomic<bool> source_lost{false}, fmt_changed{false}, ai_done{false};
+        core::TimingWitness w;
+        w.bindShutdownTracker(&st);
+        core::notifyAiThreadCompletion(
+            &w, ai_ready, teardown_initiated, g_run, source_lost, fmt_changed, ai_done, 100);
+        CHECK(ai_done.load(std::memory_order_acquire));
+
+        core::TeardownBoundaryInputs tb;
+        tb.cutoff_qpc                       = 100;
+        tb.main_lowered_run                 = true;
+        tb.ai_done                          = true;
+        tb.ai_done_observed_before_teardown = true;
+        core::commitTeardownBoundary(st, tb);
+        const auto snap = st.sealAndSnapshot(110);
+        CHECK(snap.primary_reason == core::ShutdownReason::AiDone);
+        int64_t ai_qpc = -1;
+        CHECK(extractReasonQpc(snap, core::ShutdownReason::AiDone, ai_qpc));
+        CHECK(ai_qpc == 100);
+    }
+
+    // Case 3a: Exact shutdown_probe.cpp Case 1 reproduction on commitTeardownBoundary.
+    {
+        core::ShutdownTracker boundary;
+        boundary.recordStop(core::ShutdownReason::DurationElapsed, 90);
+        std::atomic<bool> run{true}, done{false};
+        bool expected = true;
+        core::TeardownBoundaryInputs in{};
+        in.main_lowered_run = run.compare_exchange_strong(expected, false);
+        in.cutoff_qpc       = 100;
+        std::thread worker([&] {
+            if (!run.load()) done.store(true);
+        });
+        worker.join();
+        in.ai_done = done.load(); // post-CAS teardown-produced ai_done
+        core::commitTeardownBoundary(boundary, in);
+        const auto snap = boundary.sealAndSnapshot(110);
+        CHECK(snap.primary_reason == core::ShutdownReason::DurationElapsed);
+        CHECK(snap.observed_stop_signals.size() == 1u);
+        CHECK(snap.observed_stop_signals[0].reason == core::ShutdownReason::DurationElapsed);
+        CHECK(snap.observed_stop_signals[0].qpc_ticks == 90);
+    }
+
+    // Case 3b: Full barrier-controlled production seam (executeMainTeardownSeam + notifyAiThreadCompletion)
+    // pausing main right after g_run CAS + recordGRunFalse while worker exits due to teardown.
+    {
+        const auto dir = makeTempDir("blocker1_case3b");
+        core::TimingWitness w;
+        std::string err;
+        CHECK(w.prepare((dir / "w.json").string(), err));
+        w.recordPipelineEpoch(core::Clock::now());
+        w.recordTimerStart(core::Clock::now());
+
+        const int64_t dur_qpc = w.recordTimerStop(core::Clock::now());
+        w.shutdown().recordStop(core::ShutdownReason::DurationElapsed, dur_qpc);
+
+        std::atomic<bool> g_run{true}, teardown_initiated{false}, ai_ready{true};
+        std::atomic<bool> source_lost{false}, fmt_changed{false}, ai_done{false};
+        std::atomic<bool> worker_ready{false}, worker_completed{false};
+        std::atomic<bool> late_tray_exited{false};
+
+        std::thread worker([&] {
+            worker_ready.store(true, std::memory_order_release);
+            // Simulate aiBody() exiting strictly because main lowered g_run during teardown.
+            while (g_run.load(std::memory_order_acquire)) std::this_thread::yield();
+            core::notifyAiThreadCompletion(
+                &w, ai_ready, teardown_initiated, g_run, source_lost, fmt_changed, ai_done);
+            worker_completed.store(true, std::memory_order_release);
+        });
+        while (!worker_ready.load(std::memory_order_acquire)) std::this_thread::yield();
+
+        struct HookState {
+            std::atomic<bool>* worker_completed;
+            std::atomic<bool>* late_tray_exited;
+        } hook_state{&worker_completed, &late_tray_exited};
+
+        auto pause_main_post_cas = [](void* p) {
+            auto* st = static_cast<HookState*>(p);
+            // Wait until the worker has fully finished teardown-induced completion and set ai_done=true.
+            while (!st->worker_completed->load(std::memory_order_acquire)) std::this_thread::yield();
+            // Also simulate a late Win32 tray exit arriving AFTER g_run CAS.
+            st->late_tray_exited->store(true, std::memory_order_release);
+        };
+
+        core::MainTeardownContext ctx{
+            g_run, teardown_initiated, source_lost, fmt_changed, ai_done,
+            false, late_tray_exited.load(std::memory_order_acquire)
+        };
+        const auto res = core::executeMainTeardownSeam(
+            w, ctx, nullptr, nullptr, pause_main_post_cas, &hook_state);
+        worker.join();
+
+        CHECK(res.main_lowered_run);
+        CHECK(ai_done.load(std::memory_order_acquire));
+        CHECK(late_tray_exited.load(std::memory_order_acquire));
+        const auto snap = w.sealShutdownSnapshot();
+        CHECK(snap.primary_reason == core::ShutdownReason::DurationElapsed);
+        CHECK(snap.observed_stop_signals.size() == 1u);
+        CHECK(snap.observed_stop_signals[0].reason == core::ShutdownReason::DurationElapsed);
+
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
+
+    // Case 4: Independent AI completion strictly AFTER commitment boundary (tick > cutoff).
+    {
+        core::ShutdownTracker st;
+        st.recordStop(core::ShutdownReason::DurationElapsed, 90);
+        st.commitCutoff(100);
+        // Simulate an independent worker that read !teardown_initiated right before cutoff
+        // but obtained QPC tick 101 > cutoff 100.
+        st.recordStop(core::ShutdownReason::AiDone, 101);
+        const auto snap = st.sealAndSnapshot(110);
+        CHECK(snap.primary_reason == core::ShutdownReason::DurationElapsed);
+        int64_t ai_qpc = -1;
+        CHECK(extractReasonQpc(snap, core::ShutdownReason::AiDone, ai_qpc));
+        CHECK(ai_qpc == 101);
+    }
+
+    // Case 5: Preview 'q' competing with an earlier pre-cutoff signal (< cutoff) vs late signal (> cutoff).
+    {
+        // Earlier signal (< cutoff) wins and prevents fabricating PreviewQuit.
+        core::ShutdownTracker st;
+        st.recordStop(core::ShutdownReason::DurationElapsed, 90);
+        st.recordStop(core::ShutdownReason::SignalInterrupt, 95, core::SignalSubtype::CtrlC);
+        core::TeardownBoundaryInputs tb;
+        tb.cutoff_qpc       = 100;
+        tb.main_lowered_run = false;
+        tb.preview_enabled  = true;
+        core::commitTeardownBoundary(st, tb);
+        const auto snap = st.sealAndSnapshot(110);
+        CHECK(snap.primary_reason == core::ShutdownReason::SignalInterrupt);
+        CHECK(snap.signal_subtype == core::SignalSubtype::CtrlC);
+        int64_t pq_qpc = -1;
+        CHECK(!extractReasonQpc(snap, core::ShutdownReason::PreviewQuit, pq_qpc));
+    }
+    {
+        // Late signal (> cutoff) does NOT mask PreviewQuit when preview lowered g_run before CAS.
+        core::ShutdownTracker st;
+        st.recordStop(core::ShutdownReason::DurationElapsed, 90);
+        st.recordStop(core::ShutdownReason::SignalInterrupt, 105, core::SignalSubtype::CtrlBreak);
+        core::TeardownBoundaryInputs tb;
+        tb.cutoff_qpc       = 100;
+        tb.main_lowered_run = false;
+        tb.preview_enabled  = true;
+        core::commitTeardownBoundary(st, tb);
+        const auto snap = st.sealAndSnapshot(110);
+        CHECK(snap.primary_reason == core::ShutdownReason::PreviewQuit);
+        CHECK(snap.signal_subtype == core::SignalSubtype::CtrlBreak);
+        int64_t pq_qpc = -1;
+        CHECK(extractReasonQpc(snap, core::ShutdownReason::PreviewQuit, pq_qpc));
+        CHECK(pq_qpc == 100);
+    }
+}
+
+// ============================================================================
+//  Blocker 2: Same-reason reversed publication order across cutoff
+//  (exact tick 99 / cutoff 100 / tick 101 reproduction + late-only & equal-tick).
+// ============================================================================
+void testBlocker2ReversePublicationAcrossCutoff() {
+    // 1. Exact reproduction: tick 99 vs cutoff 100 vs tick 101, with 101 published FIRST.
+    {
+        core::TimingWitness w;
+        auto& st = w.shutdown();
+        st.recordStop(core::ShutdownReason::DurationElapsed, 90);
+        st.commitCutoff(100);
+        st.recordStop(core::ShutdownReason::SignalInterrupt, 101, core::SignalSubtype::CtrlBreak);
+        st.recordStop(core::ShutdownReason::SignalInterrupt, 99, core::SignalSubtype::CtrlC);
+
+        const auto snap = w.sealShutdownSnapshot(110);
+        CHECK(snap.primary_reason == core::ShutdownReason::SignalInterrupt);
+        CHECK(snap.signal_subtype == core::SignalSubtype::CtrlC);
+        CHECK(snap.observed_stop_signals.size() == 2u);
+        CHECK(snap.observed_stop_signals[0].reason == core::ShutdownReason::DurationElapsed);
+        CHECK(snap.observed_stop_signals[0].qpc_ticks == 90);
+        CHECK(snap.observed_stop_signals[1].reason == core::ShutdownReason::SignalInterrupt);
+        CHECK(snap.observed_stop_signals[1].qpc_ticks == 99);
+
+        const std::string json = w.serializeJson();
+        CHECK(json.find("\"shutdown_reason\": \"signal_interrupt\"") != std::string::npos);
+        CHECK(json.find("\"signal_subtype\": \"CTRL_C\"") != std::string::npos);
+        CHECK(json.find("\"reason\": \"signal_interrupt\", \"qpc_ticks\": 99") != std::string::npos);
+        CHECK(json.find("\"qpc_ticks\": 101") == std::string::npos);
+    }
+
+    // 2. Both events strictly after cutoff (105 published before 101, cutoff 100):
+    //    DurationElapsed MUST win, and late SignalInterrupt retains earliest tick 101 + its subtype CtrlC.
+    {
+        core::ShutdownTracker st;
+        st.recordStop(core::ShutdownReason::DurationElapsed, 90);
+        st.commitCutoff(100);
+        st.recordStop(core::ShutdownReason::SignalInterrupt, 105, core::SignalSubtype::CtrlBreak);
+        st.recordStop(core::ShutdownReason::SignalInterrupt, 101, core::SignalSubtype::CtrlC);
+        const auto snap = st.sealAndSnapshot(110);
+        CHECK(snap.primary_reason == core::ShutdownReason::DurationElapsed);
+        CHECK(snap.signal_subtype == core::SignalSubtype::CtrlC);
+        CHECK(snap.observed_stop_signals.size() == 2u);
+        CHECK(snap.observed_stop_signals[1].reason == core::ShutdownReason::SignalInterrupt);
+        CHECK(snap.observed_stop_signals[1].qpc_ticks == 101);
+    }
+
+    // 3. Deterministic equal-tick arbitration regardless of publication order (CtrlC ordinal 2 < CtrlBreak ordinal 3).
+    {
+        core::ShutdownTracker a, b;
+        a.recordStop(core::ShutdownReason::SignalInterrupt, 100, core::SignalSubtype::CtrlBreak);
+        a.recordStop(core::ShutdownReason::SignalInterrupt, 100, core::SignalSubtype::CtrlC);
+        b.recordStop(core::ShutdownReason::SignalInterrupt, 100, core::SignalSubtype::CtrlC);
+        b.recordStop(core::ShutdownReason::SignalInterrupt, 100, core::SignalSubtype::CtrlBreak);
+        const auto sa = a.sealAndSnapshot(110);
+        const auto sb = b.sealAndSnapshot(110);
+        CHECK(sa.primary_reason == core::ShutdownReason::SignalInterrupt);
+        CHECK(sb.primary_reason == core::ShutdownReason::SignalInterrupt);
+        CHECK(sa.signal_subtype == core::SignalSubtype::CtrlC);
+        CHECK(sb.signal_subtype == core::SignalSubtype::CtrlC);
+        CHECK(sa.observed_stop_signals[0].qpc_ticks == 100);
+        CHECK(sb.observed_stop_signals[0].qpc_ticks == 100);
+    }
+
+    // 4. Real subtype strictly beats SignalSubtype::None on an exact tick tie.
+    {
+        core::ShutdownTracker st;
+        st.recordStop(core::ShutdownReason::SignalInterrupt, 100, core::SignalSubtype::None);
+        st.recordStop(core::ShutdownReason::SignalInterrupt, 100, core::SignalSubtype::CtrlBreak);
+        const auto snap = st.sealAndSnapshot(110);
+        CHECK(snap.signal_subtype == core::SignalSubtype::CtrlBreak);
+        CHECK(snap.observed_stop_signals[0].qpc_ticks == 100);
+    }
+}
+
+// ============================================================================
+//  Blocker 3: Concurrent callback timestamp + SignalSubtype coherence
+//  under multi-threaded barriers (distinct ticks/subtypes + equal-tick ties).
+// ============================================================================
+void testBlocker3ConcurrentCallbackTimestampAndSubtypeCoherence() {
+    // Subtest A: 150 barrier iterations of concurrent (99, CtrlC) vs (101, CtrlBreak),
+    // including alternating forced publication delays so both orderings are heavily exercised.
+    for (int iter = 0; iter < 150; ++iter) {
+        core::TimingWitness w;
+        auto& st = w.shutdown();
+        st.recordStop(core::ShutdownReason::DurationElapsed, 90);
+        st.commitCutoff(100);
+
+        std::atomic<int> ready{0};
+        std::atomic<bool> go{false};
+        const bool delay_early = (iter % 2 == 0);
+
+        std::thread t_late([&] {
+            ready.fetch_add(1, std::memory_order_acq_rel);
+            while (!go.load(std::memory_order_acquire)) {}
+            (void)st.recordStopFromCallback(
+                core::ShutdownReason::SignalInterrupt, 101, core::SignalSubtype::CtrlBreak);
+        });
+        std::thread t_early([&] {
+            ready.fetch_add(1, std::memory_order_acq_rel);
+            while (!go.load(std::memory_order_acquire)) {}
+            if (delay_early) std::this_thread::yield();
+            (void)st.recordStopFromCallback(
+                core::ShutdownReason::SignalInterrupt, 99, core::SignalSubtype::CtrlC);
+        });
+
+        while (ready.load(std::memory_order_acquire) < 2) std::this_thread::yield();
+        go.store(true, std::memory_order_release);
+        t_late.join();
+        t_early.join();
+
+        const auto snap = w.sealShutdownSnapshot(110);
+        CHECK(snap.primary_reason == core::ShutdownReason::SignalInterrupt);
+        CHECK(snap.signal_subtype == core::SignalSubtype::CtrlC);
+        CHECK(snap.observed_stop_signals.size() == 2u);
+        CHECK(snap.observed_stop_signals[1].reason == core::ShutdownReason::SignalInterrupt);
+        CHECK(snap.observed_stop_signals[1].qpc_ticks == 99);
+
+        if (iter == 0 || iter == 149) {
+            const std::string json = w.serializeJson();
+            CHECK(json.find("\"shutdown_reason\": \"signal_interrupt\"") != std::string::npos);
+            CHECK(json.find("\"signal_subtype\": \"CTRL_C\"") != std::string::npos);
+            CHECK(json.find("\"reason\": \"signal_interrupt\", \"qpc_ticks\": 99") != std::string::npos);
+        }
+    }
+
+    // Subtest B: 150 barrier iterations of equal-tick concurrent (100, CtrlBreak) vs (100, SigInt).
+    for (int iter = 0; iter < 150; ++iter) {
+        core::ShutdownTracker st;
+        std::atomic<int> ready{0};
+        std::atomic<bool> go{false};
+        std::thread t1([&] {
+            ready.fetch_add(1, std::memory_order_acq_rel);
+            while (!go.load(std::memory_order_acquire)) {}
+            (void)st.recordStopFromCallback(
+                core::ShutdownReason::SignalInterrupt, 100, core::SignalSubtype::CtrlBreak);
+        });
+        std::thread t2([&] {
+            ready.fetch_add(1, std::memory_order_acq_rel);
+            while (!go.load(std::memory_order_acquire)) {}
+            (void)st.recordStopFromCallback(
+                core::ShutdownReason::SignalInterrupt, 100, core::SignalSubtype::SigInt);
+        });
+        while (ready.load(std::memory_order_acquire) < 2) std::this_thread::yield();
+        go.store(true, std::memory_order_release);
+        t1.join();
+        t2.join();
+
+        const auto snap = st.sealAndSnapshot(110);
+        CHECK(snap.primary_reason == core::ShutdownReason::SignalInterrupt);
+        CHECK(snap.signal_subtype == core::SignalSubtype::SigInt);
+        CHECK(snap.observed_stop_signals.size() == 1u);
+        CHECK(snap.observed_stop_signals[0].qpc_ticks == 100);
+    }
+}
+
+// ============================================================================
+//  Blocker 4: Active non-duration shutdown paths MUST satisfy real chronological
+//  timer_stop_qpc <= g_run_false_qpc (including strict < when a QPC tick elapses
+//  between loop exit and teardown) with ZERO artificial clamping.
+// ============================================================================
+void testBlocker4ActiveNonDurationTimerStopChronology() {
+    auto parseJsonInt64 = [](const std::string& json, const std::string& key, int64_t& out) -> bool {
+        const std::string needle = "\"" + key + "\": ";
+        const size_t pos = json.find(needle);
+        if (pos == std::string::npos) return false;
+        const size_t start = pos + needle.size();
+        size_t end = start;
+        if (end < json.size() && json[end] == '-') ++end;
+        while (end < json.size() && std::isdigit(static_cast<unsigned char>(json[end]))) ++end;
+        if (end == start) return false;
+        out = std::stoll(json.substr(start, end - start));
+        return true;
+    };
+
+    struct Scenario {
+        const char*         label;
+        core::ShutdownReason reason;
+        core::SignalSubtype subtype;
+        bool                set_source_lost;
+        bool                set_ai_done;
+        bool                set_win32_tray;
+        bool                lower_g_run_before_seam;
+    };
+
+    const Scenario scenarios[] = {
+        {"sig_ctrl_break", core::ShutdownReason::SignalInterrupt, core::SignalSubtype::CtrlBreak, false, false, false, true},
+        {"hotkey_f9",      core::ShutdownReason::HotkeyF9,        core::SignalSubtype::None,      false, false, false, true},
+        {"source_lost",    core::ShutdownReason::SourceLost,      core::SignalSubtype::None,      true,  true,  false, false},
+        {"ai_done",        core::ShutdownReason::AiDone,          core::SignalSubtype::None,      false, true,  false, false},
+        {"win32_tray",     core::ShutdownReason::TrayExit,        core::SignalSubtype::None,      false, false, true,  false},
+    };
+
+    for (const auto& sc : scenarios) {
+        const auto dir = makeTempDir((std::string("blocker4_") + sc.label).c_str());
+        core::TimingWitness w;
+        std::string err;
+        CHECK(w.prepare((dir / "w.json").string(), err));
+        w.recordPipelineEpoch(core::Clock::now());
+        const auto start_anchor = w.emitAnchor("start", 0, 0, false);
+        while (core::queryQpcTicks() <= start_anchor.qpc_ticks) {}
+        w.recordTimerStart(core::Clock::now());
+
+        std::atomic<bool> g_run{true}, teardown_initiated{false};
+        std::atomic<bool> source_lost{sc.set_source_lost}, fmt_changed{false}, ai_done{sc.set_ai_done};
+
+        // Simulate active non-duration stop event occurring before teardown seam.
+        w.shutdown().recordStop(sc.reason, core::queryQpcTicks(), sc.subtype);
+        if (sc.lower_g_run_before_seam) {
+            g_run.store(false, std::memory_order_release);
+        }
+
+        // Force at least one real QPC tick to advance strictly BETWEEN loop-exit
+        // recordTimerStop() and teardown recordGRunFalse() to prove natural ordering
+        // without any artificial timestamp clamping.
+        auto advance_real_qpc_tick = [](void*) {
+            const int64_t t = core::queryQpcTicks();
+            while (core::queryQpcTicks() <= t) {}
+        };
+
+        core::MainTeardownContext ctx{
+            g_run, teardown_initiated, source_lost, fmt_changed, ai_done, false, sc.set_win32_tray
+        };
+        const auto res = core::executeMainTeardownSeam(w, ctx, advance_real_qpc_tick, nullptr, nullptr, nullptr);
+        CHECK(res.timer_stop_qpc < res.cutoff_qpc);
+
+        w.recordCapJoin();
+        w.recordAiJoin();
+        w.recordDrainComplete();
+        w.recordOsStop();
+        const auto end_anchor = w.emitAnchor("end", 0, 0, false);
+        const auto snap = w.sealShutdownSnapshot();
+        CHECK(snap.primary_reason == sc.reason);
+        CHECK(snap.signal_subtype == sc.subtype);
+
+        const std::string json = w.serializeJson();
+        int64_t t_start = 0, t_stop = 0, g_false = 0, cap_j = 0, ai_j = 0, drain_c = 0, os_s = 0;
+        CHECK(parseJsonInt64(json, "t_start_qpc", t_start));
+        CHECK(parseJsonInt64(json, "timer_stop_qpc", t_stop));
+        CHECK(parseJsonInt64(json, "g_run_false_qpc", g_false));
+        CHECK(parseJsonInt64(json, "cap_join_qpc", cap_j));
+        CHECK(parseJsonInt64(json, "ai_join_qpc", ai_j));
+        CHECK(parseJsonInt64(json, "drain_complete_qpc", drain_c));
+        CHECK(parseJsonInt64(json, "os_stop_qpc", os_s));
+
+        CHECK(start_anchor.qpc_ticks < t_start);
+        CHECK(t_start <= t_stop);
+        CHECK(t_stop < g_false);
+        CHECK(g_false <= cap_j);
+        CHECK(cap_j <= ai_j);
+        CHECK(ai_j <= drain_c);
+        CHECK(drain_c <= os_s);
+        CHECK(os_s < end_anchor.qpc_ticks);
+
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1053,6 +1526,10 @@ int main() {
     testClockFailClosedAndSingleTickReadEnqueue();
     testEnclosingAnchorsLateCaptureAndSkippedDivergence();
     testJsonStringEscapingAndPreReadyNulls();
+    testBlocker1ProductionSeamAiCompletionAndLateTrayExit();
+    testBlocker2ReversePublicationAcrossCutoff();
+    testBlocker3ConcurrentCallbackTimestampAndSubtypeCoherence();
+    testBlocker4ActiveNonDurationTimerStopChronology();
 
     if (g_failed != 0) {
         std::fprintf(stderr, "timing_witness_tests: %d assertion(s) FAILED\n", g_failed);

@@ -278,8 +278,10 @@ inline constexpr uint32_t shutdownReasonBit(ShutdownReason r) noexcept {
 //   * Signal/console callbacks call recordStopFromCallback() / recordSignal():
 //       1. Increment in_flight_callbacks_ (seq_cst)
 //       2. Check accepting_events_ (seq_cst)
-//       3. If armed: write ONLY per-reason first-write-wins atomic slot(s)
-//          (zero locks, zero heap allocations, zero I/O; NEVER overwrites primary).
+//       3. If armed: update ONE 64-bit packed atomic (60-bit qpc_ticks | 4-bit subtype
+//          ordinal) per reason via lock-free min-CAS (zero locks, zero heap allocations,
+//          zero I/O; NEVER overwrites primary; reversed publication converges to earliest
+//          tick + coherent paired subtype).
 //       4. Decrement in_flight_callbacks_ (release)
 //   * Main thread commits ONE indivisible cutoff_qpc (g_run_false_qpc) via
 //     commitCutoff(cutoff_qpc) at teardown entry.
@@ -289,33 +291,72 @@ inline constexpr uint32_t shutdownReasonBit(ShutdownReason r) noexcept {
 //       1. Sets accepting_events_ = false (seq_cst)
 //       2. Spins/yields until in_flight_callbacks_ == 0 (seq_cst)
 //       3. Deterministically adjudicates ONE immutable FinalShutdownSnapshot
-//          from the now-quiescent slots:
+//          from the now-quiescent packed slots:
 //            - Pre-ready override (InitFailed > InterruptedBeforeReady) wins if set.
 //            - Else if DurationElapsed is present and cutoff_qpc is committed:
 //                * Any non-timer event with qpc_ticks <= cutoff_qpc strictly
 //                  outranks DurationElapsed (earliest tick, then lowest enum).
 //                * Any non-timer event with qpc_ticks > cutoff_qpc NEVER replaces
 //                  DurationElapsed and remains preserved in observed_stop_signals[]
-//                  (plus signal_subtype if SignalInterrupt).
+//                  (with the exact paired signal_subtype if SignalInterrupt).
 //            - Else earliest non-timer event wins (lowest enum on exact tick tie).
 //   * Serialization reads EXCLUSIVELY from the immutable FinalShutdownSnapshot.
 // ============================================================================
 class ShutdownTracker {
 public:
-    static constexpr size_t kReasonCount = static_cast<size_t>(ShutdownReason::Count);
+    static constexpr size_t   kReasonCount  = static_cast<size_t>(ShutdownReason::Count);
+    static constexpr uint64_t kEmptyPacked  = UINT64_MAX;
+    // Strict upper bound < (1ULL << 60) - 1 (~3,600+ years at 10 MHz) so packed value
+    // ((qpc << 4) | subtype_nibble) can never collide with kEmptyPacked (UINT64_MAX).
+    static constexpr uint64_t kMaxPackedQpc = (1ULL << 60) - 2ULL;
+
+    static_assert(sizeof(void*) != 8 || std::atomic<uint64_t>::is_always_lock_free,
+                  "64-bit builds require lock-free uint64_t atomics for async signal safety");
 
     static constexpr uint32_t bitFor(ShutdownReason r) noexcept { return shutdownReasonBit(r); }
 
-    static constexpr uint32_t kNonTimerMask =
-        shutdownReasonBit(ShutdownReason::InitFailed) |
-        shutdownReasonBit(ShutdownReason::InterruptedBeforeReady) |
-        shutdownReasonBit(ShutdownReason::SignalInterrupt) |
-        shutdownReasonBit(ShutdownReason::HotkeyF9) |
-        shutdownReasonBit(ShutdownReason::TrayExit) |
-        shutdownReasonBit(ShutdownReason::PreviewQuit) |
-        shutdownReasonBit(ShutdownReason::SourceLost) |
-        shutdownReasonBit(ShutdownReason::FrameFormatChanged) |
-        shutdownReasonBit(ShutdownReason::AiDone);
+    static constexpr uint8_t subtypeToOrdinal(SignalSubtype s) noexcept {
+        switch (s) {
+            case SignalSubtype::SigInt:       return 0u;
+            case SignalSubtype::SigTerm:      return 1u;
+            case SignalSubtype::CtrlC:        return 2u;
+            case SignalSubtype::CtrlBreak:    return 3u;
+            case SignalSubtype::CtrlClose:    return 4u;
+            case SignalSubtype::CtrlLogoff:   return 5u;
+            case SignalSubtype::CtrlShutdown: return 6u;
+            default:                          return 0xFu; // None loses exact-tick tie to any real subtype
+        }
+    }
+
+    static constexpr SignalSubtype ordinalToSubtype(uint8_t ord) noexcept {
+        switch (ord) {
+            case 0u: return SignalSubtype::SigInt;
+            case 1u: return SignalSubtype::SigTerm;
+            case 2u: return SignalSubtype::CtrlC;
+            case 3u: return SignalSubtype::CtrlBreak;
+            case 4u: return SignalSubtype::CtrlClose;
+            case 5u: return SignalSubtype::CtrlLogoff;
+            case 6u: return SignalSubtype::CtrlShutdown;
+            default: return SignalSubtype::None;
+        }
+    }
+
+    static constexpr uint64_t packSlotValue(int64_t qpc_ticks, SignalSubtype subtype) noexcept {
+        const uint64_t safe_qpc = (qpc_ticks < 0)
+                                      ? 0ULL
+                                      : (static_cast<uint64_t>(qpc_ticks) > kMaxPackedQpc
+                                             ? kMaxPackedQpc
+                                             : static_cast<uint64_t>(qpc_ticks));
+        return (safe_qpc << 4) | static_cast<uint64_t>(subtypeToOrdinal(subtype));
+    }
+
+    static constexpr int64_t unpackQpc(uint64_t packed) noexcept {
+        return static_cast<int64_t>(packed >> 4);
+    }
+
+    static constexpr SignalSubtype unpackSubtype(uint64_t packed) noexcept {
+        return ordinalToSubtype(static_cast<uint8_t>(packed & 0xFULL));
+    }
 
     // Default-constructed standalone trackers start armed; process-lifetime static bridge
     // explicitly constructs with accepting=false so default-OFF runs remain disarmed.
@@ -327,14 +368,11 @@ public:
     // Reset tracker state for a fresh session. Drains any active callbacks first.
     void reset(bool accepting = true) noexcept {
         disarmAndDrain();
-        observed_mask_.store(0u, std::memory_order_relaxed);
-        signal_subtype_.store(static_cast<int>(SignalSubtype::None), std::memory_order_relaxed);
         pre_ready_reason_.store(static_cast<int>(ShutdownReason::None), std::memory_order_relaxed);
         cutoff_committed_.store(false, std::memory_order_relaxed);
         cutoff_qpc_.store(0, std::memory_order_relaxed);
         for (size_t i = 0; i < kReasonCount; ++i) {
-            claimed_[i].store(0u, std::memory_order_relaxed);
-            first_qpc_[i].store(0, std::memory_order_relaxed);
+            packed_slot_[i].store(kEmptyPacked, std::memory_order_relaxed);
         }
         accepting_events_.store(accepting, std::memory_order_seq_cst);
     }
@@ -454,16 +492,21 @@ public:
     }
 
     bool hasAnyStop() const noexcept {
-        return observed_mask_.load(std::memory_order_acquire) != 0u;
+        for (size_t i = 1; i < kReasonCount; ++i) {
+            if (packed_slot_[i].load(std::memory_order_acquire) != kEmptyPacked) return true;
+        }
+        return false;
+    }
+
+    bool hasDurationElapsed() const noexcept {
+        return packed_slot_[static_cast<size_t>(ShutdownReason::DurationElapsed)]
+                   .load(std::memory_order_acquire) != kEmptyPacked;
     }
 
     bool hasNonTimerAtOrBefore(int64_t cutoff_qpc) const noexcept {
-        const uint32_t non_timer = observed_mask_.load(std::memory_order_acquire) & kNonTimerMask;
-        if (non_timer == 0u) return false;
         for (int i = 1; i < static_cast<int>(ShutdownReason::DurationElapsed); ++i) {
-            if ((non_timer & (1u << i)) == 0u) continue;
-            const int64_t q = first_qpc_[size_t(i)].load(std::memory_order_acquire);
-            if (q <= cutoff_qpc) return true;
+            const uint64_t packed = packed_slot_[size_t(i)].load(std::memory_order_acquire);
+            if (packed != kEmptyPacked && unpackQpc(packed) <= cutoff_qpc) return true;
         }
         return false;
     }
@@ -496,18 +539,15 @@ private:
     void recordSlotLockFree(ShutdownReason reason, int64_t qpc_ticks, SignalSubtype subtype) noexcept {
         const int idx = static_cast<int>(reason);
         if (idx <= 0 || idx >= static_cast<int>(ShutdownReason::Count)) return;
-        const int64_t safe_qpc = qpc_ticks < 0 ? 0 : qpc_ticks;
-
-        if (reason == ShutdownReason::SignalInterrupt && subtype != SignalSubtype::None) {
-            int expected_sig = static_cast<int>(SignalSubtype::None);
-            signal_subtype_.compare_exchange_strong(
-                expected_sig, static_cast<int>(subtype), std::memory_order_acq_rel);
-        }
-
-        uint8_t expected_claimed = 0u;
-        if (claimed_[size_t(idx)].compare_exchange_strong(expected_claimed, 1u, std::memory_order_acq_rel)) {
-            first_qpc_[size_t(idx)].store(safe_qpc, std::memory_order_release);
-            observed_mask_.fetch_or(bitFor(reason), std::memory_order_seq_cst);
+        const uint64_t candidate = packSlotValue(
+            qpc_ticks,
+            (reason == ShutdownReason::SignalInterrupt) ? subtype : SignalSubtype::None);
+        uint64_t cur = packed_slot_[size_t(idx)].load(std::memory_order_acquire);
+        while (candidate < cur) {
+            if (packed_slot_[size_t(idx)].compare_exchange_weak(
+                    cur, candidate, std::memory_order_acq_rel, std::memory_order_acquire)) {
+                break;
+            }
         }
     }
 
@@ -536,18 +576,21 @@ private:
         snap.has_cutoff          = cutoff_committed_.load(std::memory_order_acquire);
         snap.cutoff_qpc          = snap.has_cutoff ? cutoff_qpc_.load(std::memory_order_acquire) : 0;
 
-        const uint32_t m = observed_mask_.load(std::memory_order_seq_cst);
-        bool saw_signal_interrupt = false;
-        bool saw_duration         = false;
+        bool          saw_duration = false;
+        SignalSubtype sig_subtype  = SignalSubtype::None;
         for (int i = 1; i < static_cast<int>(ShutdownReason::Count); ++i) {
-            if ((m & (1u << i)) == 0u) continue;
-            const int64_t q = first_qpc_[size_t(i)].load(std::memory_order_acquire);
+            const uint64_t packed = packed_slot_[size_t(i)].load(std::memory_order_acquire);
+            if (packed == kEmptyPacked) continue;
             ObservedStopSignal ev;
             ev.reason    = static_cast<ShutdownReason>(i);
-            ev.qpc_ticks = q;
+            ev.qpc_ticks = unpackQpc(packed);
             snap.observed_stop_signals.push_back(ev);
-            if (ev.reason == ShutdownReason::SignalInterrupt) saw_signal_interrupt = true;
-            if (ev.reason == ShutdownReason::DurationElapsed) saw_duration = true;
+            if (ev.reason == ShutdownReason::SignalInterrupt) {
+                sig_subtype = unpackSubtype(packed);
+            }
+            if (ev.reason == ShutdownReason::DurationElapsed) {
+                saw_duration = true;
+            }
         }
         std::sort(snap.observed_stop_signals.begin(), snap.observed_stop_signals.end(),
                   [](const ObservedStopSignal& a, const ObservedStopSignal& b) {
@@ -570,22 +613,22 @@ private:
             snap.primary_reason = pickEarliest(snap.observed_stop_signals, false, 0);
         }
 
-        // Preserve signal_subtype iff SignalInterrupt is actually witnessed in this snapshot.
-        snap.signal_subtype = saw_signal_interrupt
-                                  ? static_cast<SignalSubtype>(signal_subtype_.load(std::memory_order_acquire))
-                                  : SignalSubtype::None;
+        // Extracted from the exact same 64-bit packed word as SignalInterrupt's qpc_ticks,
+        // guaranteeing coherent (reason, qpc_ticks, signal_subtype) identity.
+        snap.signal_subtype = sig_subtype;
         return snap;
     }
 
-    std::atomic<bool>     accepting_events_{true};
-    std::atomic<int>      in_flight_callbacks_{0};
-    std::atomic<uint32_t> observed_mask_{0};
-    std::atomic<int>      signal_subtype_{0};
-    std::atomic<int>      pre_ready_reason_{0};
-    std::atomic<bool>     cutoff_committed_{false};
-    std::atomic<int64_t>  cutoff_qpc_{0};
-    std::array<std::atomic<uint8_t>, kReasonCount> claimed_{};
-    std::array<std::atomic<int64_t>, kReasonCount> first_qpc_{};
+    std::atomic<bool>    accepting_events_{true};
+    std::atomic<int>     in_flight_callbacks_{0};
+    std::atomic<int>     pre_ready_reason_{0};
+    std::atomic<bool>    cutoff_committed_{false};
+    std::atomic<int64_t> cutoff_qpc_{0};
+    std::atomic<uint64_t> packed_slot_[kReasonCount]{
+        kEmptyPacked, kEmptyPacked, kEmptyPacked, kEmptyPacked,
+        kEmptyPacked, kEmptyPacked, kEmptyPacked, kEmptyPacked,
+        kEmptyPacked, kEmptyPacked, kEmptyPacked
+    };
 };
 
 static_assert(std::is_trivially_destructible<ShutdownTracker>::value,
@@ -653,17 +696,18 @@ private:
 // ============================================================================
 //  Teardown commitment seam helper (shared by main.cpp and deterministic tests).
 //  Synchronizes all non-callback stop sources (source_lost, frame_format_changed,
-//  win32 tray_exit, independent ai_done, preview_quit via CAS on g_run) at ONE
-//  indivisible cutoff_qpc without touching a single line inside aiBody().
+//  win32 tray_exit, pre-teardown independent ai_done, preview_quit via CAS on g_run)
+//  at ONE indivisible cutoff_qpc without touching a single line inside aiBody().
 // ============================================================================
 struct TeardownBoundaryInputs {
-    int64_t cutoff_qpc           = 0;
-    bool    main_lowered_run     = true;
-    bool    preview_enabled      = false;
-    bool    source_lost          = false;
-    bool    frame_format_changed = false;
-    bool    win32_tray_exited    = false;
-    bool    ai_done              = false;
+    int64_t cutoff_qpc                       = 0;
+    bool    main_lowered_run                 = true;
+    bool    preview_enabled                  = false;
+    bool    source_lost                      = false;
+    bool    frame_format_changed             = false;
+    bool    win32_tray_exited                = false;
+    bool    ai_done                          = false;
+    bool    ai_done_observed_before_teardown = false;
 };
 
 inline void commitTeardownBoundary(ShutdownTracker& tracker, const TeardownBoundaryInputs& in) noexcept {
@@ -677,9 +721,18 @@ inline void commitTeardownBoundary(ShutdownTracker& tracker, const TeardownBound
     if (in.win32_tray_exited) {
         tracker.recordStop(ShutdownReason::TrayExit, cutoff);
     }
-    if (in.ai_done) {
+    // Only attribute ai_done at cutoff when observed BEFORE teardown initiation.
+    // A post-CAS ai_done produced by ordinary teardown (ai_done=true with
+    // ai_done_observed_before_teardown=false while another stop/DurationElapsed is active)
+    // MUST NOT replace DurationElapsed.
+    if (in.ai_done_observed_before_teardown && !in.source_lost && !in.frame_format_changed) {
         tracker.recordStop(ShutdownReason::AiDone, cutoff);
     }
+    // Note on --preview with frozen aiBody() (0 bytes diff inside aiBody()):
+    // aiBody() clears g_run on 'q' without emitting an independent timestamp.
+    // When !main_lowered_run && preview_enabled and no other non-timer stop was
+    // observed at <= cutoff, PreviewQuit is attributed at cutoff; any pre-cutoff
+    // signal/F9 at <= cutoff retains precedence without fabricating PreviewQuit.
     if (!in.main_lowered_run && in.preview_enabled && !tracker.hasNonTimerAtOrBefore(cutoff)) {
         tracker.recordStop(ShutdownReason::PreviewQuit, cutoff);
     }
@@ -1204,13 +1257,10 @@ public:
         if (during_drain) ++drained_after_timer_count_;
     }
 
-    // Main-thread teardown milestones.
+    // Main-thread teardown milestones (sampled in strict chronological order; no clamping of timer_stop).
     int64_t recordGRunFalse() noexcept {
         queue_drain_started_ = true;
         g_run_false_qpc_     = queryQpcTicks();
-        if (timer_stop_valid_ && g_run_false_qpc_ < timer_stop_qpc_) {
-            g_run_false_qpc_ = timer_stop_qpc_;
-        }
         return g_run_false_qpc_;
     }
     void recordCapJoin() noexcept       { cap_join_qpc_       = std::max(queryQpcTicks(), g_run_false_qpc_); }
@@ -1575,5 +1625,120 @@ private:
 
     int process_exit_code_ = 0;
 };
+
+// ============================================================================
+//  Production integration seam helpers (invoked directly by main.cpp and
+//  exercised with deterministic barriers in timing_witness_tests).
+//
+//  1. notifyAiThreadCompletion(): runs strictly outside unchanged aiBody().
+//     Distinguishes genuine independent pre-teardown AI completion from
+//     teardown-induced AI completion via release-acquire ordering on
+//     teardown_initiated (stored BEFORE g_run CAS) and g_run.
+//  2. executeMainTeardownSeam(): runs at main loop exit on all active paths.
+//     - Samples pre-teardown flags BEFORE initiating teardown or lowering g_run
+//       so late post-CAS ai_done or tray_exit transitions are never backdated.
+//     - Records observed loop-exit timer_stop strictly BEFORE lowering g_run
+//       and recording g_run_false (no-op if DurationElapsed already recorded it),
+//       ensuring real chronological timer_stop_qpc <= g_run_false_qpc with zero
+//       artificial clamping.
+// ============================================================================
+inline void notifyAiThreadCompletion(
+    TimingWitness* witness,
+    const std::atomic<bool>& ai_ready,
+    const std::atomic<bool>& teardown_initiated,
+    const std::atomic<bool>& g_run,
+    const std::atomic<bool>& source_lost,
+    const std::atomic<bool>& frame_format_changed,
+    std::atomic<bool>& ai_done,
+    int64_t override_qpc = -1) noexcept
+{
+    if (witness &&
+        ai_ready.load(std::memory_order_acquire) &&
+        !teardown_initiated.load(std::memory_order_acquire) &&
+        g_run.load(std::memory_order_acquire)) {
+        const int64_t qpc = (override_qpc >= 0) ? override_qpc : queryQpcTicks();
+        if (source_lost.load(std::memory_order_acquire)) {
+            witness->shutdown().recordStop(ShutdownReason::SourceLost, qpc);
+        } else if (frame_format_changed.load(std::memory_order_acquire)) {
+            witness->shutdown().recordStop(ShutdownReason::FrameFormatChanged, qpc);
+        } else {
+            witness->shutdown().recordStop(ShutdownReason::AiDone, qpc);
+        }
+    }
+    ai_done.store(true, std::memory_order_release);
+}
+
+struct MainTeardownContext {
+    std::atomic<bool>&       g_run;
+    std::atomic<bool>&       teardown_initiated;
+    const std::atomic<bool>& source_lost;
+    const std::atomic<bool>& frame_format_changed;
+    const std::atomic<bool>& ai_done;
+    bool                     preview_enabled                   = false;
+    bool                     win32_tray_exited_before_teardown = false;
+};
+
+struct MainTeardownResult {
+    int64_t timer_stop_qpc   = 0;
+    int64_t cutoff_qpc       = 0;
+    bool    main_lowered_run = false;
+};
+
+inline MainTeardownResult executeMainTeardownSeam(
+    TimingWitness& witness,
+    MainTeardownContext& ctx,
+    void (*between_timer_stop_and_g_run_hook)(void*) = nullptr,
+    void* between_hook_ctx = nullptr,
+    void (*after_g_run_false_hook)(void*) = nullptr,
+    void* after_hook_ctx = nullptr) noexcept
+{
+    // 1. Sample pre-teardown state BEFORE initiating teardown or lowering g_run.
+    //    Late flag transitions triggered by teardown (or by an earlier signal/F9/preview
+    //    that already lowered g_run) are never backdated to cutoff_qpc as independent ai_done.
+    const bool run_still_true_before_teardown = ctx.g_run.load(std::memory_order_acquire);
+    const bool pre_source_lost                = ctx.source_lost.load(std::memory_order_acquire);
+    const bool pre_frame_format_changed       = ctx.frame_format_changed.load(std::memory_order_acquire);
+    const bool pre_ai_done                    = ctx.ai_done.load(std::memory_order_acquire);
+    const bool pre_win32_tray_exited          = ctx.win32_tray_exited_before_teardown;
+
+    // 2. Record observed loop-exit timer_stop strictly BEFORE lowering g_run and
+    //    recording g_run_false (no-op if DurationElapsed already recorded it).
+    const int64_t timer_stop_qpc = witness.recordTimerStop(Clock::now());
+
+    if (between_timer_stop_and_g_run_hook) {
+        between_timer_stop_and_g_run_hook(between_hook_ctx);
+    }
+
+    // 3. Mark teardown initiated BEFORE lowering g_run so any subsequent AI exit
+    //    triggered by !g_run observes teardown_initiated == true via release-acquire.
+    ctx.teardown_initiated.store(true, std::memory_order_release);
+
+    // 4. Indivisible g_run transition and cutoff observation.
+    bool expected_run = true;
+    const bool main_lowered_run = ctx.g_run.compare_exchange_strong(
+        expected_run, false, std::memory_order_acq_rel);
+    const int64_t cutoff_qpc = witness.recordGRunFalse();
+
+    if (after_g_run_false_hook) {
+        after_g_run_false_hook(after_hook_ctx);
+    }
+
+    TeardownBoundaryInputs tb;
+    tb.cutoff_qpc                       = cutoff_qpc;
+    tb.main_lowered_run                 = main_lowered_run;
+    tb.preview_enabled                  = ctx.preview_enabled;
+    tb.source_lost                      = pre_source_lost;
+    tb.frame_format_changed             = pre_frame_format_changed;
+    tb.win32_tray_exited                = pre_win32_tray_exited;
+    tb.ai_done                          = pre_ai_done;
+    tb.ai_done_observed_before_teardown = pre_ai_done && run_still_true_before_teardown;
+    commitTeardownBoundary(witness.shutdown(), tb);
+
+    MainTeardownResult res;
+    res.timer_stop_qpc   = timer_stop_qpc;
+    res.cutoff_qpc       = cutoff_qpc;
+    res.main_lowered_run = main_lowered_run;
+    return res;
+}
 
 } // namespace core

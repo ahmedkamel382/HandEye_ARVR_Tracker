@@ -6,14 +6,20 @@
 //
 //  Design guarantees:
 //   * Strictly opt-in (--timing-witness <path.json>, default OFF).
-//   * Zero locks, zero heap allocations, and zero disk/pipe I/O on captureThread.
+//   * Default-OFF construction performs zero QPF/QPC/steady_clock probes and zero I/O.
+//   * Zero locks, zero heap allocations, and zero disk/pipe I/O on captureThread
+//     and inside signal/Win32 console control handlers.
 //   * Zero lines added inside aiBody().
-//   * Direct Win32 QueryPerformanceCounter / QueryPerformanceFrequency on Windows.
-//   * Refuse-to-overwrite validation before camera/thread startup and atomic
-//     non-replacing commit (<path>.tmp.<pid> -> <path>) post-teardown only.
-//   * Deterministic, fail-closed 10-reason shutdown state machine where any
-//     non-timer interrupt/fault at or before g_run_false_qpc strictly outranks
-//     duration_elapsed.
+//   * Direct Win32 QueryPerformanceCounter / QueryPerformanceFrequency on Windows,
+//     fail-closed on unsupported or invalid clocks (never fabricates frequency/ticks).
+//   * Refuse-to-overwrite validation before camera/thread startup, exclusive creation
+//     (CREATE_NEW / O_CREAT|O_EXCL) with strict ownership tracking for all probe/temp
+//     siblings, and atomic non-replacing final commit post-teardown only.
+//   * Process-lifetime static callback bridge with documented evidence cutoff,
+//     in-flight callback drain, and deterministic adjudication over an immutable
+//     FinalShutdownSnapshot where any non-timer stop at or before g_run_false_qpc
+//     strictly outranks duration_elapsed and any stop strictly after g_run_false_qpc
+//     remains logged without replacing a committed duration_elapsed primary reason.
 // ============================================================================
 #pragma once
 
@@ -26,10 +32,11 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
-#include <fstream>
 #include <iomanip>
 #include <sstream>
 #include <string>
+#include <thread>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -44,6 +51,8 @@
 #endif
 #include <windows.h>
 #else
+#include <cerrno>
+#include <fcntl.h>
 #include <unistd.h>
 #endif
 
@@ -52,8 +61,8 @@ namespace core {
 inline constexpr const char* kTimingWitnessSchemaVersion = "core_engine_timing_witness_v1";
 
 // Closed 10-value shutdown reason enum (Contract v1.1 Section 3.2).
-// Precedence order for tie-breaking among non-timer triggers when observed concurrently:
-// lower numeric value (1..9) strictly outranks DurationElapsed (10).
+// Precedence order for tie-breaking among non-timer triggers on exact QPC tick ties:
+// lower numeric value (1..9) strictly outranks higher values and DurationElapsed (10).
 enum class ShutdownReason : int {
     None                   = 0,
     InitFailed             = 1,
@@ -109,36 +118,75 @@ inline const char* toString(SignalSubtype s) {
     }
 }
 
+struct PreReadyExitDecision {
+    int            exit_code = 130;
+    ShutdownReason reason    = ShutdownReason::InterruptedBeforeReady;
+};
+
+// Post-join pre-ready exit classification matching baseline 95ef3d55:1270-1274 identically
+// for both witness OFF and witness ON: P.ai_failed MUST be sampled AFTER th_ai.join().
+inline PreReadyExitDecision classifyPreReadyExit(bool ai_failed_after_join) noexcept {
+    if (ai_failed_after_join) {
+        return {2, ShutdownReason::InitFailed};
+    }
+    return {130, ShutdownReason::InterruptedBeforeReady};
+}
+
 struct ClockSample {
     int64_t           qpc_ticks = 0;
     Clock::time_point steady{};
 };
 
-inline int64_t queryQpcFrequencyHz() {
+// Fail-closed QPC frequency query: never fabricates a frequency on Win32 failure.
+inline bool tryQueryQpcFrequencyHz(int64_t& out_freq_hz) noexcept {
 #ifdef _WIN32
     LARGE_INTEGER freq{};
-    if (QueryPerformanceFrequency(&freq) && freq.QuadPart > 0) {
-        return static_cast<int64_t>(freq.QuadPart);
+    if (QueryPerformanceFrequency(&freq) != 0 && freq.QuadPart > 0) {
+        out_freq_hz = static_cast<int64_t>(freq.QuadPart);
+        return true;
     }
-    return 10000000LL;
+    out_freq_hz = 0;
+    return false;
 #else
-    return 1000000000LL;
+    out_freq_hz = 1000000000LL;
+    return true;
 #endif
 }
 
-inline int64_t queryQpcTicks() {
+// Fail-closed QPC counter query: checks Win32 BOOL return value.
+inline bool tryQueryQpcTicks(int64_t& out_ticks) noexcept {
 #ifdef _WIN32
     LARGE_INTEGER counter{};
-    QueryPerformanceCounter(&counter);
-    return static_cast<int64_t>(counter.QuadPart);
+    if (QueryPerformanceCounter(&counter) != 0 && counter.QuadPart >= 0) {
+        out_ticks = static_cast<int64_t>(counter.QuadPart);
+        return true;
+    }
+    out_ticks = 0;
+    return false;
 #else
-    return std::chrono::duration_cast<std::chrono::nanoseconds>(
-               Clock::now().time_since_epoch())
-        .count();
+    const int64_t ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                           Clock::now().time_since_epoch())
+                           .count();
+    if (ns < 0) {
+        out_ticks = 0;
+        return false;
+    }
+    out_ticks = ns;
+    return true;
 #endif
 }
 
-inline const char* steadyClockSourceName() {
+inline int64_t queryQpcFrequencyHz() noexcept {
+    int64_t freq = 0;
+    return tryQueryQpcFrequencyHz(freq) ? freq : 0;
+}
+
+inline int64_t queryQpcTicks() noexcept {
+    int64_t ticks = 0;
+    return tryQueryQpcTicks(ticks) ? ticks : 0;
+}
+
+inline const char* steadyClockSourceName() noexcept {
 #ifdef _WIN32
     return "win32_qpc";
 #else
@@ -146,14 +194,16 @@ inline const char* steadyClockSourceName() {
 #endif
 }
 
-// Probe once at startup whether std::chrono::steady_clock::now() uses exact 10 MHz Win32 QPC
-// ticks scaled by 100 ns (standard MSVC STL behavior on Windows 10/11).
-inline bool probeSteadyIsExact10MhzQpc(int64_t qpc_freq_hz) {
+// Probe whether std::chrono::steady_clock::now() uses exact 10 MHz Win32 QPC ticks
+// scaled by 100 ns (standard MSVC STL behavior on Windows 10/11).
+// Called ONLY inside TimingWitness::prepare() when --timing-witness is enabled.
+inline bool probeSteadyIsExact10MhzQpc(int64_t qpc_freq_hz) noexcept {
 #ifdef _WIN32
     if (qpc_freq_hz != 10000000LL) return false;
-    const int64_t q0 = queryQpcTicks();
-    const auto tp    = Clock::now();
-    const int64_t q1 = queryQpcTicks();
+    int64_t q0 = 0, q1 = 0;
+    if (!tryQueryQpcTicks(q0)) return false;
+    const auto tp = Clock::now();
+    if (!tryQueryQpcTicks(q1)) return false;
     const int64_t ns = std::chrono::duration_cast<std::chrono::nanoseconds>(tp.time_since_epoch()).count();
     if (ns < 0 || (ns % 100LL) != 0LL) return false;
     const int64_t derived = ns / 100LL;
@@ -164,7 +214,15 @@ inline bool probeSteadyIsExact10MhzQpc(int64_t qpc_freq_hz) {
 #endif
 }
 
-inline int64_t qpcTicksForSteady(Clock::time_point tp, bool exact_10mhz_qpc) {
+// Injectable clock probe table for deterministic unit testing of clock fail-closed paths
+// and default-OFF zero-probe invariance.
+struct ClockProbes {
+    bool (*query_freq)(int64_t&) noexcept     = &tryQueryQpcFrequencyHz;
+    bool (*query_ticks)(int64_t&) noexcept    = &tryQueryQpcTicks;
+    bool (*probe_exact_10mhz)(int64_t) noexcept = &probeSteadyIsExact10MhzQpc;
+};
+
+inline int64_t qpcTicksForSteady(Clock::time_point tp, bool exact_10mhz_qpc) noexcept {
     if (exact_10mhz_qpc) {
         return std::chrono::duration_cast<std::chrono::nanoseconds>(tp.time_since_epoch()).count() / 100LL;
     }
@@ -177,18 +235,18 @@ inline int64_t qpcTicksForSteady(Clock::time_point tp, bool exact_10mhz_qpc) {
 
 // Paired independent read of raw QPC and std::chrono::steady_clock (used for anchors so
 // internal clock unity |steady_rel_s - (qpc - p_t0_qpc)/freq| is genuinely tested).
-inline ClockSample samplePairedClock() {
+inline ClockSample samplePairedClock() noexcept {
     ClockSample s;
     s.qpc_ticks = queryQpcTicks();
     s.steady    = Clock::now();
     return s;
 }
 
-inline double steadyRelSeconds(Clock::time_point t, Clock::time_point epoch) {
+inline double steadyRelSeconds(Clock::time_point t, Clock::time_point epoch) noexcept {
     return std::chrono::duration<double>(t - epoch).count();
 }
 
-inline double qpcDeltaSeconds(int64_t ticks, int64_t freq_hz) {
+inline double qpcDeltaSeconds(int64_t ticks, int64_t freq_hz) noexcept {
     return (freq_hz > 0) ? (static_cast<double>(ticks) / static_cast<double>(freq_hz)) : 0.0;
 }
 
@@ -197,30 +255,56 @@ struct ObservedStopSignal {
     int64_t        qpc_ticks = 0;
 };
 
-inline constexpr uint32_t shutdownReasonBit(ShutdownReason r) {
+struct FinalShutdownSnapshot {
+    bool                            valid               = false;
+    ShutdownReason                  primary_reason      = ShutdownReason::None;
+    SignalSubtype                   signal_subtype      = SignalSubtype::None;
+    std::vector<ObservedStopSignal> observed_stop_signals;
+    bool                            has_cutoff          = false;
+    int64_t                         cutoff_qpc          = 0;
+    int64_t                         evidence_cutoff_qpc = 0;
+};
+
+inline constexpr uint32_t shutdownReasonBit(ShutdownReason r) noexcept {
     return (static_cast<int>(r) > 0 && static_cast<int>(r) < static_cast<int>(ShutdownReason::Count))
                ? (1u << static_cast<int>(r))
                : 0u;
 }
 
-// Lock-free, fail-closed shutdown-reason state machine.
-// Safe to call concurrently from captureThread, main thread, Win32 consoleHandler, and signal handlers.
+// ============================================================================
+//  Lock-free, deterministic shutdown-reason tracker & snapshot adjudicator.
+//
+//  Concurrency & lifetime model:
+//   * Signal/console callbacks call recordStopFromCallback() / recordSignal():
+//       1. Increment in_flight_callbacks_ (seq_cst)
+//       2. Check accepting_events_ (seq_cst)
+//       3. If armed: write ONLY per-reason first-write-wins atomic slot(s)
+//          (zero locks, zero heap allocations, zero I/O; NEVER overwrites primary).
+//       4. Decrement in_flight_callbacks_ (release)
+//   * Main thread commits ONE indivisible cutoff_qpc (g_run_false_qpc) via
+//     commitCutoff(cutoff_qpc) at teardown entry.
+//   * At the documented evidence cutoff (post os->stop() & END anchor, or on
+//     pre-ready abort right before serialization), main thread calls
+//     sealAndSnapshot(evidence_cutoff_qpc):
+//       1. Sets accepting_events_ = false (seq_cst)
+//       2. Spins/yields until in_flight_callbacks_ == 0 (seq_cst)
+//       3. Deterministically adjudicates ONE immutable FinalShutdownSnapshot
+//          from the now-quiescent slots:
+//            - Pre-ready override (InitFailed > InterruptedBeforeReady) wins if set.
+//            - Else if DurationElapsed is present and cutoff_qpc is committed:
+//                * Any non-timer event with qpc_ticks <= cutoff_qpc strictly
+//                  outranks DurationElapsed (earliest tick, then lowest enum).
+//                * Any non-timer event with qpc_ticks > cutoff_qpc NEVER replaces
+//                  DurationElapsed and remains preserved in observed_stop_signals[]
+//                  (plus signal_subtype if SignalInterrupt).
+//            - Else earliest non-timer event wins (lowest enum on exact tick tie).
+//   * Serialization reads EXCLUSIVELY from the immutable FinalShutdownSnapshot.
+// ============================================================================
 class ShutdownTracker {
 public:
-    ShutdownTracker() { reset(); }
+    static constexpr size_t kReasonCount = static_cast<size_t>(ShutdownReason::Count);
 
-    void reset() {
-        primary_reason_.store(static_cast<int>(ShutdownReason::None), std::memory_order_relaxed);
-        observed_mask_.store(0u, std::memory_order_relaxed);
-        signal_subtype_.store(static_cast<int>(SignalSubtype::None), std::memory_order_relaxed);
-        teardown_entered_.store(false, std::memory_order_relaxed);
-        g_run_false_qpc_.store(0, std::memory_order_relaxed);
-        for (auto& slot : first_qpc_) {
-            slot.store(0, std::memory_order_relaxed);
-        }
-    }
-
-    static constexpr uint32_t bitFor(ShutdownReason r) { return shutdownReasonBit(r); }
+    static constexpr uint32_t bitFor(ShutdownReason r) noexcept { return shutdownReasonBit(r); }
 
     static constexpr uint32_t kNonTimerMask =
         shutdownReasonBit(ShutdownReason::InitFailed) |
@@ -233,22 +317,186 @@ public:
         shutdownReasonBit(ShutdownReason::FrameFormatChanged) |
         shutdownReasonBit(ShutdownReason::AiDone);
 
-    // Record any non-timer stop trigger (or explicit failure).
-    // Fail-closed: if teardown has not yet begun (or if qpc_ticks <= g_run_false_qpc_),
-    // a non-timer trigger strictly outranks DurationElapsed.
+    // Default-constructed standalone trackers start armed; process-lifetime static bridge
+    // explicitly constructs with accepting=false so default-OFF runs remain disarmed.
+    constexpr explicit ShutdownTracker(bool accepting = true) noexcept
+        : accepting_events_(accepting) {}
+
+    ~ShutdownTracker() = default;
+
+    // Reset tracker state for a fresh session. Drains any active callbacks first.
+    void reset(bool accepting = true) noexcept {
+        disarmAndDrain();
+        observed_mask_.store(0u, std::memory_order_relaxed);
+        signal_subtype_.store(static_cast<int>(SignalSubtype::None), std::memory_order_relaxed);
+        pre_ready_reason_.store(static_cast<int>(ShutdownReason::None), std::memory_order_relaxed);
+        cutoff_committed_.store(false, std::memory_order_relaxed);
+        cutoff_qpc_.store(0, std::memory_order_relaxed);
+        for (size_t i = 0; i < kReasonCount; ++i) {
+            claimed_[i].store(0u, std::memory_order_relaxed);
+            first_qpc_[i].store(0, std::memory_order_relaxed);
+        }
+        accepting_events_.store(accepting, std::memory_order_seq_cst);
+    }
+
+    void arm() noexcept {
+        accepting_events_.store(true, std::memory_order_seq_cst);
+    }
+
+    // Seal against new callbacks and wait for all currently executing callbacks to finish.
+    void disarmAndDrain() noexcept {
+        accepting_events_.store(false, std::memory_order_seq_cst);
+        while (in_flight_callbacks_.load(std::memory_order_seq_cst) > 0) {
+            std::this_thread::yield();
+        }
+    }
+
+    bool isAcceptingEvents() const noexcept {
+        return accepting_events_.load(std::memory_order_acquire);
+    }
+
+    int inFlightCallbacks() const noexcept {
+        return in_flight_callbacks_.load(std::memory_order_acquire);
+    }
+
+    // Async-signal / Win32 console-callback safe recording entry point.
+    // Zero locks, zero heap allocations, zero I/O.
+    // Returns true iff the event was accepted before the evidence cutoff.
+    bool recordStopFromCallback(ShutdownReason reason,
+                                int64_t qpc_ticks = queryQpcTicks(),
+                                SignalSubtype subtype = SignalSubtype::None) noexcept {
+        return recordStopFromCallbackWithHook(reason, qpc_ticks, subtype, nullptr, nullptr);
+    }
+
+    // Same lock-free callback entry point with an optional post-entry test hook
+    // (invoked only while armed and in-flight) for deterministic drain verification.
+    bool recordStopFromCallbackWithHook(ShutdownReason reason,
+                                        int64_t qpc_ticks,
+                                        SignalSubtype subtype,
+                                        void (*on_armed_entry)(void*),
+                                        void* hook_ctx) noexcept {
+        if (!accepting_events_.load(std::memory_order_acquire)) {
+            return false;
+        }
+        in_flight_callbacks_.fetch_add(1, std::memory_order_seq_cst);
+        bool accepted = false;
+        if (accepting_events_.load(std::memory_order_seq_cst)) {
+            if (on_armed_entry) on_armed_entry(hook_ctx);
+            recordSlotLockFree(reason, qpc_ticks, subtype);
+            accepted = true;
+        }
+        in_flight_callbacks_.fetch_sub(1, std::memory_order_release);
+        return accepted;
+    }
+
+    // Fast path for process-level signal/console handlers: avoids even querying QPC or doing
+    // atomic RMW when disarmed (preserving zero clock probes in default-OFF runs).
+    bool recordSignalFromHandler(SignalSubtype subtype) noexcept {
+        if (!accepting_events_.load(std::memory_order_acquire)) {
+            return false;
+        }
+        in_flight_callbacks_.fetch_add(1, std::memory_order_seq_cst);
+        bool accepted = false;
+        if (accepting_events_.load(std::memory_order_seq_cst)) {
+            recordSlotLockFree(ShutdownReason::SignalInterrupt, queryQpcTicks(), subtype);
+            accepted = true;
+        }
+        in_flight_callbacks_.fetch_sub(1, std::memory_order_release);
+        return accepted;
+    }
+
+    // Ordinary thread-safe stop recorder (captureThread, aiThread wrapper, main thread).
     void recordStop(ShutdownReason reason,
                     int64_t qpc_ticks = queryQpcTicks(),
-                    SignalSubtype subtype = SignalSubtype::None) {
-        const int idx = static_cast<int>(reason);
-        if (idx <= 0 || idx >= static_cast<int>(ShutdownReason::Count)) return;
-        if (reason == ShutdownReason::DurationElapsed) {
-            (void)tryLatchDurationElapsed(qpc_ticks);
+                    SignalSubtype subtype = SignalSubtype::None) noexcept {
+        (void)recordStopFromCallback(reason, qpc_ticks, subtype);
+    }
+
+    // Record a pre-ready startup abort (InitFailed or InterruptedBeforeReady).
+    // Promotes primary to the pre-ready reason (InitFailed strictly dominates InterruptedBeforeReady)
+    // while preserving any earlier/concurrent signal_interrupt + signal_subtype in observed_stop_signals[].
+    void recordPreReadyFailure(ShutdownReason reason, int64_t qpc_ticks = queryQpcTicks()) noexcept {
+        if (reason != ShutdownReason::InitFailed && reason != ShutdownReason::InterruptedBeforeReady) {
+            recordStop(reason, qpc_ticks);
             return;
         }
+        recordSlotLockFree(reason, qpc_ticks, SignalSubtype::None);
+        const int desired = static_cast<int>(reason);
+        int cur = pre_ready_reason_.load(std::memory_order_acquire);
+        for (;;) {
+            // InitFailed (1) always dominates InterruptedBeforeReady (2) and None (0).
+            if (cur == static_cast<int>(ShutdownReason::InitFailed)) break;
+            if (cur == desired) break;
+            if (pre_ready_reason_.compare_exchange_weak(cur, desired, std::memory_order_seq_cst)) break;
+        }
+    }
 
-        int64_t expected_qpc = 0;
-        first_qpc_[size_t(idx)].compare_exchange_strong(expected_qpc, qpc_ticks, std::memory_order_acq_rel);
-        observed_mask_.fetch_or(bitFor(reason), std::memory_order_seq_cst);
+    // Record DurationElapsed at observed native timer expiry.
+    // Returns true iff no non-timer event is currently recorded at or before qpc_ticks.
+    bool tryLatchDurationElapsed(int64_t qpc_ticks = queryQpcTicks()) noexcept {
+        recordSlotLockFree(ShutdownReason::DurationElapsed, qpc_ticks, SignalSubtype::None);
+        return !hasNonTimerAtOrBefore(qpc_ticks);
+    }
+
+    // Commit the single indivisible teardown cutoff boundary (g_run_false_qpc).
+    // Adjudication strictly compares every non-timer event's qpc_ticks against this cutoff:
+    //   qpc_ticks <= cutoff_qpc -> non-timer strictly outranks DurationElapsed
+    //   qpc_ticks >  cutoff_qpc -> late observation only; never replaces DurationElapsed
+    void commitCutoff(int64_t g_run_false_qpc) noexcept {
+        const int64_t safe_cutoff = g_run_false_qpc < 0 ? 0 : g_run_false_qpc;
+        cutoff_qpc_.store(safe_cutoff, std::memory_order_release);
+        cutoff_committed_.store(true, std::memory_order_seq_cst);
+    }
+
+    // Alias preserved for clarity at teardown call sites.
+    void enterTeardown(int64_t g_run_false_qpc) noexcept {
+        commitCutoff(g_run_false_qpc);
+    }
+
+    bool hasAnyStop() const noexcept {
+        return observed_mask_.load(std::memory_order_acquire) != 0u;
+    }
+
+    bool hasNonTimerAtOrBefore(int64_t cutoff_qpc) const noexcept {
+        const uint32_t non_timer = observed_mask_.load(std::memory_order_acquire) & kNonTimerMask;
+        if (non_timer == 0u) return false;
+        for (int i = 1; i < static_cast<int>(ShutdownReason::DurationElapsed); ++i) {
+            if ((non_timer & (1u << i)) == 0u) continue;
+            const int64_t q = first_qpc_[size_t(i)].load(std::memory_order_acquire);
+            if (q <= cutoff_qpc) return true;
+        }
+        return false;
+    }
+
+    // Seal accepting_events_, drain all in-flight callbacks, and construct ONE coherent,
+    // immutable FinalShutdownSnapshot at the documented evidence cutoff.
+    FinalShutdownSnapshot sealAndSnapshot(int64_t evidence_cutoff_qpc = queryQpcTicks()) noexcept {
+        disarmAndDrain();
+        return buildSnapshotFromQuiescentState(evidence_cutoff_qpc);
+    }
+
+    // Non-sealing point-in-time snapshot (for unit tests / diagnostics only).
+    FinalShutdownSnapshot snapshot() const {
+        return buildSnapshotFromQuiescentState(0);
+    }
+
+    ShutdownReason primaryReason() const {
+        return snapshot().primary_reason;
+    }
+
+    SignalSubtype signalSubtype() const {
+        return snapshot().signal_subtype;
+    }
+
+    std::vector<ObservedStopSignal> observedSignalsSorted() const {
+        return snapshot().observed_stop_signals;
+    }
+
+private:
+    void recordSlotLockFree(ShutdownReason reason, int64_t qpc_ticks, SignalSubtype subtype) noexcept {
+        const int idx = static_cast<int>(reason);
+        if (idx <= 0 || idx >= static_cast<int>(ShutdownReason::Count)) return;
+        const int64_t safe_qpc = qpc_ticks < 0 ? 0 : qpc_ticks;
 
         if (reason == ShutdownReason::SignalInterrupt && subtype != SignalSubtype::None) {
             int expected_sig = static_cast<int>(SignalSubtype::None);
@@ -256,182 +504,408 @@ public:
                 expected_sig, static_cast<int>(subtype), std::memory_order_acq_rel);
         }
 
-        // Attempt to claim primary_reason if unlatched.
-        int expected_primary = static_cast<int>(ShutdownReason::None);
-        if (primary_reason_.compare_exchange_strong(expected_primary, idx, std::memory_order_seq_cst)) {
-            return;
-        }
-
-        // Fail-closed race resolution: if DurationElapsed raced before g_run_false_qpc_ was
-        // committed, OR if this non-timer event's QPC tick is <= g_run_false_qpc_, supersede it.
-        const bool in_teardown = teardown_entered_.load(std::memory_order_seq_cst);
-        const int64_t g_false  = g_run_false_qpc_.load(std::memory_order_seq_cst);
-        const bool at_or_before_teardown = (!in_teardown) || (g_false > 0 && qpc_ticks <= g_false);
-        if (at_or_before_teardown &&
-            expected_primary == static_cast<int>(ShutdownReason::DurationElapsed)) {
-            primary_reason_.compare_exchange_strong(expected_primary, idx, std::memory_order_seq_cst);
+        uint8_t expected_claimed = 0u;
+        if (claimed_[size_t(idx)].compare_exchange_strong(expected_claimed, 1u, std::memory_order_acq_rel)) {
+            first_qpc_[size_t(idx)].store(safe_qpc, std::memory_order_release);
+            observed_mask_.fetch_or(bitFor(reason), std::memory_order_seq_cst);
         }
     }
 
-    // Record a pre-ready startup abort (InitFailed or InterruptedBeforeReady).
-    // Promotes the primary reason to the pre-ready abort reason while preserving any earlier
-    // signal_interrupt + signal_subtype inside observed_stop_signals[].
-    void recordPreReadyFailure(ShutdownReason reason, int64_t qpc_ticks = queryQpcTicks()) {
-        if (reason != ShutdownReason::InitFailed && reason != ShutdownReason::InterruptedBeforeReady) {
-            recordStop(reason, qpc_ticks);
-            return;
-        }
-        const int idx = static_cast<int>(reason);
-        int64_t expected_qpc = 0;
-        first_qpc_[size_t(idx)].compare_exchange_strong(expected_qpc, qpc_ticks, std::memory_order_acq_rel);
-        observed_mask_.fetch_or(bitFor(reason), std::memory_order_seq_cst);
-        primary_reason_.store(idx, std::memory_order_seq_cst);
-    }
-
-    // Attempt to latch DurationElapsed at native timer expiry (main.cpp L1318).
-    // Returns true iff DurationElapsed cleanly won with zero prior/concurrent non-timer triggers.
-    bool tryLatchDurationElapsed(int64_t qpc_ticks = queryQpcTicks()) {
-        const int idx = static_cast<int>(ShutdownReason::DurationElapsed);
-        int64_t expected_qpc = 0;
-        first_qpc_[size_t(idx)].compare_exchange_strong(expected_qpc, qpc_ticks, std::memory_order_acq_rel);
-        const uint32_t prev_mask = observed_mask_.fetch_or(bitFor(ShutdownReason::DurationElapsed),
-                                                           std::memory_order_seq_cst);
-
-        if ((prev_mask & kNonTimerMask) != 0u) {
-            ensureNonTimerPrimary(prev_mask & kNonTimerMask);
-            return false;
-        }
-
-        int expected_primary = static_cast<int>(ShutdownReason::None);
-        if (!primary_reason_.compare_exchange_strong(expected_primary, idx, std::memory_order_seq_cst)) {
-            return expected_primary == idx;
-        }
-
-        // Re-check for any concurrent non-timer trigger observed at/before qpc_ticks.
-        const uint32_t post_mask = observed_mask_.load(std::memory_order_seq_cst);
-        if ((post_mask & kNonTimerMask) != 0u) {
-            const ShutdownReason winner = earliestOrHighestPrecedence(post_mask & kNonTimerMask);
-            const int w_idx = static_cast<int>(winner);
-            if (winner != ShutdownReason::None &&
-                first_qpc_[size_t(w_idx)].load(std::memory_order_acquire) <= qpc_ticks) {
-                int exp_dur = idx;
-                primary_reason_.compare_exchange_strong(exp_dur, w_idx, std::memory_order_seq_cst);
-                return false;
+    static ShutdownReason pickEarliest(const std::vector<ObservedStopSignal>& obs,
+                                       bool filter_cutoff,
+                                       int64_t cutoff_qpc) noexcept {
+        ShutdownReason best = ShutdownReason::None;
+        int64_t best_qpc = 0;
+        for (const auto& ev : obs) {
+            if (ev.reason == ShutdownReason::None || ev.reason == ShutdownReason::DurationElapsed) continue;
+            if (filter_cutoff && ev.qpc_ticks > cutoff_qpc) continue;
+            if (best == ShutdownReason::None ||
+                ev.qpc_ticks < best_qpc ||
+                (ev.qpc_ticks == best_qpc && static_cast<int>(ev.reason) < static_cast<int>(best))) {
+                best     = ev.reason;
+                best_qpc = ev.qpc_ticks;
             }
         }
-        return primary_reason_.load(std::memory_order_seq_cst) == idx;
+        return best;
     }
 
-    // Called immediately at g_run.store(false) (main.cpp L1322).
-    // Any non-timer trigger with qpc_ticks <= g_run_false_qpc strictly outranks DurationElapsed;
-    // any signal strictly after g_run_false_qpc is preserved in observed_stop_signals[] without
-    // overriding a legitimately committed DurationElapsed primary reason.
-    void enterTeardown(int64_t g_run_false_qpc = queryQpcTicks()) {
-        g_run_false_qpc_.store(g_run_false_qpc, std::memory_order_seq_cst);
-        teardown_entered_.store(true, std::memory_order_seq_cst);
+    FinalShutdownSnapshot buildSnapshotFromQuiescentState(int64_t evidence_cutoff_qpc) const {
+        FinalShutdownSnapshot snap;
+        snap.valid               = true;
+        snap.evidence_cutoff_qpc = evidence_cutoff_qpc < 0 ? 0 : evidence_cutoff_qpc;
+        snap.has_cutoff          = cutoff_committed_.load(std::memory_order_acquire);
+        snap.cutoff_qpc          = snap.has_cutoff ? cutoff_qpc_.load(std::memory_order_acquire) : 0;
 
         const uint32_t m = observed_mask_.load(std::memory_order_seq_cst);
-        const uint32_t non_timer = m & kNonTimerMask;
-        if (non_timer != 0u &&
-            primary_reason_.load(std::memory_order_seq_cst) == static_cast<int>(ShutdownReason::DurationElapsed)) {
-            const ShutdownReason winner = earliestAtOrBefore(non_timer, g_run_false_qpc);
-            if (winner != ShutdownReason::None) {
-                int exp_dur = static_cast<int>(ShutdownReason::DurationElapsed);
-                primary_reason_.compare_exchange_strong(
-                    exp_dur, static_cast<int>(winner), std::memory_order_seq_cst);
-            }
-        }
-    }
-
-    ShutdownReason primaryReason() const {
-        const int v = primary_reason_.load(std::memory_order_seq_cst);
-        if (v > 0 && v < static_cast<int>(ShutdownReason::Count)) {
-            return static_cast<ShutdownReason>(v);
-        }
-        const uint32_t m = observed_mask_.load(std::memory_order_seq_cst);
-        if ((m & kNonTimerMask) != 0u) {
-            return earliestOrHighestPrecedence(m & kNonTimerMask);
-        }
-        if ((m & bitFor(ShutdownReason::DurationElapsed)) != 0u) {
-            return ShutdownReason::DurationElapsed;
-        }
-        return ShutdownReason::None;
-    }
-
-    SignalSubtype signalSubtype() const {
-        return static_cast<SignalSubtype>(signal_subtype_.load(std::memory_order_acquire));
-    }
-
-    std::vector<ObservedStopSignal> observedSignalsSorted() const {
-        std::vector<ObservedStopSignal> out;
-        const uint32_t m = observed_mask_.load(std::memory_order_acquire);
+        bool saw_signal_interrupt = false;
+        bool saw_duration         = false;
         for (int i = 1; i < static_cast<int>(ShutdownReason::Count); ++i) {
-            if ((m & (1u << i)) != 0u) {
-                ObservedStopSignal s;
-                s.reason    = static_cast<ShutdownReason>(i);
-                s.qpc_ticks = first_qpc_[size_t(i)].load(std::memory_order_acquire);
-                out.push_back(s);
-            }
+            if ((m & (1u << i)) == 0u) continue;
+            const int64_t q = first_qpc_[size_t(i)].load(std::memory_order_acquire);
+            ObservedStopSignal ev;
+            ev.reason    = static_cast<ShutdownReason>(i);
+            ev.qpc_ticks = q;
+            snap.observed_stop_signals.push_back(ev);
+            if (ev.reason == ShutdownReason::SignalInterrupt) saw_signal_interrupt = true;
+            if (ev.reason == ShutdownReason::DurationElapsed) saw_duration = true;
         }
-        std::sort(out.begin(), out.end(), [](const ObservedStopSignal& a, const ObservedStopSignal& b) {
-            if (a.qpc_ticks != b.qpc_ticks) return a.qpc_ticks < b.qpc_ticks;
-            return static_cast<int>(a.reason) < static_cast<int>(b.reason);
-        });
-        return out;
+        std::sort(snap.observed_stop_signals.begin(), snap.observed_stop_signals.end(),
+                  [](const ObservedStopSignal& a, const ObservedStopSignal& b) {
+                      if (a.qpc_ticks != b.qpc_ticks) return a.qpc_ticks < b.qpc_ticks;
+                      return static_cast<int>(a.reason) < static_cast<int>(b.reason);
+                  });
+
+        const auto pre_ready = static_cast<ShutdownReason>(pre_ready_reason_.load(std::memory_order_acquire));
+        if (pre_ready == ShutdownReason::InitFailed || pre_ready == ShutdownReason::InterruptedBeforeReady) {
+            snap.primary_reason = pre_ready;
+        } else if (saw_duration) {
+            // Deterministic boundary adjudication:
+            //  - If cutoff_qpc was committed, ONLY non-timer events with qpc_ticks <= cutoff_qpc
+            //    outrank DurationElapsed. Strictly-later events (qpc_ticks > cutoff_qpc) remain
+            //    logged in observed_stop_signals[] without replacing DurationElapsed.
+            //  - If no cutoff was committed, any non-timer event outranks DurationElapsed.
+            const ShutdownReason rival = pickEarliest(snap.observed_stop_signals, snap.has_cutoff, snap.cutoff_qpc);
+            snap.primary_reason = (rival != ShutdownReason::None) ? rival : ShutdownReason::DurationElapsed;
+        } else {
+            snap.primary_reason = pickEarliest(snap.observed_stop_signals, false, 0);
+        }
+
+        // Preserve signal_subtype iff SignalInterrupt is actually witnessed in this snapshot.
+        snap.signal_subtype = saw_signal_interrupt
+                                  ? static_cast<SignalSubtype>(signal_subtype_.load(std::memory_order_acquire))
+                                  : SignalSubtype::None;
+        return snap;
+    }
+
+    std::atomic<bool>     accepting_events_{true};
+    std::atomic<int>      in_flight_callbacks_{0};
+    std::atomic<uint32_t> observed_mask_{0};
+    std::atomic<int>      signal_subtype_{0};
+    std::atomic<int>      pre_ready_reason_{0};
+    std::atomic<bool>     cutoff_committed_{false};
+    std::atomic<int64_t>  cutoff_qpc_{0};
+    std::array<std::atomic<uint8_t>, kReasonCount> claimed_{};
+    std::array<std::atomic<int64_t>, kReasonCount> first_qpc_{};
+};
+
+static_assert(std::is_trivially_destructible<ShutdownTracker>::value,
+              "ShutdownTracker must be trivially destructible for process-lifetime signal safety");
+
+// ============================================================================
+//  Process-lifetime static signal/console callback bridge.
+//
+//  Constant-initialized, trivially destructible static storage (zero heap, zero
+//  dynamic init guard, zero static-destruction UAF). Async Win32 consoleHandler()
+//  and onSignal() touch ONLY this static bridge — never a stack pointer.
+// ============================================================================
+class ProcessSignalBridge {
+public:
+    constexpr ProcessSignalBridge() noexcept : tracker_(false) {}
+    ~ProcessSignalBridge() = default;
+
+    ShutdownTracker& tracker() noexcept { return tracker_; }
+    const ShutdownTracker& tracker() const noexcept { return tracker_; }
+
+    // Arm for a fresh witness-enabled session.
+    void beginSession() noexcept {
+        tracker_.reset(true);
+    }
+
+    // Disarm and drain any in-flight signal/console handlers.
+    void endSession() noexcept {
+        tracker_.disarmAndDrain();
+    }
+
+    // Called from onSignal() / Win32 consoleHandler(). Lock-free, zero heap, zero I/O.
+    bool recordSignal(SignalSubtype subtype) noexcept {
+        return tracker_.recordSignalFromHandler(subtype);
     }
 
 private:
-    ShutdownReason earliestOrHighestPrecedence(uint32_t non_timer_bits) const {
-        ShutdownReason best = ShutdownReason::None;
-        int64_t best_qpc = 0;
-        for (int i = 1; i < static_cast<int>(ShutdownReason::DurationElapsed); ++i) {
-            if ((non_timer_bits & (1u << i)) == 0u) continue;
-            const int64_t q = first_qpc_[size_t(i)].load(std::memory_order_acquire);
-            if (best == ShutdownReason::None ||
-                (q > 0 && (best_qpc == 0 || q < best_qpc)) ||
-                (q == best_qpc && i < static_cast<int>(best))) {
-                best     = static_cast<ShutdownReason>(i);
-                best_qpc = q;
-            }
-        }
-        return best;
-    }
-
-    ShutdownReason earliestAtOrBefore(uint32_t non_timer_bits, int64_t cutoff_qpc) const {
-        ShutdownReason best = ShutdownReason::None;
-        int64_t best_qpc = 0;
-        for (int i = 1; i < static_cast<int>(ShutdownReason::DurationElapsed); ++i) {
-            if ((non_timer_bits & (1u << i)) == 0u) continue;
-            const int64_t q = first_qpc_[size_t(i)].load(std::memory_order_acquire);
-            if (q > cutoff_qpc) continue;
-            if (best == ShutdownReason::None || q < best_qpc ||
-                (q == best_qpc && i < static_cast<int>(best))) {
-                best     = static_cast<ShutdownReason>(i);
-                best_qpc = q;
-            }
-        }
-        return best;
-    }
-
-    void ensureNonTimerPrimary(uint32_t non_timer_bits) {
-        const ShutdownReason winner = earliestOrHighestPrecedence(non_timer_bits);
-        if (winner == ShutdownReason::None) return;
-        int expected = static_cast<int>(ShutdownReason::None);
-        if (primary_reason_.compare_exchange_strong(expected, static_cast<int>(winner), std::memory_order_seq_cst)) {
-            return;
-        }
-        if (expected == static_cast<int>(ShutdownReason::DurationElapsed)) {
-            primary_reason_.compare_exchange_strong(expected, static_cast<int>(winner), std::memory_order_seq_cst);
-        }
-    }
-
-    std::atomic<int>      primary_reason_{0};
-    std::atomic<uint32_t> observed_mask_{0};
-    std::atomic<int>      signal_subtype_{0};
-    std::atomic<bool>     teardown_entered_{false};
-    std::atomic<int64_t>  g_run_false_qpc_{0};
-    std::array<std::atomic<int64_t>, static_cast<size_t>(ShutdownReason::Count)> first_qpc_{};
+    ShutdownTracker tracker_;
 };
+
+static_assert(std::is_trivially_destructible<ProcessSignalBridge>::value,
+              "ProcessSignalBridge must be trivially destructible");
+
+inline ProcessSignalBridge g_process_signal_bridge{};
+
+inline ProcessSignalBridge& processSignalBridge() noexcept {
+    return g_process_signal_bridge;
+}
+
+// RAII session guard for ProcessSignalBridge (default-OFF leaves bridge disarmed).
+class ScopedProcessSignalBridge {
+public:
+    explicit ScopedProcessSignalBridge(bool active) noexcept : active_(active) {
+        if (active_) processSignalBridge().beginSession();
+    }
+    ~ScopedProcessSignalBridge() {
+        if (active_) processSignalBridge().endSession();
+    }
+    ScopedProcessSignalBridge(const ScopedProcessSignalBridge&)            = delete;
+    ScopedProcessSignalBridge& operator=(const ScopedProcessSignalBridge&) = delete;
+
+private:
+    bool active_ = false;
+};
+
+// ============================================================================
+//  Teardown commitment seam helper (shared by main.cpp and deterministic tests).
+//  Synchronizes all non-callback stop sources (source_lost, frame_format_changed,
+//  win32 tray_exit, independent ai_done, preview_quit via CAS on g_run) at ONE
+//  indivisible cutoff_qpc without touching a single line inside aiBody().
+// ============================================================================
+struct TeardownBoundaryInputs {
+    int64_t cutoff_qpc           = 0;
+    bool    main_lowered_run     = true;
+    bool    preview_enabled      = false;
+    bool    source_lost          = false;
+    bool    frame_format_changed = false;
+    bool    win32_tray_exited    = false;
+    bool    ai_done              = false;
+};
+
+inline void commitTeardownBoundary(ShutdownTracker& tracker, const TeardownBoundaryInputs& in) noexcept {
+    const int64_t cutoff = in.cutoff_qpc < 0 ? 0 : in.cutoff_qpc;
+    if (in.source_lost) {
+        tracker.recordStop(ShutdownReason::SourceLost, cutoff);
+    }
+    if (in.frame_format_changed) {
+        tracker.recordStop(ShutdownReason::FrameFormatChanged, cutoff);
+    }
+    if (in.win32_tray_exited) {
+        tracker.recordStop(ShutdownReason::TrayExit, cutoff);
+    }
+    if (in.ai_done) {
+        tracker.recordStop(ShutdownReason::AiDone, cutoff);
+    }
+    if (!in.main_lowered_run && in.preview_enabled && !tracker.hasNonTimerAtOrBefore(cutoff)) {
+        tracker.recordStop(ShutdownReason::PreviewQuit, cutoff);
+    }
+    if (!tracker.hasAnyStop()) {
+        tracker.recordStop(ShutdownReason::AiDone, cutoff);
+    }
+    tracker.commitCutoff(cutoff);
+}
+
+// ============================================================================
+//  Exclusive temp/probe file creation with strict ownership tracking.
+//  Never truncates, overwrites, or deletes any pre-existing file.
+// ============================================================================
+using TempCandidateGenerator = std::filesystem::path (*)(
+    const std::filesystem::path& target, const char* tag, uint32_t attempt, void* ctx);
+
+inline uint64_t mixNonce64(uint64_t x) noexcept {
+    x += 0x9e3779b97f4a7c15ULL;
+    x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+    return x ^ (x >> 31);
+}
+
+inline std::filesystem::path defaultTempCandidateGenerator(
+    const std::filesystem::path& target, const char* tag, uint32_t attempt, void* /*ctx*/) {
+    static std::atomic<uint64_t> g_temp_seq{0};
+#ifdef _WIN32
+    const uint64_t pid = static_cast<uint64_t>(GetCurrentProcessId());
+#else
+    const uint64_t pid = static_cast<uint64_t>(getpid());
+#endif
+    const uint64_t seq = g_temp_seq.fetch_add(1, std::memory_order_relaxed) + 1ULL;
+    int64_t qpc = 0;
+    (void)tryQueryQpcTicks(qpc);
+    const uint64_t nonce = mixNonce64(static_cast<uint64_t>(qpc) ^ (pid << 32) ^ (seq * 0x9e3779b185ebca87ULL) ^
+                                      (static_cast<uint64_t>(attempt) << 48));
+    char suffix[96];
+    std::snprintf(suffix, sizeof suffix, "%s.%llu.%llu.%016llx",
+                  tag ? tag : ".tmp",
+                  static_cast<unsigned long long>(pid),
+                  static_cast<unsigned long long>(seq),
+                  static_cast<unsigned long long>(nonce));
+    std::filesystem::path p = target;
+    p += suffix;
+    return p;
+}
+
+struct OwnedExclusiveFile {
+    std::filesystem::path path;
+    bool                  owned = false;
+#ifdef _WIN32
+    HANDLE                handle = INVALID_HANDLE_VALUE;
+#else
+    int                   fd = -1;
+#endif
+
+    void closeHandleOnly() noexcept {
+#ifdef _WIN32
+        if (handle != INVALID_HANDLE_VALUE) {
+            CloseHandle(handle);
+            handle = INVALID_HANDLE_VALUE;
+        }
+#else
+        if (fd >= 0) {
+            ::close(fd);
+            fd = -1;
+        }
+#endif
+    }
+
+    // Delete ONLY if exclusively created and still owned by this invocation.
+    void removeIfOwned() noexcept {
+        closeHandleOnly();
+        if (owned && !path.empty()) {
+            std::error_code rm_ec;
+            std::filesystem::remove(path, rm_ec);
+            owned = false;
+        }
+    }
+
+    ~OwnedExclusiveFile() {
+        removeIfOwned();
+    }
+};
+
+inline bool createExclusiveSiblingWithRetries(const std::filesystem::path& target,
+                                              const char* tag,
+                                              uint32_t max_attempts,
+                                              TempCandidateGenerator gen,
+                                              void* gen_ctx,
+                                              OwnedExclusiveFile& out,
+                                              std::string& error_out) {
+    out.removeIfOwned();
+    out.path.clear();
+    out.owned = false;
+    TempCandidateGenerator fn = gen ? gen : &defaultTempCandidateGenerator;
+    const uint32_t limit = (max_attempts == 0u) ? 1u : max_attempts;
+
+    for (uint32_t attempt = 0; attempt < limit; ++attempt) {
+        const std::filesystem::path candidate = fn(target, tag, attempt, gen_ctx);
+        if (candidate.empty()) {
+            error_out = "invalid empty temporary witness path candidate";
+            return false;
+        }
+#ifdef _WIN32
+        HANDLE h = CreateFileW(candidate.c_str(),
+                               GENERIC_WRITE,
+                               0,                      // no sharing while writing
+                               nullptr,
+                               CREATE_NEW,             // exclusive creation: NEVER truncate existing file
+                               FILE_ATTRIBUTE_NORMAL,
+                               nullptr);
+        if (h != INVALID_HANDLE_VALUE) {
+            out.path   = candidate;
+            out.handle = h;
+            out.owned  = true;
+            return true;
+        }
+        const DWORD err = GetLastError();
+        if (err == ERROR_FILE_EXISTS) {
+            continue;
+        }
+        error_out = "failed exclusive creation of " + candidate.u8string() +
+                    " (Win32 error " + std::to_string(static_cast<unsigned long>(err)) + ")";
+        return false;
+#else
+        const int fd = ::open(candidate.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
+        if (fd >= 0) {
+            out.path  = candidate;
+            out.fd    = fd;
+            out.owned = true;
+            return true;
+        }
+        if (errno == EEXIST) {
+            continue;
+        }
+        error_out = "failed exclusive creation of " + candidate.u8string() +
+                    " (errno " + std::to_string(errno) + ")";
+        return false;
+#endif
+    }
+
+    error_out = "exhausted " + std::to_string(limit) + " exclusive creation attempts for " +
+                target.u8string() + (tag ? tag : "");
+    return false;
+}
+
+inline bool writeAllFlushAndCloseOwned(OwnedExclusiveFile& file,
+                                       const char* data,
+                                       size_t len,
+                                       std::string& error_out) {
+#ifdef _WIN32
+    if (!file.owned || file.handle == INVALID_HANDLE_VALUE) {
+        error_out = "internal error: owned temporary handle is not open";
+        return false;
+    }
+    size_t offset = 0;
+    while (offset < len) {
+        const size_t rem = len - offset;
+        const DWORD chunk = (rem > 0x7fffffffULL) ? 0x7fffffffUL : static_cast<DWORD>(rem);
+        DWORD written = 0;
+        if (!WriteFile(file.handle, data + offset, chunk, &written, nullptr) || written == 0) {
+            const DWORD err = GetLastError();
+            error_out = "failed writing temporary timing witness file (Win32 error " +
+                        std::to_string(static_cast<unsigned long>(err)) + "): " + file.path.u8string();
+            file.removeIfOwned();
+            return false;
+        }
+        offset += static_cast<size_t>(written);
+    }
+    if (!FlushFileBuffers(file.handle)) {
+        const DWORD err = GetLastError();
+        error_out = "failed flushing temporary timing witness file (Win32 error " +
+                    std::to_string(static_cast<unsigned long>(err)) + "): " + file.path.u8string();
+        file.removeIfOwned();
+        return false;
+    }
+    HANDLE h = file.handle;
+    file.handle = INVALID_HANDLE_VALUE;
+    if (!CloseHandle(h)) {
+        const DWORD err = GetLastError();
+        error_out = "failed closing temporary timing witness file (Win32 error " +
+                    std::to_string(static_cast<unsigned long>(err)) + "): " + file.path.u8string();
+        file.removeIfOwned();
+        return false;
+    }
+    return true;
+#else
+    if (!file.owned || file.fd < 0) {
+        error_out = "internal error: owned temporary descriptor is not open";
+        return false;
+    }
+    size_t offset = 0;
+    while (offset < len) {
+        const ssize_t n = ::write(file.fd, data + offset, len - offset);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            error_out = "failed writing temporary timing witness file (errno " +
+                        std::to_string(errno) + "): " + file.path.u8string();
+            file.removeIfOwned();
+            return false;
+        }
+        if (n == 0) {
+            error_out = "short write to temporary timing witness file: " + file.path.u8string();
+            file.removeIfOwned();
+            return false;
+        }
+        offset += static_cast<size_t>(n);
+    }
+    if (::fsync(file.fd) != 0) {
+        error_out = "failed fsync on temporary timing witness file (errno " +
+                    std::to_string(errno) + "): " + file.path.u8string();
+        file.removeIfOwned();
+        return false;
+    }
+    const int fd = file.fd;
+    file.fd = -1;
+    if (::close(fd) != 0) {
+        error_out = "failed closing temporary timing witness file (errno " +
+                    std::to_string(errno) + "): " + file.path.u8string();
+        file.removeIfOwned();
+        return false;
+    }
+    return true;
+#endif
+}
 
 // Lock-free captureThread boundary recorder.
 // Written exclusively by captureThread using memory_order_relaxed; read by main thread only after th_cap.join().
@@ -440,7 +914,7 @@ struct AtomicCaptureRecord {
     std::atomic<uint64_t> frame_id{0};
     std::atomic<int64_t>  qpc_ticks{0};
 
-    void storeRelaxed(uint64_t fid, int64_t qpc) {
+    void storeRelaxed(uint64_t fid, int64_t qpc) noexcept {
         frame_id.store(fid, std::memory_order_relaxed);
         qpc_ticks.store(qpc, std::memory_order_relaxed);
         recorded.store(true, std::memory_order_relaxed);
@@ -501,14 +975,31 @@ struct WitnessCountsSnapshot {
 
 class TimingWitness {
 public:
-    TimingWitness() {
-        qpc_freq_hz_          = queryQpcFrequencyHz();
-        steady_exact_10mhz_   = probeSteadyIsExact10MhzQpc(qpc_freq_hz_);
+    static constexpr uint32_t kDefaultMaxExclusiveAttempts = 64u;
+
+    // Default constructor intentionally performs ZERO Win32 QPF/QPC/steady_clock probes
+    // so --timing-witness OFF has zero startup clock-probe side effects.
+    TimingWitness() noexcept : shutdown_ptr_(&owned_shutdown_) {}
+
+    // Bind to an external process-lifetime ShutdownTracker (e.g. ProcessSignalBridge::instance().tracker()).
+    void bindShutdownTracker(ShutdownTracker* tracker) noexcept {
+        shutdown_ptr_ = tracker ? tracker : &owned_shutdown_;
     }
 
-    // Validate output path before camera/Python startup (refuse to overwrite pre-existing file).
-    bool prepare(const std::string& utf8_path, std::string& error_out) {
+    // Optional hooks for deterministic collision & clock fail-closed unit testing.
+    void setTempCandidateGenerator(TempCandidateGenerator gen, void* ctx = nullptr,
+                                   uint32_t max_attempts = kDefaultMaxExclusiveAttempts) noexcept {
+        temp_gen_     = gen;
+        temp_gen_ctx_ = ctx;
+        max_attempts_ = (max_attempts == 0u) ? 1u : max_attempts;
+    }
+
+    // Validate output path and clock before camera/Python/OS startup.
+    // Refuses pre-existing final destination; probes writability with exclusive creation only.
+    bool prepare(const std::string& utf8_path, std::string& error_out,
+                 ClockProbes probes = ClockProbes{}) {
         enabled_ = false;
+        snapshot_ = FinalShutdownSnapshot{};
         if (utf8_path.empty()) return true;
 
         std::error_code ec;
@@ -534,29 +1025,63 @@ public:
             return false;
         }
 
-        // Probe writability with a PID-scoped temporary file and immediately clean it up.
-        const std::filesystem::path probe = makeTempPath(target, ".probe");
-        {
-            std::ofstream ofs(probe, std::ios::out | std::ios::trunc | std::ios::binary);
-            if (!ofs.is_open()) {
-                error_out = "--timing-witness parent directory is not writable: " + parent.u8string();
-                return false;
-            }
+        // Probe clock fail-closed ONLY when witness is enabled.
+        int64_t freq = 0;
+        if (!probes.query_freq || !probes.query_freq(freq) || freq <= 0) {
+            error_out = "--timing-witness failed to query a valid positive QPC frequency";
+            return false;
         }
-        std::filesystem::remove(probe, ec);
+        int64_t tick_check = 0;
+        if (!probes.query_ticks || !probes.query_ticks(tick_check) || tick_check < 0) {
+            error_out = "--timing-witness failed to query a valid QPC counter";
+            return false;
+        }
+        const bool exact_10mhz = probes.probe_exact_10mhz ? probes.probe_exact_10mhz(freq) : false;
+#ifdef _WIN32
+        if (!exact_10mhz) {
+            error_out = "--timing-witness requires an exact 10 MHz Win32 QPC steady_clock mapping on Windows";
+            return false;
+        }
+#endif
+
+        // Probe directory writability with exclusive creation ONLY; never truncate/delete pre-existing files.
+        OwnedExclusiveFile probe;
+        if (!createExclusiveSiblingWithRetries(target, ".probe", max_attempts_, temp_gen_, temp_gen_ctx_, probe, error_out)) {
+            return false;
+        }
+#ifdef _WIN32
+        HANDLE h = probe.handle;
+        probe.handle = INVALID_HANDLE_VALUE;
+        if (!CloseHandle(h)) {
+            const DWORD err = GetLastError();
+            probe.removeIfOwned();
+            error_out = "--timing-witness probe close failed (Win32 error " +
+                        std::to_string(static_cast<unsigned long>(err)) + ")";
+            return false;
+        }
+#else
+        const int fd = probe.fd;
+        probe.fd = -1;
+        if (::close(fd) != 0) {
+            probe.removeIfOwned();
+            error_out = "--timing-witness probe close failed";
+            return false;
+        }
+#endif
+        probe.removeIfOwned();
 
         target_path_        = target;
-        qpc_freq_hz_        = queryQpcFrequencyHz();
-        steady_exact_10mhz_ = probeSteadyIsExact10MhzQpc(qpc_freq_hz_);
+        qpc_freq_hz_        = freq;
+        steady_exact_10mhz_ = exact_10mhz;
         enabled_            = true;
         return true;
     }
 
-    bool enabled() const { return enabled_; }
-    int64_t qpcFrequencyHz() const { return qpc_freq_hz_; }
-    bool steadyIsExact10MhzQpc() const { return steady_exact_10mhz_; }
-    ShutdownTracker& shutdown() { return shutdown_; }
-    const ShutdownTracker& shutdown() const { return shutdown_; }
+    bool enabled() const noexcept { return enabled_; }
+    int64_t qpcFrequencyHz() const noexcept { return qpc_freq_hz_; }
+    bool steadyIsExact10MhzQpc() const noexcept { return steady_exact_10mhz_; }
+    ShutdownTracker& shutdown() noexcept { return *shutdown_ptr_; }
+    const ShutdownTracker& shutdown() const noexcept { return *shutdown_ptr_; }
 
     void setConfig(const WitnessConfigSnapshot& cfg) { cfg_ = cfg; }
     void setCamera(const WitnessCameraSnapshot& cam) {
@@ -565,10 +1090,15 @@ public:
         cam_.negotiated_backend = toLowerCopy(cam_.negotiated_backend);
     }
 
+    // Record before OutputSession construction so startup recorder refusal (rc=4) explicitly
+    // emits counts.recorder_complete=false and zero recorder counts instead of nulls.
+    void setRecorderRequested(bool requested) noexcept { recorder_requested_ = requested; }
+    bool recorderRequested() const noexcept { return recorder_requested_; }
+
     void recordPipelineEpoch(Clock::time_point p_t0) {
-        p_t0_valid_       = true;
-        p_t0_steady_      = p_t0;
-        p_t0_qpc_         = qpcTicksForSteady(p_t0, steady_exact_10mhz_);
+        p_t0_valid_  = true;
+        p_t0_steady_ = p_t0;
+        p_t0_qpc_    = qpcTicksForSteady(p_t0, steady_exact_10mhz_);
     }
 
     void recordTimerStart(Clock::time_point t_start) {
@@ -584,7 +1114,7 @@ public:
         t_start_rel_s_ = p_t0_valid_ ? qpcDeltaSeconds(t_start_qpc_ - p_t0_qpc_, qpc_freq_hz_) : 0.0;
     }
 
-    int64_t timerStartQpc() const { return t_start_qpc_; }
+    int64_t timerStartQpc() const noexcept { return t_start_qpc_; }
 
     int64_t recordTimerStop(Clock::time_point t_stop) {
         if (timer_stop_valid_) return timer_stop_qpc_;
@@ -644,24 +1174,27 @@ public:
         return a;
     }
 
+    // captureThread ONLY: convert one frame's capture time_point to QPC ticks ONCE so both
+    // recordCaptureRead and recordCaptureEnqueue for the same frame ALWAYS share the exact tick.
+    int64_t qpcTicksForCapture(Clock::time_point t_cap) const noexcept {
+        return qpcTicksForSteady(t_cap, steady_exact_10mhz_);
+    }
+
     // captureThread ONLY: lock-free relaxed atomic recording (no locks, allocations, or I/O).
-    // read_ordinal is the 0-based count of successful reads (P.stats.captured before increment).
-    void recordCaptureRead(uint64_t read_ordinal, Clock::time_point t_cap, bool& first_recorded_local) {
-        const int64_t qpc = qpcTicksForSteady(t_cap, steady_exact_10mhz_);
+    void recordCaptureRead(uint64_t read_ordinal, int64_t t_cap_qpc, bool& first_recorded_local) noexcept {
         if (!first_recorded_local) {
-            first_capture_.storeRelaxed(read_ordinal, qpc);
+            first_capture_.storeRelaxed(read_ordinal, t_cap_qpc);
             first_recorded_local = true;
         }
-        final_capture_.storeRelaxed(read_ordinal, qpc);
+        final_capture_.storeRelaxed(read_ordinal, t_cap_qpc);
     }
 
-    void recordCaptureEnqueue(uint64_t enqueued_frame_id, Clock::time_point t_cap) {
-        const int64_t qpc = qpcTicksForSteady(t_cap, steady_exact_10mhz_);
-        final_enqueued_capture_.storeRelaxed(enqueued_frame_id, qpc);
+    void recordCaptureEnqueue(uint64_t enqueued_frame_id, int64_t t_cap_qpc) noexcept {
+        final_enqueued_capture_.storeRelaxed(enqueued_frame_id, t_cap_qpc);
     }
 
-    // Main-thread ONLY: record each result submission across in-loop (L1289) and teardown drain (L1325).
-    void recordResultSubmit(uint64_t frame_id, double frame_capture_s, bool during_drain) {
+    // Main-thread ONLY: record each result submission across in-loop and teardown drain.
+    void recordResultSubmit(uint64_t frame_id, double frame_capture_s, bool during_drain) noexcept {
         const int64_t qpc = queryQpcTicks();
         final_submit_valid_     = true;
         final_submit_frame_id_  = frame_id;
@@ -672,7 +1205,7 @@ public:
     }
 
     // Main-thread teardown milestones.
-    int64_t recordGRunFalse() {
+    int64_t recordGRunFalse() noexcept {
         queue_drain_started_ = true;
         g_run_false_qpc_     = queryQpcTicks();
         if (timer_stop_valid_ && g_run_false_qpc_ < timer_stop_qpc_) {
@@ -680,18 +1213,76 @@ public:
         }
         return g_run_false_qpc_;
     }
-    void recordCapJoin()       { cap_join_qpc_       = std::max(queryQpcTicks(), g_run_false_qpc_); }
-    void recordAiJoin()        { ai_join_qpc_        = std::max(queryQpcTicks(), cap_join_qpc_); }
-    void recordDrainComplete() { drain_complete_qpc_ = std::max(queryQpcTicks(), std::max(ai_join_qpc_, final_submit_qpc_)); }
-    void recordOsStop()        { os_stop_qpc_        = std::max(queryQpcTicks(), drain_complete_qpc_); queue_drain_complete_ = true; }
+    void recordCapJoin() noexcept       { cap_join_qpc_       = std::max(queryQpcTicks(), g_run_false_qpc_); }
+    void recordAiJoin() noexcept        { ai_join_qpc_        = std::max(queryQpcTicks(), cap_join_qpc_); }
+    void recordDrainComplete() noexcept { drain_complete_qpc_ = std::max(queryQpcTicks(), std::max(ai_join_qpc_, final_submit_qpc_)); }
+    void recordOsStop() noexcept        { os_stop_qpc_        = std::max(queryQpcTicks(), drain_complete_qpc_); queue_drain_complete_ = true; }
+
+    // Documented evidence cutoff: seals the ShutdownTracker against further late callbacks,
+    // waits for any in-flight handler to finish, and captures ONE immutable FinalShutdownSnapshot.
+    const FinalShutdownSnapshot& sealShutdownSnapshot(int64_t evidence_cutoff_qpc = queryQpcTicks()) noexcept {
+        if (!snapshot_.valid) {
+            snapshot_ = shutdown_ptr_->sealAndSnapshot(evidence_cutoff_qpc);
+        }
+        return snapshot_;
+    }
+
+    const FinalShutdownSnapshot& sealedSnapshot() const noexcept { return snapshot_; }
 
     void setCounts(const WitnessCountsSnapshot& c) { counts_ = c; }
-    void setExitCode(int rc) { process_exit_code_ = rc; }
+    void setExitCode(int rc) noexcept { process_exit_code_ = rc; }
 
-    const std::vector<TimingAnchor>& anchors() const { return anchors_; }
+    const std::vector<TimingAnchor>& anchors() const noexcept { return anchors_; }
 
     // Serialize strictly RFC 8259 / allow_nan=False compliant JSON per Contract v1.1 Section 5.2.
+    // Reads lifecycle stop state exclusively from ONE immutable FinalShutdownSnapshot.
     std::string serializeJson() const {
+        const FinalShutdownSnapshot local_snap = snapshot_.valid ? snapshot_ : shutdown_ptr_->snapshot();
+        return serializeJsonWithSnapshot(local_snap);
+    }
+
+    // Post-teardown ONLY: seals shutdown snapshot if not yet sealed, creates an exclusively
+    // owned temporary sibling (CREATE_NEW / O_CREAT|O_EXCL), checks all write/flush/close
+    // results, and atomically commits without overwriting any pre-existing final destination.
+    bool writeFinalAtomic(std::string& error_out) {
+        if (!enabled_) return true;
+        if (!snapshot_.valid) {
+            (void)sealShutdownSnapshot();
+        }
+
+        const std::string payload = serializeJsonWithSnapshot(snapshot_);
+
+        OwnedExclusiveFile tmp;
+        if (!createExclusiveSiblingWithRetries(target_path_, ".tmp", max_attempts_, temp_gen_, temp_gen_ctx_, tmp, error_out)) {
+            return false;
+        }
+        if (!writeAllFlushAndCloseOwned(tmp, payload.data(), payload.size(), error_out)) {
+            return false;
+        }
+
+#ifdef _WIN32
+        // MoveFileExW with dwFlags=0 refuses to overwrite an existing destination file.
+        if (!MoveFileExW(tmp.path.c_str(), target_path_.c_str(), 0)) {
+            const DWORD err = GetLastError();
+            tmp.removeIfOwned();
+            error_out = "failed to atomically commit timing witness (Win32 error " +
+                        std::to_string(static_cast<unsigned long>(err)) + "): " + target_path_.u8string();
+            return false;
+        }
+        tmp.owned = false; // now atomically promoted to target_path_
+#else
+        if (::link(tmp.path.c_str(), target_path_.c_str()) != 0) {
+            tmp.removeIfOwned();
+            error_out = "failed to commit timing witness without overwrite: " + target_path_.u8string();
+            return false;
+        }
+        tmp.removeIfOwned();
+#endif
+        return true;
+    }
+
+private:
+    std::string serializeJsonWithSnapshot(const FinalShutdownSnapshot& snap) const {
         std::ostringstream os;
         os << "{\n";
         os << "  \"schema_version\": " << jsonString(kTimingWitnessSchemaVersion) << ",\n";
@@ -748,10 +1339,10 @@ public:
         os << "    }\n";
         os << "  },\n";
 
-        // lifecycle
-        const ShutdownReason primary = shutdown_.primaryReason();
-        const SignalSubtype sig_sub  = shutdown_.signalSubtype();
-        const auto observed          = shutdown_.observedSignalsSorted();
+        // lifecycle (exclusively from immutable FinalShutdownSnapshot)
+        const ShutdownReason primary = snap.primary_reason;
+        const SignalSubtype sig_sub  = snap.signal_subtype;
+        const auto& observed         = snap.observed_stop_signals;
         os << "  \"lifecycle\": {\n";
         os << "    \"p_t0_qpc\": " << (p_t0_valid_ ? std::to_string(p_t0_qpc_) : "null") << ",\n";
         os << "    \"t_start_qpc\": " << (t_start_valid_ ? std::to_string(t_start_qpc_) : "null") << ",\n";
@@ -760,9 +1351,7 @@ public:
         os << "    \"timer_stop_rel_s\": " << (timer_stop_valid_ ? jsonNumber(timer_stop_rel_s_, 7) : "null") << ",\n";
         os << "    \"timer_elapsed_s\": " << (timer_stop_valid_ ? jsonNumber(timer_elapsed_s_, 7) : "null") << ",\n";
         os << "    \"shutdown_reason\": " << jsonString(toString(primary)) << ",\n";
-        const char* sig_str = (primary == ShutdownReason::SignalInterrupt || sig_sub != SignalSubtype::None)
-                                  ? toString(sig_sub)
-                                  : nullptr;
+        const char* sig_str = (sig_sub != SignalSubtype::None) ? toString(sig_sub) : nullptr;
         os << "    \"signal_subtype\": " << (sig_str ? jsonString(sig_str) : "null") << ",\n";
         os << "    \"observed_stop_signals\": [";
         if (!observed.empty()) {
@@ -840,6 +1429,7 @@ public:
         os << "  },\n";
 
         // counts
+        const bool report_recorder = counts_.has_recorder || recorder_requested_;
         os << "  \"counts\": {\n";
         os << "    \"captured\": " << counts_.captured << ",\n";
         os << "    \"processed\": " << counts_.processed << ",\n";
@@ -849,64 +1439,18 @@ public:
         os << "    \"py_errors\": " << counts_.py_errors << ",\n";
         os << "    \"submitted\": " << counts_.submitted << ",\n";
         os << "    \"recorder_complete\": "
-           << (counts_.has_recorder ? (counts_.recorder_complete ? "true" : "false") : "null") << ",\n";
+           << (report_recorder ? (counts_.recorder_complete ? "true" : "false") : "null") << ",\n";
         os << "    \"recorder_stored\": "
-           << (counts_.has_recorder ? std::to_string(counts_.recorder_stored) : "null") << ",\n";
+           << (report_recorder ? std::to_string(counts_.recorder_stored) : "null") << ",\n";
         os << "    \"recorder_attempted\": "
-           << (counts_.has_recorder ? std::to_string(counts_.recorder_attempted) : "null") << ",\n";
+           << (report_recorder ? std::to_string(counts_.recorder_attempted) : "null") << ",\n";
         os << "    \"recorder_overflow\": "
-           << (counts_.has_recorder ? std::to_string(counts_.recorder_overflow) : "null") << "\n";
+           << (report_recorder ? std::to_string(counts_.recorder_overflow) : "null") << "\n";
         os << "  }\n";
         os << "}\n";
         return os.str();
     }
 
-    // Post-teardown ONLY: write to <target>.tmp.<pid> and atomically commit without overwriting.
-    bool writeFinalAtomic(std::string& error_out) const {
-        if (!enabled_) return true;
-
-        const std::filesystem::path tmp = makeTempPath(target_path_, ".tmp");
-        const std::string payload = serializeJson();
-        {
-            std::ofstream ofs(tmp, std::ios::out | std::ios::trunc | std::ios::binary);
-            if (!ofs.is_open()) {
-                error_out = "failed to open temporary timing witness file: " + tmp.u8string();
-                return false;
-            }
-            ofs.write(payload.data(), static_cast<std::streamsize>(payload.size()));
-            ofs.flush();
-            if (!ofs.good()) {
-                error_out = "failed writing temporary timing witness file: " + tmp.u8string();
-                std::error_code rm_ec;
-                std::filesystem::remove(tmp, rm_ec);
-                return false;
-            }
-        }
-
-#ifdef _WIN32
-        // MoveFileExW with dwFlags=0 refuses to overwrite an existing destination file.
-        if (!MoveFileExW(tmp.c_str(), target_path_.c_str(), 0)) {
-            const DWORD err = GetLastError();
-            std::error_code rm_ec;
-            std::filesystem::remove(tmp, rm_ec);
-            error_out = "failed to atomically commit timing witness (Win32 error " +
-                        std::to_string(static_cast<unsigned long>(err)) + "): " + target_path_.u8string();
-            return false;
-        }
-#else
-        if (::link(tmp.c_str(), target_path_.c_str()) != 0) {
-            std::error_code rm_ec;
-            std::filesystem::remove(tmp, rm_ec);
-            error_out = "failed to commit timing witness without overwrite: " + target_path_.u8string();
-            return false;
-        }
-        std::error_code rm_ec;
-        std::filesystem::remove(tmp, rm_ec);
-#endif
-        return true;
-    }
-
-private:
     static std::string toLowerCopy(std::string s) {
         for (char& ch : s) {
             ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
@@ -980,28 +1524,21 @@ private:
         return ss.str();
     }
 
-    static std::filesystem::path makeTempPath(const std::filesystem::path& target, const char* tag) {
-#ifdef _WIN32
-        const unsigned long pid = static_cast<unsigned long>(GetCurrentProcessId());
-#else
-        const unsigned long pid = static_cast<unsigned long>(getpid());
-#endif
-        std::filesystem::path p = target;
-        p += tag;
-        p += ".";
-        p += std::to_string(pid);
-        return p;
-    }
-
-    bool                  enabled_            = false;
-    std::filesystem::path target_path_;
-    int64_t               qpc_freq_hz_        = 10000000LL;
-    bool                  steady_exact_10mhz_ = false;
+    bool                   enabled_            = false;
+    bool                   recorder_requested_ = false;
+    std::filesystem::path  target_path_;
+    int64_t                qpc_freq_hz_        = 0;
+    bool                   steady_exact_10mhz_ = false;
+    TempCandidateGenerator temp_gen_           = nullptr;
+    void*                  temp_gen_ctx_       = nullptr;
+    uint32_t               max_attempts_       = kDefaultMaxExclusiveAttempts;
 
     WitnessConfigSnapshot cfg_;
     WitnessCameraSnapshot cam_;
     WitnessCountsSnapshot counts_;
-    ShutdownTracker       shutdown_;
+    ShutdownTracker       owned_shutdown_;
+    ShutdownTracker*      shutdown_ptr_ = nullptr;
+    FinalShutdownSnapshot snapshot_;
 
     bool              p_t0_valid_       = false;
     Clock::time_point p_t0_steady_{};

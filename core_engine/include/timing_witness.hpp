@@ -312,6 +312,8 @@ public:
 
     static_assert(sizeof(void*) != 8 || std::atomic<uint64_t>::is_always_lock_free,
                   "64-bit builds require lock-free uint64_t atomics for async signal safety");
+    static_assert(sizeof(void*) != 8 || std::atomic<int64_t>::is_always_lock_free,
+                  "64-bit builds require lock-free int64_t atomics for async signal safety");
 
     static constexpr uint32_t bitFor(ShutdownReason r) noexcept { return shutdownReasonBit(r); }
 
@@ -371,6 +373,7 @@ public:
         pre_ready_reason_.store(static_cast<int>(ShutdownReason::None), std::memory_order_relaxed);
         cutoff_committed_.store(false, std::memory_order_relaxed);
         cutoff_qpc_.store(0, std::memory_order_relaxed);
+        first_stop_transition_qpc_.store(-1, std::memory_order_relaxed);
         for (size_t i = 0; i < kReasonCount; ++i) {
             packed_slot_[i].store(kEmptyPacked, std::memory_order_relaxed);
         }
@@ -441,6 +444,92 @@ public:
         }
         in_flight_callbacks_.fetch_sub(1, std::memory_order_release);
         return accepted;
+    }
+
+    // Production async-signal / Win32 console-handler stop path:
+    // Lock-free, zero heap, zero I/O, zero spinning, zero clock probes when disarmed.
+    // Publishes SignalInterrupt into packed_slot_ and atomically claims g_run (true -> false);
+    // if THIS handler performed the first true -> false transition, commits its real QPC tick
+    // as first_stop_transition_qpc_ so main's later failed CAS preserves it instead of
+    // inventing a new timestamp (B4B).
+    bool recordSignalAndStop(std::atomic<bool>& g_run, SignalSubtype subtype) noexcept {
+        if (!accepting_events_.load(std::memory_order_acquire)) {
+            g_run.store(false, std::memory_order_release);
+            return false;
+        }
+        in_flight_callbacks_.fetch_add(1, std::memory_order_seq_cst);
+        bool accepted = false;
+        if (accepting_events_.load(std::memory_order_seq_cst)) {
+            const int64_t sig_qpc = queryQpcTicks();
+            recordSlotLockFree(ShutdownReason::SignalInterrupt, sig_qpc, subtype);
+            bool expected = true;
+            if (g_run.compare_exchange_strong(expected, false, std::memory_order_seq_cst)) {
+                (void)commitFirstStopTransition(sig_qpc);
+            }
+            accepted = true;
+        } else {
+            g_run.store(false, std::memory_order_release);
+        }
+        in_flight_callbacks_.fetch_sub(1, std::memory_order_release);
+        return accepted;
+    }
+
+    // Atomically transition g_run (true -> false) from an active producer (e.g., HotkeyF9)
+    // and claim first_stop_transition_qpc_ if this producer won the true -> false transition.
+    bool transitionGRunFalseFromProducer(std::atomic<bool>& g_run, int64_t transition_qpc) noexcept {
+        bool expected = true;
+        if (g_run.compare_exchange_strong(expected, false, std::memory_order_seq_cst)) {
+            (void)commitFirstStopTransition(transition_qpc);
+            return true;
+        }
+        return false;
+    }
+
+    // Atomically record the FIRST actual g_run (true -> false) transition timestamp.
+    // First-writer-wins: returns the authoritative first transition QPC tick.
+    int64_t commitFirstStopTransition(int64_t qpc_ticks) noexcept {
+        const int64_t safe_qpc = qpc_ticks < 0 ? 0 : qpc_ticks;
+        int64_t expected = -1;
+        if (first_stop_transition_qpc_.compare_exchange_strong(
+                expected, safe_qpc, std::memory_order_seq_cst, std::memory_order_acquire)) {
+            return safe_qpc;
+        }
+        return expected;
+    }
+
+    int64_t firstStopTransitionQpc() const noexcept {
+        return first_stop_transition_qpc_.load(std::memory_order_acquire);
+    }
+
+    // Earliest real QPC tick among stop reasons that lower g_run asynchronously/in-loop
+    // (SignalInterrupt, HotkeyF9), or -1 if none observed.
+    int64_t earliestGRunLoweringStopQpc() const noexcept {
+        int64_t best = -1;
+        const ShutdownReason candidates[2] = {
+            ShutdownReason::SignalInterrupt,
+            ShutdownReason::HotkeyF9
+        };
+        for (ShutdownReason r : candidates) {
+            const uint64_t packed = packed_slot_[static_cast<size_t>(r)].load(std::memory_order_acquire);
+            if (packed != kEmptyPacked) {
+                const int64_t q = unpackQpc(packed);
+                if (best < 0 || q < best) best = q;
+            }
+        }
+        return best;
+    }
+
+    // Latest real QPC tick among all non-timer stop reasons (excluding DurationElapsed), or -1.
+    int64_t latestNonTimerQpc() const noexcept {
+        int64_t latest = -1;
+        for (int i = 1; i < static_cast<int>(ShutdownReason::DurationElapsed); ++i) {
+            const uint64_t packed = packed_slot_[size_t(i)].load(std::memory_order_acquire);
+            if (packed != kEmptyPacked) {
+                const int64_t q = unpackQpc(packed);
+                if (latest < 0 || q > latest) latest = q;
+            }
+        }
+        return latest;
     }
 
     // Ordinary thread-safe stop recorder (captureThread, aiThread wrapper, main thread).
@@ -624,6 +713,7 @@ private:
     std::atomic<int>     pre_ready_reason_{0};
     std::atomic<bool>    cutoff_committed_{false};
     std::atomic<int64_t> cutoff_qpc_{0};
+    std::atomic<int64_t> first_stop_transition_qpc_{-1};
     std::atomic<uint64_t> packed_slot_[kReasonCount]{
         kEmptyPacked, kEmptyPacked, kEmptyPacked, kEmptyPacked,
         kEmptyPacked, kEmptyPacked, kEmptyPacked, kEmptyPacked,
@@ -659,9 +749,16 @@ public:
         tracker_.disarmAndDrain();
     }
 
-    // Called from onSignal() / Win32 consoleHandler(). Lock-free, zero heap, zero I/O.
+    // Called from signal probes / handlers when only recording signal observation.
     bool recordSignal(SignalSubtype subtype) noexcept {
         return tracker_.recordSignalFromHandler(subtype);
+    }
+
+    // Called from onSignal() / Win32 consoleHandler(). Lock-free, zero heap, zero I/O.
+    // Atomically records SignalInterrupt and transitions g_run (true -> false),
+    // preserving the first actual transition QPC tick.
+    bool recordSignalAndStop(std::atomic<bool>& g_run, SignalSubtype subtype) noexcept {
+        return tracker_.recordSignalAndStop(g_run, subtype);
     }
 
 private:
@@ -1263,6 +1360,11 @@ public:
         g_run_false_qpc_     = queryQpcTicks();
         return g_run_false_qpc_;
     }
+    int64_t recordGRunFalseAt(int64_t qpc_ticks) noexcept {
+        queue_drain_started_ = true;
+        g_run_false_qpc_     = qpc_ticks < 0 ? 0 : qpc_ticks;
+        return g_run_false_qpc_;
+    }
     void recordCapJoin() noexcept       { cap_join_qpc_       = std::max(queryQpcTicks(), g_run_false_qpc_); }
     void recordAiJoin() noexcept        { ai_join_qpc_        = std::max(queryQpcTicks(), cap_join_qpc_); }
     void recordDrainComplete() noexcept { drain_complete_qpc_ = std::max(queryQpcTicks(), std::max(ai_join_qpc_, final_submit_qpc_)); }
@@ -1631,16 +1733,24 @@ private:
 //  exercised with deterministic barriers in timing_witness_tests).
 //
 //  1. notifyAiThreadCompletion(): runs strictly outside unchanged aiBody().
-//     Distinguishes genuine independent pre-teardown AI completion from
-//     teardown-induced AI completion via release-acquire ordering on
-//     teardown_initiated (stored BEFORE g_run CAS) and g_run.
+//     Samples its real QPC timestamp BEFORE checking !teardown_initiated && g_run
+//     (seq_cst), then publishes SourceLost / FrameFormatChanged / AiDone BEFORE
+//     setting ai_done = true (release). Therefore:
+//       - If main has already initiated teardown or another path lowered g_run,
+//         no spurious AiDone is published (fixes B1a / adverse Case 1).
+//       - If the worker observes !teardown_initiated && g_run == true, its
+//         already-sampled qpc strictly precedes main's post-teardown_initiated
+//         cutoff_qpc even if the worker is preempted before recordStop()
+//         (fixes B1b / adverse Case 2).
 //  2. executeMainTeardownSeam(): runs at main loop exit on all active paths.
-//     - Samples pre-teardown flags BEFORE initiating teardown or lowering g_run
-//       so late post-CAS ai_done or tray_exit transitions are never backdated.
-//     - Records observed loop-exit timer_stop strictly BEFORE lowering g_run
-//       and recording g_run_false (no-op if DurationElapsed already recorded it),
-//       ensuring real chronological timer_stop_qpc <= g_run_false_qpc with zero
-//       artificial clamping.
+//     - Never synthesizes AiDone from split reads of g_run and ai_done (B1a).
+//     - Establishes a single pre-CAS QPC boundary strictly before lowering g_run
+//       and advances 1 tick (100 ns) before the CAS so any post-CAS callback
+//       observing !g_run samples strictly > cutoff_qpc (fixes B4A / adverse Case 3).
+//     - When main's CAS fails (g_run was already lowered by a signal handler or
+//       HotkeyF9), preserves the actual first g_run true->false transition tick
+//       rather than inventing a later timestamp (fixes B4B / adverse Case 4 &
+//       boundary.cpp). Zero artificial clamping.
 // ============================================================================
 inline void notifyAiThreadCompletion(
     TimingWitness* witness,
@@ -1650,19 +1760,24 @@ inline void notifyAiThreadCompletion(
     const std::atomic<bool>& source_lost,
     const std::atomic<bool>& frame_format_changed,
     std::atomic<bool>& ai_done,
-    int64_t override_qpc = -1) noexcept
+    int64_t override_qpc = -1,
+    void (*after_observed_before_publish_hook)(void*) = nullptr,
+    void* hook_ctx = nullptr) noexcept
 {
-    if (witness &&
-        ai_ready.load(std::memory_order_acquire) &&
-        !teardown_initiated.load(std::memory_order_acquire) &&
-        g_run.load(std::memory_order_acquire)) {
+    if (witness && ai_ready.load(std::memory_order_acquire)) {
         const int64_t qpc = (override_qpc >= 0) ? override_qpc : queryQpcTicks();
-        if (source_lost.load(std::memory_order_acquire)) {
-            witness->shutdown().recordStop(ShutdownReason::SourceLost, qpc);
-        } else if (frame_format_changed.load(std::memory_order_acquire)) {
-            witness->shutdown().recordStop(ShutdownReason::FrameFormatChanged, qpc);
-        } else {
-            witness->shutdown().recordStop(ShutdownReason::AiDone, qpc);
+        if (!teardown_initiated.load(std::memory_order_seq_cst) &&
+            g_run.load(std::memory_order_seq_cst)) {
+            if (after_observed_before_publish_hook) {
+                after_observed_before_publish_hook(hook_ctx);
+            }
+            if (source_lost.load(std::memory_order_acquire)) {
+                witness->shutdown().recordStop(ShutdownReason::SourceLost, qpc);
+            } else if (frame_format_changed.load(std::memory_order_acquire)) {
+                witness->shutdown().recordStop(ShutdownReason::FrameFormatChanged, qpc);
+            } else {
+                witness->shutdown().recordStop(ShutdownReason::AiDone, qpc);
+            }
         }
     }
     ai_done.store(true, std::memory_order_release);
@@ -1690,34 +1805,76 @@ inline MainTeardownResult executeMainTeardownSeam(
     void (*between_timer_stop_and_g_run_hook)(void*) = nullptr,
     void* between_hook_ctx = nullptr,
     void (*after_g_run_false_hook)(void*) = nullptr,
-    void* after_hook_ctx = nullptr) noexcept
+    void* after_hook_ctx = nullptr,
+    void (*after_cas_before_commit_hook)(void*) = nullptr,
+    void* after_cas_hook_ctx = nullptr) noexcept
 {
-    // 1. Sample pre-teardown state BEFORE initiating teardown or lowering g_run.
-    //    Late flag transitions triggered by teardown (or by an earlier signal/F9/preview
-    //    that already lowered g_run) are never backdated to cutoff_qpc as independent ai_done.
-    const bool run_still_true_before_teardown = ctx.g_run.load(std::memory_order_acquire);
-    const bool pre_source_lost                = ctx.source_lost.load(std::memory_order_acquire);
-    const bool pre_frame_format_changed       = ctx.frame_format_changed.load(std::memory_order_acquire);
-    const bool pre_ai_done                    = ctx.ai_done.load(std::memory_order_acquire);
-    const bool pre_win32_tray_exited          = ctx.win32_tray_exited_before_teardown;
+    // 1. Sample deterministic non-AI pre-teardown flags.
+    //    Independent AiDone is published authoritatively by notifyAiThreadCompletion()
+    //    strictly before ai_done.store(true, release); main never synthesizes AiDone
+    //    from a split observation of g_run and ai_done (B1a).
+    const bool pre_source_lost          = ctx.source_lost.load(std::memory_order_acquire);
+    const bool pre_frame_format_changed = ctx.frame_format_changed.load(std::memory_order_acquire);
+    const bool pre_win32_tray_exited    = ctx.win32_tray_exited_before_teardown;
 
-    // 2. Record observed loop-exit timer_stop strictly BEFORE lowering g_run and
-    //    recording g_run_false (no-op if DurationElapsed already recorded it).
+    // 2. Record observed loop-exit timer_stop (no-op if DurationElapsed or HotkeyF9
+    //    already recorded it).
     const int64_t timer_stop_qpc = witness.recordTimerStop(Clock::now());
 
     if (between_timer_stop_and_g_run_hook) {
         between_timer_stop_and_g_run_hook(between_hook_ctx);
     }
 
-    // 3. Mark teardown initiated BEFORE lowering g_run so any subsequent AI exit
-    //    triggered by !g_run observes teardown_initiated == true via release-acquire.
-    ctx.teardown_initiated.store(true, std::memory_order_release);
+    // 3. Mark teardown initiated (seq_cst) BEFORE sampling pre_cas_qpc and BEFORE
+    //    lowering g_run. Any worker that observed !teardown_initiated sampled its QPC
+    //    strictly <= pre_cas_qpc; any worker checking after this store suppresses AiDone.
+    ctx.teardown_initiated.store(true, std::memory_order_seq_cst);
 
-    // 4. Indivisible g_run transition and cutoff observation.
+    // 4. Single observable stop-transition boundary (B4A):
+    //    Sample pre_cas_qpc strictly after timer_stop and teardown_initiated, then
+    //    advance past that single 100 ns tick before executing the g_run CAS.
+    //    Any post-CAS callback observing g_run == false will query QPC strictly >
+    //    pre_cas_qpc even if main is preempted immediately after the CAS.
+    int64_t pre_cas_qpc = queryQpcTicks();
+    while (queryQpcTicks() <= pre_cas_qpc) {}
+    for (int retry = 0; retry < 2; ++retry) {
+        const int64_t latest_nt = witness.shutdown().latestNonTimerQpc();
+        if (latest_nt <= pre_cas_qpc) break;
+        pre_cas_qpc = queryQpcTicks();
+        while (queryQpcTicks() <= pre_cas_qpc) {}
+    }
+
+    // 5. Atomic g_run transition (true -> false).
     bool expected_run = true;
     const bool main_lowered_run = ctx.g_run.compare_exchange_strong(
-        expected_run, false, std::memory_order_acq_rel);
-    const int64_t cutoff_qpc = witness.recordGRunFalse();
+        expected_run, false, std::memory_order_seq_cst);
+
+    if (after_cas_before_commit_hook) {
+        after_cas_before_commit_hook(after_cas_hook_ctx);
+    }
+
+    // 6. Authoritative g_run_false_qpc / cutoff_qpc (B4A + B4B):
+    //    - If main performed the true -> false transition, commit pre_cas_qpc as the
+    //      first stop transition tick (timer_stop_qpc <= pre_cas_qpc < any post-CAS tick).
+    //    - If another path (signal handler / HotkeyF9) already lowered g_run before main's
+    //      CAS, preserve THAT earlier transition's real QPC tick without inventing a later
+    //      timestamp. Only if no recorded transition exists (e.g. frozen aiBody() preview 'q')
+    //      fall back to sampling now.
+    int64_t cutoff_qpc = 0;
+    if (main_lowered_run) {
+        cutoff_qpc = witness.shutdown().commitFirstStopTransition(pre_cas_qpc);
+        (void)witness.recordGRunFalseAt(cutoff_qpc);
+    } else {
+        int64_t existing_qpc = witness.shutdown().firstStopTransitionQpc();
+        if (existing_qpc < 0) {
+            existing_qpc = witness.shutdown().earliestGRunLoweringStopQpc();
+        }
+        if (existing_qpc >= 0) {
+            cutoff_qpc = witness.recordGRunFalseAt(existing_qpc);
+        } else {
+            cutoff_qpc = witness.recordGRunFalse();
+        }
+    }
 
     if (after_g_run_false_hook) {
         after_g_run_false_hook(after_hook_ctx);
@@ -1730,8 +1887,8 @@ inline MainTeardownResult executeMainTeardownSeam(
     tb.source_lost                      = pre_source_lost;
     tb.frame_format_changed             = pre_frame_format_changed;
     tb.win32_tray_exited                = pre_win32_tray_exited;
-    tb.ai_done                          = pre_ai_done;
-    tb.ai_done_observed_before_teardown = pre_ai_done && run_still_true_before_teardown;
+    tb.ai_done                          = false;
+    tb.ai_done_observed_before_teardown = false;
     commitTeardownBoundary(witness.shutdown(), tb);
 
     MainTeardownResult res;

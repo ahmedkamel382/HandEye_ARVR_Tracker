@@ -56,6 +56,7 @@
 #include "gaze_math.hpp"
 #include "hand_math.hpp"
 #include "os_bridge.hpp"
+#include "timing_witness.hpp"
 #include "tracking_types.hpp"
 
 using namespace std::chrono_literals;
@@ -64,7 +65,18 @@ using core::Clock;
 namespace {
 
 std::atomic<bool> g_run{true};
-void onSignal(int) { g_run.store(false); }
+std::atomic<core::ShutdownTracker*> g_shutdown_tracker{nullptr};
+
+void recordSignalShutdown(core::SignalSubtype subtype) {
+    if (auto* st = g_shutdown_tracker.load(std::memory_order_acquire)) {
+        st->recordStop(core::ShutdownReason::SignalInterrupt, core::queryQpcTicks(), subtype);
+    }
+}
+
+void onSignal(int sig) {
+    recordSignalShutdown(sig == SIGTERM ? core::SignalSubtype::SigTerm : core::SignalSubtype::SigInt);
+    g_run.store(false);
+}
 
 #ifdef _WIN32
 std::atomic<bool> g_teardown_done{false};
@@ -74,12 +86,25 @@ std::atomic<bool> g_teardown_done{false};
 BOOL WINAPI consoleHandler(DWORD type) {
     switch (type) {
         case CTRL_C_EVENT:
+            recordSignalShutdown(core::SignalSubtype::CtrlC);
+            g_run.store(false);
+            return TRUE;
         case CTRL_BREAK_EVENT:
+            recordSignalShutdown(core::SignalSubtype::CtrlBreak);
             g_run.store(false);
             return TRUE;
         case CTRL_CLOSE_EVENT:
+            recordSignalShutdown(core::SignalSubtype::CtrlClose);
+            g_run.store(false);
+            for (int i = 0; i < 40 && !g_teardown_done.load(); ++i) Sleep(100);
+            return TRUE;
         case CTRL_LOGOFF_EVENT:
+            recordSignalShutdown(core::SignalSubtype::CtrlLogoff);
+            g_run.store(false);
+            for (int i = 0; i < 40 && !g_teardown_done.load(); ++i) Sleep(100);
+            return TRUE;
         case CTRL_SHUTDOWN_EVENT:
+            recordSignalShutdown(core::SignalSubtype::CtrlShutdown);
             g_run.store(false);
             for (int i = 0; i < 40 && !g_teardown_done.load(); ++i) Sleep(100);
             return TRUE;
@@ -141,6 +166,7 @@ struct Config {
     std::string blink_diag_log;                     // optional per-frame blink diagnostic CSV (--blink-diag-log FILE.csv)
     std::string blink_mode = "hybrid";              // hybrid | legacy (default hybrid; legacy uses gesture_model.dll)
     std::string dsp_record_dir;             // opt-in numerical diagnostics; empty = no recorder
+    std::string timing_witness;             // opt-in v1.1 timing witness JSON (--timing-witness FILE.json); empty = OFF
     core::HandParams   hand;
 };
 
@@ -162,7 +188,8 @@ struct Pipeline {
     moodycamel::BlockingConcurrentQueue<core::TrackingResult> results;
     Stats stats;
     Clock::time_point t0 = Clock::now();
-    std::atomic<bool> ai_ready{false}, ai_failed{false}, ai_done{false}, capture_done{false}, source_lost{false};
+    std::atomic<bool> ai_ready{false}, ai_failed{false}, ai_done{false}, capture_done{false}, source_lost{false}, frame_format_changed{false};
+    core::TimingWitness* timing_witness = nullptr;
 };
 
 inline double usBetween(Clock::time_point a, Clock::time_point b) {
@@ -298,6 +325,7 @@ void captureThread(cv::VideoCapture& cap, Pipeline& P, bool paced, double fps) {
 #endif
     cv::Mat frame, mirrored;                         // reused every iteration: no reallocation
     uint64_t id = 0;
+    bool witness_first_recorded = false;
     auto next_tick = Clock::now();
     const auto period = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / fps));
 
@@ -305,6 +333,7 @@ void captureThread(cv::VideoCapture& cap, Pipeline& P, bool paced, double fps) {
         if (!cap.read(frame) || frame.empty()) {               // end of the video file, or the camera is gone
             if (!paced && g_run.load()) {
                 P.source_lost.store(true);
+                if (P.timing_witness) P.timing_witness->shutdown().recordStop(core::ShutdownReason::SourceLost);
                 std::fprintf(stderr, "[capture] the camera stopped delivering frames (unplugged, taken by another "
                                      "program, or the PC went to sleep). Shutting down cleanly.\n");
             }
@@ -312,10 +341,13 @@ void captureThread(cv::VideoCapture& cap, Pipeline& P, bool paced, double fps) {
         }
         const auto t_cap = Clock::now();
         if (frame.size() != P.pool.size() || frame.type() != CV_8UC3) {
+            P.frame_format_changed.store(true);
+            if (P.timing_witness) P.timing_witness->shutdown().recordStop(core::ShutdownReason::FrameFormatChanged);
             std::fprintf(stderr, "[capture] frame size/type changed - stopping\n");
             break;
         }
-        P.stats.captured.fetch_add(1, std::memory_order_relaxed);
+        const uint64_t read_ordinal = P.stats.captured.fetch_add(1, std::memory_order_relaxed);
+        if (P.timing_witness) P.timing_witness->recordCaptureRead(read_ordinal, t_cap, witness_first_recorded);
 
         uint32_t slot;
         if (!P.pool.acquire(slot)) {
@@ -335,7 +367,9 @@ void captureThread(cv::VideoCapture& cap, Pipeline& P, bool paced, double fps) {
         cv::cvtColor(mirrored, P.pool.mat(slot), cv::COLOR_BGR2RGB);
 
         const int64_t ts_ms = std::chrono::duration_cast<std::chrono::milliseconds>(t_cap - P.t0).count();
-        P.queue.enqueue(core::Packet{slot, id++, ts_ms, t_cap});
+        const uint64_t enq_id = id++;
+        if (P.timing_witness) P.timing_witness->recordCaptureEnqueue(enq_id, t_cap);
+        P.queue.enqueue(core::Packet{slot, enq_id, ts_ms, t_cap});
 
         if (paced) {                                           // video-file mode only
             next_tick += period;
@@ -657,6 +691,7 @@ void usage() {
 "paths:    --ai-root DIR | --site DIR\n"
 "checks:   --check (diagnose Python, packages, models, forest and camera; sends nothing to the OS)\n"
 "record:   --dsp-record-dir NEW_DIRECTORY (4096 numerical frames; --filter dsp --os log; exactly one tracker)\n"
+"          --timing-witness NEW_FILE.json (opt-in v1.1 QPC timing/lifecycle witness; disabled by default)\n"
 "          --selftest-hand-forest hand_forest/parity_cases.csv\n"
 "exit codes: 0 ok | 1 bad options / source or filter config | 2 AI stage or Python failed to start | 3 camera lost | 4 recording incomplete | 130 interrupted\n"
 "hotkeys (Windows): Ctrl+Alt+P = pause/resume (OS integration), F9 = quit.  Ctrl+C also quits.  Tray icon: Calibrate, Exit.\n");
@@ -970,6 +1005,10 @@ Config parseArgs(int argc, char** argv, bool& ok) {
             c.dsp_record_dir = next();
             if (c.dsp_record_dir.empty()) { std::fprintf(stderr, "--dsp-record-dir needs a new output directory\n"); ok = false; }
         }
+        else if (a == "--timing-witness") {
+            c.timing_witness = next();
+            if (c.timing_witness.empty()) { std::fprintf(stderr, "--timing-witness needs a new output JSON path\n"); ok = false; }
+        }
         else if (a == "--hand-anchor") {
             const std::string v = next();
             if (v == "tip") c.hand.anchor = core::HandAnchor::Tip;
@@ -1006,6 +1045,10 @@ Config parseArgs(int argc, char** argv, bool& ok) {
         std::fprintf(stderr, "--dsp-record-dir requires the DSP library and OS bridge in this build\n");
         ok = false;
 #endif
+    }
+    if (!c.timing_witness.empty() && (c.check || !c.selftest_hand.empty())) {
+        std::fprintf(stderr, "--timing-witness cannot be combined with --check or --selftest-hand-forest\n");
+        ok = false;
     }
     return c;
 }
@@ -1151,6 +1194,49 @@ int main(int argc, char** argv) {
     if (!args_ok) return 1;
     cv::setNumThreads(1);          // OpenCV's worker pool only adds wake-ups/heat on small images
 
+    core::TimingWitness witness;
+    if (!cfg.timing_witness.empty()) {
+        std::string w_err;
+        if (!witness.prepare(cfg.timing_witness, w_err)) {
+            std::fprintf(stderr, "[timing-witness] %s\n", w_err.c_str());
+            return 1;
+        }
+        core::WitnessConfigSnapshot wcfg;
+        wcfg.requested_seconds = cfg.seconds;
+        wcfg.frame_policy      = cfg.latest_only ? "latest-only" : "process-all";
+        wcfg.os_mode           = cfg.os;
+        wcfg.filter_mode       = !cfg.use_filter ? "none" : (cfg.filter == "builtin" ? "builtin" : "dsp");
+        wcfg.hand_enabled      = cfg.use_hand;
+        wcfg.gaze_enabled      = cfg.use_gaze;
+        witness.setConfig(wcfg);
+
+        core::WitnessCameraSnapshot wcam;
+        wcam.from_file         = !cfg.video_path.empty();
+        wcam.index             = cfg.camera_index;
+        wcam.requested_backend = cfg.camera_backend;
+        wcam.requested_fps     = cfg.fps;
+        witness.setCamera(wcam);
+    }
+    struct ShutdownTrackerGuard {
+        explicit ShutdownTrackerGuard(core::ShutdownTracker* t) { g_shutdown_tracker.store(t, std::memory_order_release); }
+        ~ShutdownTrackerGuard() { g_shutdown_tracker.store(nullptr, std::memory_order_release); }
+    } shutdown_tracker_guard(witness.enabled() ? &witness.shutdown() : nullptr);
+
+    bool has_recorder = false;
+    auto writePreReadyFailure = [&](core::ShutdownReason reason, int rc) {
+        if (!witness.enabled()) return;
+        witness.shutdown().recordPreReadyFailure(reason);
+        core::WitnessCountsSnapshot wc;
+        wc.has_recorder      = has_recorder;
+        wc.recorder_complete = false;
+        witness.setCounts(wc);
+        witness.setExitCode(rc);
+        std::string w_err;
+        if (!witness.writeFinalAtomic(w_err)) {
+            std::fprintf(stderr, "[timing-witness] %s\n", w_err.c_str());
+        }
+    };
+
 #if defined(CORE_HAVE_DSP_FILTER) && defined(CORE_HAVE_OS_INTEGRATION)
     // Reserve bounded memory and a NEW output directory before Python/camera startup.
     // A failed/aborted run leaves INCOMPLETE; destructors never write measurement data.
@@ -1162,16 +1248,22 @@ int main(int argc, char** argv) {
                 cfg.use_hand ? dsp::recording::Channel::Hand : dsp::recording::Channel::Gaze);
             recording_output = std::make_unique<dsp::recording::OutputSession>(
                 std::filesystem::u8path(cfg.dsp_record_dir));
+            has_recorder = true;
             std::printf("DSP numerical recording enabled: capacity 4096 frames; disk output after shutdown only\n");
         } catch (const std::exception& e) {
             std::fprintf(stderr, "[recording] startup failed: %s\n", e.what());
+            writePreReadyFailure(core::ShutdownReason::InitFailed, 4);
             return 4;
         }
     }
 #endif
 
 #ifndef _WIN32
-    if (cfg.os == "win32") { std::fprintf(stderr, "--control / --os win32 is only available on Windows\n"); return 1; }
+    if (cfg.os == "win32") {
+        std::fprintf(stderr, "--control / --os win32 is only available on Windows\n");
+        writePreReadyFailure(core::ShutdownReason::InitFailed, 1);
+        return 1;
+    }
 #endif
 
     // ---- embedded Python (started before the camera so --selftest-hand-forest needs no camera) ----
@@ -1182,6 +1274,7 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "[FATAL] The Python installation this program was built with is not there any more:\n"
                                  "  %s\nDelete the build folder and configure again with the project's .venv.\n",
                          core::paths::kPyHomeDir);
+            writePreReadyFailure(core::ShutdownReason::InitFailed, 2);
             return 2;
         }
         if (std::string(core::paths::kPyHomeDir).find("WindowsApps") != std::string::npos) {
@@ -1189,6 +1282,7 @@ int main(int argc, char** argv) {
                                  "Windows does not let other programs load files from it (\"Access is denied\").\n"
                                  "Install Python 3.11 from python.org, delete .venv and out\\, run setup.bat and build again.\n",
                          core::paths::kPyHomeDir);
+            writePreReadyFailure(core::ShutdownReason::InitFailed, 2);
             return 2;
         }
         _wputenv_s(L"PYTHONHOME", utf8ToWide(core::paths::kPyHomeDir).c_str());   // base install of the venv
@@ -1203,18 +1297,27 @@ int main(int argc, char** argv) {
     // ---- video source ----
     cv::VideoCapture cap;
     const bool from_file = !cfg.video_path.empty();
-    if (!openSource(cfg, cap)) return 1;
+    if (!openSource(cfg, cap)) {
+        writePreReadyFailure(core::ShutdownReason::InitFailed, 1);
+        return 1;
+    }
 
     // The first frame tells us the REAL size (drivers sometimes ignore the request).
     cv::Mat first;
     for (int i = 0; i < 30 && first.empty(); ++i) cap.read(first);
-    if (first.empty() || first.type() != CV_8UC3) { std::fprintf(stderr, "No usable frames from source\n"); return 1; }
+    if (first.empty() || first.type() != CV_8UC3) {
+        std::fprintf(stderr, "No usable frames from source\n");
+        writePreReadyFailure(core::ShutdownReason::InitFailed, 1);
+        return 1;
+    }
     const CameraNegotiation neg = queryCameraNegotiation(cap, first.cols, first.rows);
     FrameQuality fq = measureFrameQuality(first);
     const double reported_fps = neg.reported_fps;
+    double measured_eff_fps = 0.0;
     if (!from_file) {
         cv::Mat warm;
         const double eff = measureFps(cap, 30, &warm);            // what the driver REALLY delivers
+        measured_eff_fps = eff;
         if (!warm.empty()) fq = measureFrameQuality(warm);
         std::printf("Camera delivers %.1f FPS (asked for %.0f | backend=%s negotiated %dx%d FOURCC=%s reported=%.1f FPS auto_exposure=%.3g luma=%.1f noise=%.2f)\n",
                     eff, cfg.fps, neg.backend.c_str(), neg.width, neg.height, neg.fourcc.c_str(), reported_fps,
@@ -1238,6 +1341,26 @@ int main(int argc, char** argv) {
             std::printf("[warning] below 60 FPS. Common causes: low light (auto-exposure slows the camera), USB hub, "
                         "a driver mode without MJPG. The engine still works; it will just track at the camera's rate.\n");
     }
+    if (witness.enabled()) {
+        core::WitnessCameraSnapshot wcam;
+        wcam.from_file          = from_file;
+        wcam.negotiated_valid   = true;
+        wcam.effective_valid    = !from_file;
+        wcam.advisory_valid     = true;
+        wcam.index              = cfg.camera_index;
+        wcam.requested_backend  = cfg.camera_backend;
+        wcam.negotiated_backend = neg.backend;
+        wcam.fourcc             = neg.fourcc;
+        wcam.width              = neg.width;
+        wcam.height             = neg.height;
+        wcam.requested_fps      = cfg.fps;
+        wcam.reported_fps       = reported_fps;
+        wcam.effective_fps      = measured_eff_fps;
+        wcam.luma_mean          = fq.mean_luma;
+        wcam.noise_sigma        = fq.est_noise_sigma;
+        wcam.auto_exposure      = neg.auto_exposure;
+        witness.setCamera(wcam);
+    }
     std::printf("Source: %dx%d backend=%s FOURCC=%s @ %.3f FPS | luma=%.1f noise=%.2f | pool=%d (%.1f MB) | policy=%s\n",
                 first.cols, first.rows, neg.backend.c_str(), neg.fourcc.c_str(), reported_fps,
                 fq.mean_luma, fq.est_noise_sigma, cfg.pool_size,
@@ -1245,6 +1368,10 @@ int main(int argc, char** argv) {
                 cfg.latest_only ? "latest-only" : "process-every-frame");
 
     Pipeline P(cfg, first.size());
+    if (witness.enabled()) {
+        P.timing_witness = &witness;
+        witness.recordPipelineEpoch(P.t0);
+    }
     // OS stage (Eng 5): DSP smoothing, then screen mapping / gestures / mouse / tray. Starts PAUSED unless --start-active.
     core::OsBridgeConfig oc;
     oc.real_mouse = (cfg.os == "win32");
@@ -1259,7 +1386,11 @@ int main(int argc, char** argv) {
 #endif
     std::unique_ptr<core::OsBridge> os;
     try { os.reset(new core::OsBridge(oc)); }
-    catch (const std::exception& e) { std::fprintf(stderr, "[FATAL] OS integration: %s\n", e.what()); return 1; }
+    catch (const std::exception& e) {
+        std::fprintf(stderr, "[FATAL] OS integration: %s\n", e.what());
+        writePreReadyFailure(core::ShutdownReason::InitFailed, 1);
+        return 1;
+    }
     std::printf("Filter: %s%s\n", os->filterDescription().c_str(), cfg.use_filter ? "" : "  (DISABLED by --no-filter)");
     std::printf("OS: %s. Starts %s (Ctrl+Alt+P or the tray menu to pause/resume).\n", os->name(),
                 cfg.start_active ? "ACTIVE" : "PAUSED");
@@ -1268,10 +1399,20 @@ int main(int argc, char** argv) {
     std::thread th_ai(aiThread, std::ref(P));
     while (!P.ai_ready.load() && !P.ai_failed.load() && g_run.load()) std::this_thread::sleep_for(20ms);
     if (P.ai_failed.load() || !P.ai_ready.load()) {
+        const bool ai_failed = P.ai_failed.load();
+        const int rc = ai_failed ? 2 : 130;  // 2 = AI stage failed to start, 130 = interrupted by the user
         g_run.store(false);
         P.capture_done.store(true);          // capture never started: tell the AI loop to exit, or join() hangs
         th_ai.join();
-        return P.ai_failed.load() ? 2 : 130; // 2 = AI stage failed to start, 130 = interrupted by the user
+        writePreReadyFailure(ai_failed ? core::ShutdownReason::InitFailed
+                                       : core::ShutdownReason::InterruptedBeforeReady,
+                             rc);
+        return rc;
+    }
+
+    if (witness.enabled()) {
+        const auto start_anchor = witness.emitAnchor("start", 0, 0);
+        while (core::queryQpcTicks() <= start_anchor.qpc_ticks) {}
     }
 
     const double pace_fps = (reported_fps > 1.0 ? reported_fps : cfg.fps);
@@ -1279,6 +1420,8 @@ int main(int argc, char** argv) {
 
     // ---- main thread: DSP filter + OS stage, and the 1 Hz report ----
     const auto t_start = Clock::now();
+    if (witness.enabled()) witness.recordTimerStart(t_start);
+    bool mid_anchor_emitted = false;
     auto next_report = t_start + 1s;
     uint64_t l_cap = 0, l_proc = 0, l_lat = 0, l_gz = 0, l_hd = 0;
     core::TrackingResult r, last;
@@ -1286,14 +1429,33 @@ int main(int argc, char** argv) {
     bool f9_prev = false;
 #endif
     while (g_run.load()) {
-        if (P.results.wait_dequeue_timed(r, 50ms)) { os->update(r); last = r; }
+        if (P.results.wait_dequeue_timed(r, 50ms)) {
+            os->update(r);
+            if (witness.enabled()) witness.recordResultSubmit(r.frame_id, r.capture_s, false);
+            last = r;
+        }
 
 #ifdef _WIN32
         const bool f9 = (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
-        if (f9 && !f9_prev) g_run.store(false);
+        if (f9 && !f9_prev) {
+            if (witness.enabled()) witness.shutdown().recordStop(core::ShutdownReason::HotkeyF9);
+            g_run.store(false);
+        }
         f9_prev = f9;
 #endif
-        if (cfg.os == "win32" && os->exited()) break;                      // Exit chosen in the tray menu
+        if (cfg.os == "win32" && os->exited()) {
+            if (witness.enabled()) witness.shutdown().recordStop(core::ShutdownReason::TrayExit);
+            break;                                                         // Exit chosen in the tray menu
+        }
+
+        if (witness.enabled() && !mid_anchor_emitted && cfg.seconds > 0) {
+            const auto now_mid = Clock::now();
+            if (now_mid - t_start >= std::chrono::milliseconds(int64_t(cfg.seconds) * 500LL) &&
+                2 * (core::queryQpcTicks() - witness.timerStartQpc()) >= int64_t(cfg.seconds) * witness.qpcFrequencyHz()) {
+                witness.emitAnchor("mid", P.stats.captured.load(std::memory_order_relaxed), os->framesSent());
+                mid_anchor_emitted = true;
+            }
+        }
 
         if (Clock::now() >= next_report) {
             next_report += 1s;
@@ -1314,16 +1476,72 @@ int main(int argc, char** argv) {
             std::fflush(stdout);
             l_cap = cap_n; l_proc = proc_n; l_lat = lat; l_gz = gz; l_hd = hd;
         }
-        if (P.ai_done.load()) break;                                       // source finished, all drained
-        if (cfg.seconds > 0 && Clock::now() - t_start >= std::chrono::seconds(cfg.seconds)) break;
+        if (P.ai_done.load()) {
+            if (witness.enabled()) {
+                if (P.source_lost.load()) witness.shutdown().recordStop(core::ShutdownReason::SourceLost);
+                else if (P.frame_format_changed.load()) witness.shutdown().recordStop(core::ShutdownReason::FrameFormatChanged);
+                else witness.shutdown().recordStop(core::ShutdownReason::AiDone);
+            }
+            break;                                                         // source finished, all drained
+        }
+        if (cfg.seconds > 0) {
+            const auto now_timer = Clock::now();
+            if (now_timer - t_start >= std::chrono::seconds(cfg.seconds)) {
+                if (witness.enabled()) {
+                    const int64_t stop_qpc = witness.recordTimerStop(now_timer);
+                    if (P.source_lost.load()) {
+                        witness.shutdown().recordStop(core::ShutdownReason::SourceLost, stop_qpc);
+                    } else if (P.frame_format_changed.load()) {
+                        witness.shutdown().recordStop(core::ShutdownReason::FrameFormatChanged, stop_qpc);
+                    } else if (P.ai_done.load()) {
+                        witness.shutdown().recordStop(core::ShutdownReason::AiDone, stop_qpc);
+                    } else if (!g_run.load()) {
+                        if (witness.shutdown().primaryReason() == core::ShutdownReason::None && cfg.preview) {
+                            witness.shutdown().recordStop(core::ShutdownReason::PreviewQuit, stop_qpc);
+                        }
+                    } else {
+                        witness.shutdown().tryLatchDurationElapsed(stop_qpc);
+                    }
+                }
+                break;
+            }
+        }
     }
 
     // ---- teardown (order matters) ----
+    if (witness.enabled()) {
+        const int64_t stop_qpc = witness.recordTimerStop(Clock::now());
+        if (witness.shutdown().primaryReason() == core::ShutdownReason::None) {
+            if (P.source_lost.load()) {
+                witness.shutdown().recordStop(core::ShutdownReason::SourceLost, stop_qpc);
+            } else if (P.frame_format_changed.load()) {
+                witness.shutdown().recordStop(core::ShutdownReason::FrameFormatChanged, stop_qpc);
+            } else if (cfg.preview && !g_run.load()) {
+                witness.shutdown().recordStop(core::ShutdownReason::PreviewQuit, stop_qpc);
+            } else {
+                witness.shutdown().recordStop(core::ShutdownReason::AiDone, stop_qpc);
+            }
+        }
+    }
     g_run.store(false);
+    if (witness.enabled()) {
+        const int64_t g_false_qpc = witness.recordGRunFalse();
+        witness.shutdown().enterTeardown(g_false_qpc);
+    }
     th_cap.join();                  // capture stops, sets capture_done
+    if (witness.enabled()) witness.recordCapJoin();
     th_ai.join();                   // AI drains the queue, shuts the Python modules down
-    while (P.results.try_dequeue(r)) os->update(r);                        // results still in flight
+    if (witness.enabled()) witness.recordAiJoin();
+    while (P.results.try_dequeue(r)) {
+        os->update(r);                                                     // results still in flight
+        if (witness.enabled()) witness.recordResultSubmit(r.frame_id, r.capture_s, true);
+    }
+    if (witness.enabled()) witness.recordDrainComplete();
     os->stop();                     // closes the tray; Eng 5's controller releases any held mouse button
+    if (witness.enabled()) {
+        witness.recordOsStop();
+        witness.emitAnchor("end", P.stats.captured.load(std::memory_order_relaxed), os->framesSent());
+    }
     cap.release();
 
     const Stats& s = P.stats;
@@ -1346,9 +1564,36 @@ int main(int argc, char** argv) {
         else std::printf("DSP trace saved: %s\n", saved.trace_path.string().c_str());
     }
 #endif
+    int exit_code = P.source_lost.load() ? 3 : (recording_incomplete ? 4 : 0);
+    if (witness.enabled()) {
+        core::WitnessCountsSnapshot wc;
+        wc.captured  = s.captured.load();
+        wc.processed = s.processed.load();
+        wc.evicted   = s.evicted.load();
+        wc.skipped   = s.skipped.load();
+        wc.stale     = s.stale.load();
+        wc.py_errors = s.py_errors.load();
+        wc.submitted = os->framesSent();
+#if defined(CORE_HAVE_DSP_FILTER) && defined(CORE_HAVE_OS_INTEGRATION)
+        if (recorder) {
+            wc.has_recorder       = true;
+            wc.recorder_complete  = !recording_incomplete;
+            wc.recorder_stored    = recorder->size();
+            wc.recorder_attempted = recorder->attempted();
+            wc.recorder_overflow  = recorder->overflow();
+        }
+#endif
+        witness.setCounts(wc);
+        witness.setExitCode(exit_code);
+        std::string w_err;
+        if (!witness.writeFinalAtomic(w_err)) {
+            std::fprintf(stderr, "[timing-witness] %s\n", w_err.c_str());
+            if (exit_code == 0) exit_code = 4;
+        }
+    }
     std::printf("Engine safely shut down.\n");
 #ifdef _WIN32
     g_teardown_done.store(true);        // lets a pending console-close handler return
 #endif
-    return P.source_lost.load() ? 3 : (recording_incomplete ? 4 : 0); // release_gil reacquires the GIL before Python finalises
+    return exit_code; // release_gil reacquires the GIL before Python finalises
 }

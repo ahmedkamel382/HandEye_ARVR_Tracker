@@ -185,7 +185,7 @@ struct Pipeline {
     moodycamel::BlockingConcurrentQueue<core::TrackingResult> results;
     Stats stats;
     Clock::time_point t0 = Clock::now();
-    std::atomic<bool> ai_ready{false}, ai_failed{false}, ai_done{false}, capture_done{false}, source_lost{false}, frame_format_changed{false};
+    std::atomic<bool> ai_ready{false}, ai_failed{false}, ai_done{false}, capture_done{false}, source_lost{false}, frame_format_changed{false}, teardown_initiated{false};
     core::TimingWitness* timing_witness = nullptr;
 };
 
@@ -667,18 +667,9 @@ void aiBody(Pipeline& P) {
 
 void aiThread(Pipeline& P) {
     aiBody(P);
-    if (P.timing_witness && P.ai_ready.load(std::memory_order_acquire) &&
-        g_run.load(std::memory_order_acquire)) {
-        const int64_t qpc = core::queryQpcTicks();
-        if (P.source_lost.load(std::memory_order_acquire)) {
-            P.timing_witness->shutdown().recordStop(core::ShutdownReason::SourceLost, qpc);
-        } else if (P.frame_format_changed.load(std::memory_order_acquire)) {
-            P.timing_witness->shutdown().recordStop(core::ShutdownReason::FrameFormatChanged, qpc);
-        } else {
-            P.timing_witness->shutdown().recordStop(core::ShutdownReason::AiDone, qpc);
-        }
-    }
-    P.ai_done.store(true, std::memory_order_release);
+    core::notifyAiThreadCompletion(
+        P.timing_witness, P.ai_ready, P.teardown_initiated, g_run,
+        P.source_lost, P.frame_format_changed, P.ai_done);
 }
 
 // ------------------------------------------------------------------- CLI ----
@@ -1492,11 +1483,14 @@ int main(int argc, char** argv) {
             std::fflush(stdout);
             l_cap = cap_n; l_proc = proc_n; l_lat = lat; l_gz = gz; l_hd = hd;
         }
-        if (P.ai_done.load()) {
-            if (witness.enabled()) {
-                if (P.source_lost.load()) witness.shutdown().recordStop(core::ShutdownReason::SourceLost);
-                else if (P.frame_format_changed.load()) witness.shutdown().recordStop(core::ShutdownReason::FrameFormatChanged);
-                else witness.shutdown().recordStop(core::ShutdownReason::AiDone);
+        if (P.ai_done.load(std::memory_order_acquire)) {
+            if (witness.enabled() && g_run.load(std::memory_order_acquire)) {
+                if (P.source_lost.load(std::memory_order_acquire))
+                    witness.shutdown().recordStop(core::ShutdownReason::SourceLost);
+                else if (P.frame_format_changed.load(std::memory_order_acquire))
+                    witness.shutdown().recordStop(core::ShutdownReason::FrameFormatChanged);
+                else
+                    witness.shutdown().recordStop(core::ShutdownReason::AiDone);
             }
             break;                                                         // source finished, all drained
         }
@@ -1514,19 +1508,11 @@ int main(int argc, char** argv) {
 
     // ---- teardown (order matters) ----
     if (witness.enabled()) {
-        bool expected_run = true;
-        const bool main_lowered_run = g_run.compare_exchange_strong(expected_run, false, std::memory_order_acq_rel);
-        const int64_t cutoff_qpc = witness.recordGRunFalse();
-        (void)witness.recordTimerStop(Clock::now()); // no-op if already recorded on timer expiry
-        core::TeardownBoundaryInputs tb;
-        tb.cutoff_qpc           = cutoff_qpc;
-        tb.main_lowered_run     = main_lowered_run;
-        tb.preview_enabled      = cfg.preview;
-        tb.source_lost          = P.source_lost.load(std::memory_order_acquire);
-        tb.frame_format_changed = P.frame_format_changed.load(std::memory_order_acquire);
-        tb.win32_tray_exited    = (cfg.os == "win32" && os->exited());
-        tb.ai_done              = P.ai_done.load(std::memory_order_acquire);
-        core::commitTeardownBoundary(witness.shutdown(), tb);
+        core::MainTeardownContext td_ctx{
+            g_run, P.teardown_initiated, P.source_lost, P.frame_format_changed, P.ai_done,
+            cfg.preview, (cfg.os == "win32" && os->exited())
+        };
+        (void)core::executeMainTeardownSeam(witness, td_ctx);
     } else {
         g_run.store(false);
     }

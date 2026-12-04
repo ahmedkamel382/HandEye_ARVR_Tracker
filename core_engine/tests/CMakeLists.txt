@@ -15,6 +15,16 @@ add_test(NAME core_unit_tests COMMAND core_unit_tests)
 set_tests_properties(core_unit_tests PROPERTIES
     ENVIRONMENT "CORE_GAZE_MODELS_DIR=${CMAKE_SOURCE_DIR}/ai_pipeline/gaze_intent/models")
 
+add_executable(timing_witness_tests unit/test_timing_witness.cpp)
+target_include_directories(timing_witness_tests PRIVATE
+    "${CMAKE_SOURCE_DIR}/core_engine/include")
+if(MSVC)
+    target_compile_options(timing_witness_tests PRIVATE /W4 /permissive-)
+else()
+    target_compile_options(timing_witness_tests PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME timing_witness_tests COMMAND timing_witness_tests)
+
 # parity: the C++ gaze + hand ports versus the REAL Python files (needs the compiled hand forest; the gaze
 # models are Windows .dll files, and the Python reference needs the tl2cgen package to load them)
 if(WIN32 AND CORE_HAVE_HAND_FOREST)

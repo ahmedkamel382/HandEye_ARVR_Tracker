@@ -186,6 +186,30 @@ inline int64_t queryQpcTicks() noexcept {
     return tryQueryQpcTicks(ticks) ? ticks : 0;
 }
 
+// Bounded single-tick advance strictly past `ref_qpc` (<= 100 ns on healthy 10 MHz Win32 QPC).
+// Guarantees finite termination if QueryPerformanceCounter ever fails or stalls so teardown
+// and os->stop() can never hang indefinitely.
+inline bool advancePastQpcTickBounded(
+    int64_t ref_qpc,
+    uint32_t max_iterations = 1000000u,
+    bool (*try_qpc_fn)(int64_t&) noexcept = &tryQueryQpcTicks) noexcept
+{
+    if (!try_qpc_fn) return false;
+    for (uint32_t i = 0; i < max_iterations; ++i) {
+        int64_t now = 0;
+        if (!try_qpc_fn(now)) {
+            return false;
+        }
+        if (now > ref_qpc) {
+            return true;
+        }
+        if ((i & 1023u) == 1023u) {
+            std::this_thread::yield();
+        }
+    }
+    return false;
+}
+
 inline const char* steadyClockSourceName() noexcept {
 #ifdef _WIN32
     return "win32_qpc";
@@ -271,16 +295,27 @@ inline constexpr uint32_t shutdownReasonBit(ShutdownReason r) noexcept {
                : 0u;
 }
 
+enum class StopEligibility : uint8_t {
+    PreStopConfirmed  = 0u, // Producer observed g_run == true (or passed !teardown_initiated && g_run)
+    CutoffEvaluated   = 1u, // Standalone ShutdownTracker::recordStop / callback (no g_run context): qpc <= cutoff_qpc
+    PostStopConfirmed = 2u, // Producer observed g_run == false (strictly after stop transition)
+    Empty             = 3u  // Sentinel (kEmptyPacked == UINT64_MAX)
+};
+
 // ============================================================================
 //  Lock-free, deterministic shutdown-reason tracker & snapshot adjudicator.
 //
 //  Concurrency & lifetime model:
-//   * Signal/console callbacks call recordStopFromCallback() / recordSignal():
+//   * Signal/console callbacks call recordStopFromCallback() / recordSignalAndStop():
 //       1. Increment in_flight_callbacks_ (seq_cst)
 //       2. Check accepting_events_ (seq_cst)
-//       3. If armed: update ONE 64-bit packed atomic (60-bit qpc_ticks | 4-bit subtype
-//          ordinal) per reason via lock-free min-CAS (zero locks, zero heap allocations,
-//          zero I/O; NEVER overwrites primary; reversed publication converges to earliest
+//       3. If armed: update ONE 64-bit packed atomic:
+//            bits [63..62] = 2-bit StopEligibility (0=PreStopConfirmed < 1=CutoffEvaluated < 2=PostStopConfirmed)
+//            bits [61..4]  = 58-bit qpc_ticks (domain 0..((1ULL<<58)-2), >912 years at 10 MHz)
+//            bits [3..0]   = 4-bit SignalSubtype ordinal
+//          per reason via lock-free unsigned min-CAS (zero locks, zero heap allocations,
+//          zero I/O; NEVER overwrites primary; PreStopConfirmed always dominates
+//          CutoffEvaluated/PostStopConfirmed; reversed publication converges to earliest
 //          tick + coherent paired subtype).
 //       4. Decrement in_flight_callbacks_ (release)
 //   * Main thread commits ONE indivisible cutoff_qpc (g_run_false_qpc) via
@@ -294,11 +329,12 @@ inline constexpr uint32_t shutdownReasonBit(ShutdownReason r) noexcept {
 //          from the now-quiescent packed slots:
 //            - Pre-ready override (InitFailed > InterruptedBeforeReady) wins if set.
 //            - Else if DurationElapsed is present and cutoff_qpc is committed:
-//                * Any non-timer event with qpc_ticks <= cutoff_qpc strictly
-//                  outranks DurationElapsed (earliest tick, then lowest enum).
-//                * Any non-timer event with qpc_ticks > cutoff_qpc NEVER replaces
-//                  DurationElapsed and remains preserved in observed_stop_signals[]
-//                  (with the exact paired signal_subtype if SignalInterrupt).
+//                * Any non-timer event that is PreStopConfirmed, OR (CutoffEvaluated
+//                  with qpc_ticks <= cutoff_qpc), strictly outranks DurationElapsed
+//                  (earliest tick, then lowest enum).
+//                * Any PostStopConfirmed event (or CutoffEvaluated with qpc_ticks > cutoff_qpc)
+//                  NEVER replaces DurationElapsed and remains preserved in
+//                  observed_stop_signals[] (with the exact paired signal_subtype).
 //            - Else earliest non-timer event wins (lowest enum on exact tick tie).
 //   * Serialization reads EXCLUSIVELY from the immutable FinalShutdownSnapshot.
 // ============================================================================
@@ -306,9 +342,10 @@ class ShutdownTracker {
 public:
     static constexpr size_t   kReasonCount  = static_cast<size_t>(ShutdownReason::Count);
     static constexpr uint64_t kEmptyPacked  = UINT64_MAX;
-    // Strict upper bound < (1ULL << 60) - 1 (~3,600+ years at 10 MHz) so packed value
-    // ((qpc << 4) | subtype_nibble) can never collide with kEmptyPacked (UINT64_MAX).
-    static constexpr uint64_t kMaxPackedQpc = (1ULL << 60) - 2ULL;
+    // Strict upper bound < (1ULL << 58) - 1 (>912 years at 10 MHz) so packed value
+    // ((elig << 62) | (qpc << 4) | subtype_nibble) can never collide with kEmptyPacked (UINT64_MAX).
+    static constexpr uint64_t kMaxPackedQpc = (1ULL << 58) - 2ULL;
+    static constexpr uint64_t kPackedQpcMask = (1ULL << 58) - 1ULL;
 
     static_assert(sizeof(void*) != 8 || std::atomic<uint64_t>::is_always_lock_free,
                   "64-bit builds require lock-free uint64_t atomics for async signal safety");
@@ -343,17 +380,28 @@ public:
         }
     }
 
-    static constexpr uint64_t packSlotValue(int64_t qpc_ticks, SignalSubtype subtype) noexcept {
+    static constexpr uint64_t packSlotValue(
+        int64_t qpc_ticks,
+        SignalSubtype subtype,
+        StopEligibility elig = StopEligibility::CutoffEvaluated) noexcept
+    {
+        const uint64_t safe_elig = (static_cast<uint8_t>(elig) <= static_cast<uint8_t>(StopEligibility::PostStopConfirmed))
+                                       ? static_cast<uint64_t>(elig)
+                                       : static_cast<uint64_t>(StopEligibility::CutoffEvaluated);
         const uint64_t safe_qpc = (qpc_ticks < 0)
                                       ? 0ULL
                                       : (static_cast<uint64_t>(qpc_ticks) > kMaxPackedQpc
                                              ? kMaxPackedQpc
                                              : static_cast<uint64_t>(qpc_ticks));
-        return (safe_qpc << 4) | static_cast<uint64_t>(subtypeToOrdinal(subtype));
+        return (safe_elig << 62) | (safe_qpc << 4) | static_cast<uint64_t>(subtypeToOrdinal(subtype));
+    }
+
+    static constexpr StopEligibility unpackEligibility(uint64_t packed) noexcept {
+        return static_cast<StopEligibility>((packed >> 62) & 0x3ULL);
     }
 
     static constexpr int64_t unpackQpc(uint64_t packed) noexcept {
-        return static_cast<int64_t>(packed >> 4);
+        return static_cast<int64_t>((packed >> 4) & kPackedQpcMask);
     }
 
     static constexpr SignalSubtype unpackSubtype(uint64_t packed) noexcept {
@@ -400,13 +448,33 @@ public:
         return in_flight_callbacks_.load(std::memory_order_acquire);
     }
 
-    // Async-signal / Win32 console-callback safe recording entry point.
+    // Async-signal / Win32 console-callback safe recording entry point (default CutoffEvaluated).
     // Zero locks, zero heap allocations, zero I/O.
     // Returns true iff the event was accepted before the evidence cutoff.
     bool recordStopFromCallback(ShutdownReason reason,
                                 int64_t qpc_ticks = queryQpcTicks(),
                                 SignalSubtype subtype = SignalSubtype::None) noexcept {
         return recordStopFromCallbackWithHook(reason, qpc_ticks, subtype, nullptr, nullptr);
+    }
+
+    // Lock-free recording entry point with explicit StopEligibility rank.
+    // Used by g_run-synchronized production seams (notifyCaptureFault, notifyAiThreadCompletion,
+    // HotkeyF9, TrayExit) so events observed while g_run == true cannot lose to DurationElapsed.
+    bool recordStopWithEligibility(ShutdownReason reason,
+                                   int64_t qpc_ticks,
+                                   SignalSubtype subtype,
+                                   StopEligibility elig) noexcept {
+        if (!accepting_events_.load(std::memory_order_acquire)) {
+            return false;
+        }
+        in_flight_callbacks_.fetch_add(1, std::memory_order_seq_cst);
+        bool accepted = false;
+        if (accepting_events_.load(std::memory_order_seq_cst)) {
+            recordSlotLockFree(reason, qpc_ticks, subtype, elig);
+            accepted = true;
+        }
+        in_flight_callbacks_.fetch_sub(1, std::memory_order_release);
+        return accepted;
     }
 
     // Same lock-free callback entry point with an optional post-entry test hook
@@ -423,7 +491,7 @@ public:
         bool accepted = false;
         if (accepting_events_.load(std::memory_order_seq_cst)) {
             if (on_armed_entry) on_armed_entry(hook_ctx);
-            recordSlotLockFree(reason, qpc_ticks, subtype);
+            recordSlotLockFree(reason, qpc_ticks, subtype, StopEligibility::CutoffEvaluated);
             accepted = true;
         }
         in_flight_callbacks_.fetch_sub(1, std::memory_order_release);
@@ -439,20 +507,28 @@ public:
         in_flight_callbacks_.fetch_add(1, std::memory_order_seq_cst);
         bool accepted = false;
         if (accepting_events_.load(std::memory_order_seq_cst)) {
-            recordSlotLockFree(ShutdownReason::SignalInterrupt, queryQpcTicks(), subtype);
+            recordSlotLockFree(ShutdownReason::SignalInterrupt, queryQpcTicks(), subtype,
+                               StopEligibility::CutoffEvaluated);
             accepted = true;
         }
         in_flight_callbacks_.fetch_sub(1, std::memory_order_release);
         return accepted;
     }
 
-    // Production async-signal / Win32 console-handler stop path:
+    // Production async-signal / Win32 console-handler stop path with optional test-only
+    // pre-CAS schedule hook (always nullptr in production).
     // Lock-free, zero heap, zero I/O, zero spinning, zero clock probes when disarmed.
-    // Publishes SignalInterrupt into packed_slot_ and atomically claims g_run (true -> false);
-    // if THIS handler performed the first true -> false transition, commits its real QPC tick
-    // as first_stop_transition_qpc_ so main's later failed CAS preserves it instead of
-    // inventing a new timestamp (B4B).
-    bool recordSignalAndStop(std::atomic<bool>& g_run, SignalSubtype subtype) noexcept {
+    // Reads g_run (seq_cst) STRICTLY BEFORE querying QPC:
+    //   - was_running == true  -> PreStopConfirmed: deterministically beats DurationElapsed
+    //     even if paused before its own g_run.CAS while main wins g_run.CAS (closes B4A_3).
+    //   - was_running == false -> PostStopConfirmed: strictly post-CAS (sig_qpc > pre_cas_qpc),
+    //     logged in observed_stop_signals[] without displacing DurationElapsed (preserves B4A_4).
+    // If THIS handler performs the first g_run (true -> false) transition, commits its real
+    // QPC tick as first_stop_transition_qpc_ so main's later failed CAS preserves it (B4B).
+    bool recordSignalAndStopWithHook(std::atomic<bool>& g_run,
+                                     SignalSubtype subtype,
+                                     void (*before_cas_hook)(void*),
+                                     void* hook_ctx) noexcept {
         if (!accepting_events_.load(std::memory_order_acquire)) {
             g_run.store(false, std::memory_order_release);
             return false;
@@ -460,8 +536,13 @@ public:
         in_flight_callbacks_.fetch_add(1, std::memory_order_seq_cst);
         bool accepted = false;
         if (accepting_events_.load(std::memory_order_seq_cst)) {
-            const int64_t sig_qpc = queryQpcTicks();
-            recordSlotLockFree(ShutdownReason::SignalInterrupt, sig_qpc, subtype);
+            const bool was_running = g_run.load(std::memory_order_seq_cst);
+            const int64_t sig_qpc  = queryQpcTicks();
+            const StopEligibility elig = was_running
+                                             ? StopEligibility::PreStopConfirmed
+                                             : StopEligibility::PostStopConfirmed;
+            recordSlotLockFree(ShutdownReason::SignalInterrupt, sig_qpc, subtype, elig);
+            if (before_cas_hook) before_cas_hook(hook_ctx);
             bool expected = true;
             if (g_run.compare_exchange_strong(expected, false, std::memory_order_seq_cst)) {
                 (void)commitFirstStopTransition(sig_qpc);
@@ -472,6 +553,11 @@ public:
         }
         in_flight_callbacks_.fetch_sub(1, std::memory_order_release);
         return accepted;
+    }
+
+    // Production async-signal / Win32 console-handler stop path.
+    bool recordSignalAndStop(std::atomic<bool>& g_run, SignalSubtype subtype) noexcept {
+        return recordSignalAndStopWithHook(g_run, subtype, nullptr, nullptr);
     }
 
     // Atomically transition g_run (true -> false) from an active producer (e.g., HotkeyF9)
@@ -501,8 +587,9 @@ public:
         return first_stop_transition_qpc_.load(std::memory_order_acquire);
     }
 
-    // Earliest real QPC tick among stop reasons that lower g_run asynchronously/in-loop
-    // (SignalInterrupt, HotkeyF9), or -1 if none observed.
+    // Earliest real QPC tick among stop reasons that could have lowered g_run
+    // asynchronously/in-loop (SignalInterrupt, HotkeyF9, excluding PostStopConfirmed),
+    // or -1 if none observed.
     int64_t earliestGRunLoweringStopQpc() const noexcept {
         int64_t best = -1;
         const ShutdownReason candidates[2] = {
@@ -511,7 +598,7 @@ public:
         };
         for (ShutdownReason r : candidates) {
             const uint64_t packed = packed_slot_[static_cast<size_t>(r)].load(std::memory_order_acquire);
-            if (packed != kEmptyPacked) {
+            if (packed != kEmptyPacked && unpackEligibility(packed) != StopEligibility::PostStopConfirmed) {
                 const int64_t q = unpackQpc(packed);
                 if (best < 0 || q < best) best = q;
             }
@@ -532,7 +619,7 @@ public:
         return latest;
     }
 
-    // Ordinary thread-safe stop recorder (captureThread, aiThread wrapper, main thread).
+    // Ordinary thread-safe stop recorder (default CutoffEvaluated).
     void recordStop(ShutdownReason reason,
                     int64_t qpc_ticks = queryQpcTicks(),
                     SignalSubtype subtype = SignalSubtype::None) noexcept {
@@ -547,7 +634,7 @@ public:
             recordStop(reason, qpc_ticks);
             return;
         }
-        recordSlotLockFree(reason, qpc_ticks, SignalSubtype::None);
+        recordSlotLockFree(reason, qpc_ticks, SignalSubtype::None, StopEligibility::PreStopConfirmed);
         const int desired = static_cast<int>(reason);
         int cur = pre_ready_reason_.load(std::memory_order_acquire);
         for (;;) {
@@ -559,16 +646,17 @@ public:
     }
 
     // Record DurationElapsed at observed native timer expiry.
-    // Returns true iff no non-timer event is currently recorded at or before qpc_ticks.
+    // Returns true iff no non-timer event is currently eligible at or before qpc_ticks.
     bool tryLatchDurationElapsed(int64_t qpc_ticks = queryQpcTicks()) noexcept {
-        recordSlotLockFree(ShutdownReason::DurationElapsed, qpc_ticks, SignalSubtype::None);
+        recordSlotLockFree(ShutdownReason::DurationElapsed, qpc_ticks, SignalSubtype::None,
+                           StopEligibility::CutoffEvaluated);
         return !hasNonTimerAtOrBefore(qpc_ticks);
     }
 
     // Commit the single indivisible teardown cutoff boundary (g_run_false_qpc).
-    // Adjudication strictly compares every non-timer event's qpc_ticks against this cutoff:
-    //   qpc_ticks <= cutoff_qpc -> non-timer strictly outranks DurationElapsed
-    //   qpc_ticks >  cutoff_qpc -> late observation only; never replaces DurationElapsed
+    // Adjudication strictly evaluates every non-timer event against StopEligibility and cutoff_qpc:
+    //   PreStopConfirmed OR (CutoffEvaluated && qpc_ticks <= cutoff_qpc) -> outranks DurationElapsed
+    //   PostStopConfirmed OR (CutoffEvaluated && qpc_ticks > cutoff_qpc) -> late observation only
     void commitCutoff(int64_t g_run_false_qpc) noexcept {
         const int64_t safe_cutoff = g_run_false_qpc < 0 ? 0 : g_run_false_qpc;
         cutoff_qpc_.store(safe_cutoff, std::memory_order_release);
@@ -595,7 +683,12 @@ public:
     bool hasNonTimerAtOrBefore(int64_t cutoff_qpc) const noexcept {
         for (int i = 1; i < static_cast<int>(ShutdownReason::DurationElapsed); ++i) {
             const uint64_t packed = packed_slot_[size_t(i)].load(std::memory_order_acquire);
-            if (packed != kEmptyPacked && unpackQpc(packed) <= cutoff_qpc) return true;
+            if (packed == kEmptyPacked) continue;
+            const StopEligibility elig = unpackEligibility(packed);
+            if (elig == StopEligibility::PreStopConfirmed ||
+                (elig == StopEligibility::CutoffEvaluated && unpackQpc(packed) <= cutoff_qpc)) {
+                return true;
+            }
         }
         return false;
     }
@@ -625,12 +718,22 @@ public:
     }
 
 private:
-    void recordSlotLockFree(ShutdownReason reason, int64_t qpc_ticks, SignalSubtype subtype) noexcept {
+    struct InternalObservedEvent {
+        ShutdownReason  reason      = ShutdownReason::None;
+        int64_t         qpc_ticks   = 0;
+        StopEligibility eligibility = StopEligibility::CutoffEvaluated;
+    };
+
+    void recordSlotLockFree(ShutdownReason reason,
+                            int64_t qpc_ticks,
+                            SignalSubtype subtype,
+                            StopEligibility elig = StopEligibility::CutoffEvaluated) noexcept {
         const int idx = static_cast<int>(reason);
         if (idx <= 0 || idx >= static_cast<int>(ShutdownReason::Count)) return;
         const uint64_t candidate = packSlotValue(
             qpc_ticks,
-            (reason == ShutdownReason::SignalInterrupt) ? subtype : SignalSubtype::None);
+            (reason == ShutdownReason::SignalInterrupt) ? subtype : SignalSubtype::None,
+            elig);
         uint64_t cur = packed_slot_[size_t(idx)].load(std::memory_order_acquire);
         while (candidate < cur) {
             if (packed_slot_[size_t(idx)].compare_exchange_weak(
@@ -640,22 +743,37 @@ private:
         }
     }
 
-    static ShutdownReason pickEarliest(const std::vector<ObservedStopSignal>& obs,
+    static ShutdownReason pickEarliest(const std::vector<InternalObservedEvent>& obs,
                                        bool filter_cutoff,
                                        int64_t cutoff_qpc) noexcept {
-        ShutdownReason best = ShutdownReason::None;
-        int64_t best_qpc = 0;
-        for (const auto& ev : obs) {
-            if (ev.reason == ShutdownReason::None || ev.reason == ShutdownReason::DurationElapsed) continue;
-            if (filter_cutoff && ev.qpc_ticks > cutoff_qpc) continue;
-            if (best == ShutdownReason::None ||
-                ev.qpc_ticks < best_qpc ||
-                (ev.qpc_ticks == best_qpc && static_cast<int>(ev.reason) < static_cast<int>(best))) {
-                best     = ev.reason;
-                best_qpc = ev.qpc_ticks;
+        auto scan = [&](bool include_post_stop) noexcept -> ShutdownReason {
+            ShutdownReason best = ShutdownReason::None;
+            int64_t best_qpc = 0;
+            for (const auto& ev : obs) {
+                if (ev.reason == ShutdownReason::None || ev.reason == ShutdownReason::DurationElapsed) continue;
+                if (filter_cutoff) {
+                    const bool eligible =
+                        (ev.eligibility == StopEligibility::PreStopConfirmed) ||
+                        (ev.eligibility == StopEligibility::CutoffEvaluated && ev.qpc_ticks <= cutoff_qpc);
+                    if (!eligible) continue;
+                } else if (!include_post_stop && ev.eligibility == StopEligibility::PostStopConfirmed) {
+                    continue;
+                }
+                if (best == ShutdownReason::None ||
+                    ev.qpc_ticks < best_qpc ||
+                    (ev.qpc_ticks == best_qpc && static_cast<int>(ev.reason) < static_cast<int>(best))) {
+                    best     = ev.reason;
+                    best_qpc = ev.qpc_ticks;
+                }
             }
+            return best;
+        };
+
+        if (filter_cutoff) {
+            return scan(false);
         }
-        return best;
+        const ShutdownReason pre_or_cutoff = scan(false);
+        return (pre_or_cutoff != ShutdownReason::None) ? pre_or_cutoff : scan(true);
     }
 
     FinalShutdownSnapshot buildSnapshotFromQuiescentState(int64_t evidence_cutoff_qpc) const {
@@ -665,15 +783,18 @@ private:
         snap.has_cutoff          = cutoff_committed_.load(std::memory_order_acquire);
         snap.cutoff_qpc          = snap.has_cutoff ? cutoff_qpc_.load(std::memory_order_acquire) : 0;
 
-        bool          saw_duration = false;
-        SignalSubtype sig_subtype  = SignalSubtype::None;
+        bool                               saw_duration = false;
+        SignalSubtype                      sig_subtype  = SignalSubtype::None;
+        std::vector<InternalObservedEvent> internal_obs;
+        internal_obs.reserve(kReasonCount);
         for (int i = 1; i < static_cast<int>(ShutdownReason::Count); ++i) {
             const uint64_t packed = packed_slot_[size_t(i)].load(std::memory_order_acquire);
             if (packed == kEmptyPacked) continue;
-            ObservedStopSignal ev;
-            ev.reason    = static_cast<ShutdownReason>(i);
-            ev.qpc_ticks = unpackQpc(packed);
-            snap.observed_stop_signals.push_back(ev);
+            InternalObservedEvent ev;
+            ev.reason      = static_cast<ShutdownReason>(i);
+            ev.qpc_ticks   = unpackQpc(packed);
+            ev.eligibility = unpackEligibility(packed);
+            internal_obs.push_back(ev);
             if (ev.reason == ShutdownReason::SignalInterrupt) {
                 sig_subtype = unpackSubtype(packed);
             }
@@ -681,29 +802,35 @@ private:
                 saw_duration = true;
             }
         }
-        std::sort(snap.observed_stop_signals.begin(), snap.observed_stop_signals.end(),
-                  [](const ObservedStopSignal& a, const ObservedStopSignal& b) {
+        std::sort(internal_obs.begin(), internal_obs.end(),
+                  [](const InternalObservedEvent& a, const InternalObservedEvent& b) {
                       if (a.qpc_ticks != b.qpc_ticks) return a.qpc_ticks < b.qpc_ticks;
                       return static_cast<int>(a.reason) < static_cast<int>(b.reason);
                   });
+
+        snap.observed_stop_signals.reserve(internal_obs.size());
+        for (const auto& ev : internal_obs) {
+            snap.observed_stop_signals.push_back(ObservedStopSignal{ev.reason, ev.qpc_ticks});
+        }
 
         const auto pre_ready = static_cast<ShutdownReason>(pre_ready_reason_.load(std::memory_order_acquire));
         if (pre_ready == ShutdownReason::InitFailed || pre_ready == ShutdownReason::InterruptedBeforeReady) {
             snap.primary_reason = pre_ready;
         } else if (saw_duration) {
             // Deterministic boundary adjudication:
-            //  - If cutoff_qpc was committed, ONLY non-timer events with qpc_ticks <= cutoff_qpc
-            //    outrank DurationElapsed. Strictly-later events (qpc_ticks > cutoff_qpc) remain
-            //    logged in observed_stop_signals[] without replacing DurationElapsed.
-            //  - If no cutoff was committed, any non-timer event outranks DurationElapsed.
-            const ShutdownReason rival = pickEarliest(snap.observed_stop_signals, snap.has_cutoff, snap.cutoff_qpc);
+            //  - If cutoff_qpc was committed, ONLY non-timer events that are PreStopConfirmed
+            //    or (CutoffEvaluated && qpc_ticks <= cutoff_qpc) outrank DurationElapsed.
+            //    PostStopConfirmed events (and CutoffEvaluated events with qpc_ticks > cutoff_qpc)
+            //    remain logged in observed_stop_signals[] without replacing DurationElapsed.
+            //  - If no cutoff was committed, any pre/cutoff non-timer event outranks DurationElapsed.
+            const ShutdownReason rival = pickEarliest(internal_obs, snap.has_cutoff, snap.cutoff_qpc);
             snap.primary_reason = (rival != ShutdownReason::None) ? rival : ShutdownReason::DurationElapsed;
         } else {
-            snap.primary_reason = pickEarliest(snap.observed_stop_signals, false, 0);
+            snap.primary_reason = pickEarliest(internal_obs, false, 0);
         }
 
         // Extracted from the exact same 64-bit packed word as SignalInterrupt's qpc_ticks,
-        // guaranteeing coherent (reason, qpc_ticks, signal_subtype) identity.
+        // guaranteeing coherent (elig, reason, qpc_ticks, signal_subtype) identity.
         snap.signal_subtype = sig_subtype;
         return snap;
     }
@@ -816,7 +943,8 @@ inline void commitTeardownBoundary(ShutdownTracker& tracker, const TeardownBound
         tracker.recordStop(ShutdownReason::FrameFormatChanged, cutoff);
     }
     if (in.win32_tray_exited) {
-        tracker.recordStop(ShutdownReason::TrayExit, cutoff);
+        tracker.recordStopWithEligibility(
+            ShutdownReason::TrayExit, cutoff, SignalSubtype::None, StopEligibility::PreStopConfirmed);
     }
     // Only attribute ai_done at cutoff when observed BEFORE teardown initiation.
     // A post-CAS ai_done produced by ordinary teardown (ai_done=true with
@@ -1257,9 +1385,10 @@ public:
         t_start_qpc_    = qpcTicksForSteady(t_start, steady_exact_10mhz_);
         // Ensure strict ticks[0] < t_start_qpc if START anchor was emitted on the same tick.
         if (!anchors_.empty() && anchors_[0].kind == "start" && t_start_qpc_ <= anchors_[0].qpc_ticks) {
-            while (queryQpcTicks() <= anchors_[0].qpc_ticks) {}
-            t_start_steady_ = Clock::now();
-            t_start_qpc_    = qpcTicksForSteady(t_start_steady_, steady_exact_10mhz_);
+            if (advancePastQpcTickBounded(anchors_[0].qpc_ticks)) {
+                t_start_steady_ = Clock::now();
+                t_start_qpc_    = qpcTicksForSteady(t_start_steady_, steady_exact_10mhz_);
+            }
         }
         t_start_rel_s_ = p_t0_valid_ ? qpcDeltaSeconds(t_start_qpc_ - p_t0_qpc_, qpc_freq_hz_) : 0.0;
     }
@@ -1271,8 +1400,9 @@ public:
         timer_stop_valid_ = true;
         timer_stop_qpc_   = qpcTicksForSteady(t_stop, steady_exact_10mhz_);
         if (!anchors_.empty() && anchors_.back().kind == "mid" && timer_stop_qpc_ <= anchors_.back().qpc_ticks) {
-            while (queryQpcTicks() <= anchors_.back().qpc_ticks) {}
-            timer_stop_qpc_ = qpcTicksForSteady(Clock::now(), steady_exact_10mhz_);
+            if (advancePastQpcTickBounded(anchors_.back().qpc_ticks)) {
+                timer_stop_qpc_ = qpcTicksForSteady(Clock::now(), steady_exact_10mhz_);
+            }
         }
         if (t_start_valid_ && timer_stop_qpc_ < t_start_qpc_) {
             timer_stop_qpc_ = t_start_qpc_;
@@ -1300,10 +1430,10 @@ public:
     // Main-thread ONLY: capture independent raw QPC + steady_clock pair, append to anchors[],
     // and emit one flushed single-line stdout anchor.
     TimingAnchor emitAnchor(const char* kind, uint64_t captured, uint64_t submitted, bool print_stdout = true) {
-        // For "end", ensure strict drain_complete_qpc < end.qpc_ticks (<= 100 ns spin if tied on same tick).
+        // For "end", ensure strict drain_complete_qpc < end.qpc_ticks (bounded <= 100 ns advance if tied).
         if (kind && std::string(kind) == "end" && queue_drain_complete_) {
             const int64_t floor_qpc = std::max(drain_complete_qpc_, os_stop_qpc_);
-            while (queryQpcTicks() <= floor_qpc) {}
+            (void)advancePastQpcTickBounded(floor_qpc);
         }
 
         const ClockSample s = samplePairedClock();
@@ -1732,26 +1862,67 @@ private:
 //  Production integration seam helpers (invoked directly by main.cpp and
 //  exercised with deterministic barriers in timing_witness_tests).
 //
-//  1. notifyAiThreadCompletion(): runs strictly outside unchanged aiBody().
+//  1. notifyCaptureFault(): invoked by captureThread on SourceLost /
+//     FrameFormatChanged without lowering g_run (preserving base queue-drain
+//     behavior). Checks g_run (seq_cst) before sampling QPC; when g_run == true,
+//     publishes with StopEligibility::PreStopConfirmed BEFORE setting fault_flag
+//     (release). Because th_cap.join() precedes sealShutdownSnapshot(), any
+//     capture fault observed while g_run == true deterministically outranks
+//     DurationElapsed (fixes B4A_1 and B4A_2), while post-CAS observations return
+//     false without setting fault_flag or polluting DurationElapsed.
+//  2. resolveActiveExitCode(): derives the witness-enabled active exit code
+//     coherently from the immutable FinalShutdownSnapshot + recording_incomplete
+//     so (shutdown_reason, process_exit_code) always satisfies Contract v1.1
+//     EXIT compatibility (never emitting duration_elapsed with exit_code=3).
+//  3. notifyAiThreadCompletion(): runs strictly outside unchanged aiBody().
 //     Samples its real QPC timestamp BEFORE checking !teardown_initiated && g_run
-//     (seq_cst), then publishes SourceLost / FrameFormatChanged / AiDone BEFORE
-//     setting ai_done = true (release). Therefore:
-//       - If main has already initiated teardown or another path lowered g_run,
-//         no spurious AiDone is published (fixes B1a / adverse Case 1).
-//       - If the worker observes !teardown_initiated && g_run == true, its
-//         already-sampled qpc strictly precedes main's post-teardown_initiated
-//         cutoff_qpc even if the worker is preempted before recordStop()
-//         (fixes B1b / adverse Case 2).
-//  2. executeMainTeardownSeam(): runs at main loop exit on all active paths.
+//     (seq_cst), then publishes SourceLost / FrameFormatChanged / AiDone with
+//     StopEligibility::PreStopConfirmed BEFORE setting ai_done = true (release)
+//     (fixes B1a / B1b).
+//  4. executeMainTeardownSeam(): runs at main loop exit on all active paths.
 //     - Never synthesizes AiDone from split reads of g_run and ai_done (B1a).
 //     - Establishes a single pre-CAS QPC boundary strictly before lowering g_run
-//       and advances 1 tick (100 ns) before the CAS so any post-CAS callback
-//       observing !g_run samples strictly > cutoff_qpc (fixes B4A / adverse Case 3).
+//       and advances 1 tick via advancePastQpcTickBounded() (bounded termination
+//       guarantee before os->stop()) so any post-CAS callback observing !g_run
+//       samples strictly > cutoff_qpc (fixes B4A_4 without any retry loop).
 //     - When main's CAS fails (g_run was already lowered by a signal handler or
 //       HotkeyF9), preserves the actual first g_run true->false transition tick
-//       rather than inventing a later timestamp (fixes B4B / adverse Case 4 &
-//       boundary.cpp). Zero artificial clamping.
+//       rather than inventing a later timestamp (fixes B4B). Zero clamping.
 // ============================================================================
+inline bool notifyCaptureFault(
+    TimingWitness* witness,
+    const std::atomic<bool>& g_run,
+    ShutdownReason reason,
+    std::atomic<bool>& fault_flag,
+    int64_t override_qpc = -1) noexcept
+{
+    if (!g_run.load(std::memory_order_seq_cst)) {
+        return false; // Pipeline already stopping; preserve baseline live-source teardown guard
+    }
+    const int64_t fault_qpc = (override_qpc >= 0) ? override_qpc : queryQpcTicks();
+    if (witness) {
+        witness->shutdown().recordStopWithEligibility(
+            reason, fault_qpc, SignalSubtype::None, StopEligibility::PreStopConfirmed);
+    }
+    fault_flag.store(true, std::memory_order_release);
+    return true;
+}
+
+inline int resolveActiveExitCode(const FinalShutdownSnapshot& snap, bool recording_incomplete) noexcept {
+    switch (snap.primary_reason) {
+        case ShutdownReason::SourceLost:
+            return 3;
+        case ShutdownReason::FrameFormatChanged:
+            return 0;
+        case ShutdownReason::InterruptedBeforeReady:
+            return 130;
+        case ShutdownReason::InitFailed:
+            return recording_incomplete ? 4 : 1;
+        default:
+            return recording_incomplete ? 4 : 0;
+    }
+}
+
 inline void notifyAiThreadCompletion(
     TimingWitness* witness,
     const std::atomic<bool>& ai_ready,
@@ -1772,11 +1943,14 @@ inline void notifyAiThreadCompletion(
                 after_observed_before_publish_hook(hook_ctx);
             }
             if (source_lost.load(std::memory_order_acquire)) {
-                witness->shutdown().recordStop(ShutdownReason::SourceLost, qpc);
+                witness->shutdown().recordStopWithEligibility(
+                    ShutdownReason::SourceLost, qpc, SignalSubtype::None, StopEligibility::PreStopConfirmed);
             } else if (frame_format_changed.load(std::memory_order_acquire)) {
-                witness->shutdown().recordStop(ShutdownReason::FrameFormatChanged, qpc);
+                witness->shutdown().recordStopWithEligibility(
+                    ShutdownReason::FrameFormatChanged, qpc, SignalSubtype::None, StopEligibility::PreStopConfirmed);
             } else {
-                witness->shutdown().recordStop(ShutdownReason::AiDone, qpc);
+                witness->shutdown().recordStopWithEligibility(
+                    ShutdownReason::AiDone, qpc, SignalSubtype::None, StopEligibility::PreStopConfirmed);
             }
         }
     }
@@ -1807,7 +1981,9 @@ inline MainTeardownResult executeMainTeardownSeam(
     void (*after_g_run_false_hook)(void*) = nullptr,
     void* after_hook_ctx = nullptr,
     void (*after_cas_before_commit_hook)(void*) = nullptr,
-    void* after_cas_hook_ctx = nullptr) noexcept
+    void* after_cas_hook_ctx = nullptr,
+    void (*before_cas_hook)(void*) = nullptr,
+    void* before_cas_hook_ctx = nullptr) noexcept
 {
     // 1. Sample deterministic non-AI pre-teardown flags.
     //    Independent AiDone is published authoritatively by notifyAiThreadCompletion()
@@ -1832,16 +2008,17 @@ inline MainTeardownResult executeMainTeardownSeam(
 
     // 4. Single observable stop-transition boundary (B4A):
     //    Sample pre_cas_qpc strictly after timer_stop and teardown_initiated, then
-    //    advance past that single 100 ns tick before executing the g_run CAS.
-    //    Any post-CAS callback observing g_run == false will query QPC strictly >
-    //    pre_cas_qpc even if main is preempted immediately after the CAS.
-    int64_t pre_cas_qpc = queryQpcTicks();
-    while (queryQpcTicks() <= pre_cas_qpc) {}
-    for (int retry = 0; retry < 2; ++retry) {
-        const int64_t latest_nt = witness.shutdown().latestNonTimerQpc();
-        if (latest_nt <= pre_cas_qpc) break;
-        pre_cas_qpc = queryQpcTicks();
-        while (queryQpcTicks() <= pre_cas_qpc) {}
+    //    advance past that single 100 ns tick via a bounded wait before executing the
+    //    g_run CAS (guarantees finite termination before os->stop()). Any post-CAS
+    //    callback observing g_run == false queries QPC strictly > pre_cas_qpc (B4A_4),
+    //    while any producer observing g_run == true before this CAS publishes
+    //    StopEligibility::PreStopConfirmed and deterministically beats DurationElapsed
+    //    (B4A_1, B4A_2, B4A_3) with zero retry loops and zero timestamp clamping.
+    const int64_t pre_cas_qpc = queryQpcTicks();
+    (void)advancePastQpcTickBounded(pre_cas_qpc);
+
+    if (before_cas_hook) {
+        before_cas_hook(before_cas_hook_ctx);
     }
 
     // 5. Atomic g_run transition (true -> false).

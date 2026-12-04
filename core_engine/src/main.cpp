@@ -322,9 +322,8 @@ void captureThread(cv::VideoCapture& cap, Pipeline& P, bool paced, double fps) {
 
     while (g_run.load(std::memory_order_relaxed)) {
         if (!cap.read(frame) || frame.empty()) {               // end of the video file, or the camera is gone
-            if (!paced && g_run.load()) {
-                if (P.timing_witness) P.timing_witness->shutdown().recordStop(core::ShutdownReason::SourceLost);
-                P.source_lost.store(true, std::memory_order_release);
+            if (!paced && core::notifyCaptureFault(
+                              P.timing_witness, g_run, core::ShutdownReason::SourceLost, P.source_lost)) {
                 std::fprintf(stderr, "[capture] the camera stopped delivering frames (unplugged, taken by another "
                                      "program, or the PC went to sleep). Shutting down cleanly.\n");
             }
@@ -332,9 +331,10 @@ void captureThread(cv::VideoCapture& cap, Pipeline& P, bool paced, double fps) {
         }
         const auto t_cap = Clock::now();
         if (frame.size() != P.pool.size() || frame.type() != CV_8UC3) {
-            if (P.timing_witness) P.timing_witness->shutdown().recordStop(core::ShutdownReason::FrameFormatChanged);
-            P.frame_format_changed.store(true, std::memory_order_release);
-            std::fprintf(stderr, "[capture] frame size/type changed - stopping\n");
+            if (core::notifyCaptureFault(
+                    P.timing_witness, g_run, core::ShutdownReason::FrameFormatChanged, P.frame_format_changed)) {
+                std::fprintf(stderr, "[capture] frame size/type changed - stopping\n");
+            }
             break;
         }
         const uint64_t read_ordinal = P.stats.captured.fetch_add(1, std::memory_order_relaxed);
@@ -1441,7 +1441,9 @@ int main(int argc, char** argv) {
         if (f9 && !f9_prev) {
             if (witness.enabled()) {
                 const int64_t f9_qpc = witness.recordTimerStop(Clock::now());
-                witness.shutdown().recordStop(core::ShutdownReason::HotkeyF9, f9_qpc);
+                witness.shutdown().recordStopWithEligibility(
+                    core::ShutdownReason::HotkeyF9, f9_qpc, core::SignalSubtype::None,
+                    core::StopEligibility::PreStopConfirmed);
                 (void)witness.shutdown().transitionGRunFalseFromProducer(g_run, f9_qpc);
             } else {
                 g_run.store(false, std::memory_order_release);
@@ -1450,7 +1452,11 @@ int main(int argc, char** argv) {
         f9_prev = f9;
 #endif
         if (cfg.os == "win32" && os->exited()) {
-            if (witness.enabled()) witness.shutdown().recordStop(core::ShutdownReason::TrayExit);
+            if (witness.enabled()) {
+                witness.shutdown().recordStopWithEligibility(
+                    core::ShutdownReason::TrayExit, core::queryQpcTicks(), core::SignalSubtype::None,
+                    core::StopEligibility::PreStopConfirmed);
+            }
             break;                                                         // Exit chosen in the tray menu
         }
 
@@ -1546,7 +1552,9 @@ int main(int argc, char** argv) {
         else std::printf("DSP trace saved: %s\n", saved.trace_path.string().c_str());
     }
 #endif
-    int exit_code = P.source_lost.load() ? 3 : (recording_incomplete ? 4 : 0);
+    int exit_code = witness.enabled()
+                        ? core::resolveActiveExitCode(witness.sealedSnapshot(), recording_incomplete)
+                        : (P.source_lost.load() ? 3 : (recording_incomplete ? 4 : 0));
     if (witness.enabled()) {
         core::WitnessCountsSnapshot wc;
         wc.captured  = s.captured.load();

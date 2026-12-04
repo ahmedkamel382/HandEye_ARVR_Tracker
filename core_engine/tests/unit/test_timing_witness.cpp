@@ -1740,6 +1740,403 @@ void testRev4AdverseB1B4AB4BRegressions() {
     }
 }
 
+// ============================================================================
+//  Rev 5 deterministic barrier regressions for PR #17 Rev 4 review blockers
+//  and Engineer 5 bounded-wait robustness observation:
+//   - B4A_1: Pre-CAS SourceLost via notifyCaptureFault() while g_run == true
+//     deterministically beats DurationElapsed with exit_code == 3; post-CAS
+//     SourceLost (g_run == false) returns false without setting lost or
+//     displacing DurationElapsed (exit_code == 0).
+//   - B4A_2: Pre-CAS FrameFormatChanged via notifyCaptureFault() while
+//     g_run == true deterministically beats DurationElapsed (exit_code == 0);
+//     post-CAS FrameFormatChanged returns false cleanly.
+//   - B4A_3: recordSignalAndStop() observing g_run == true and paused before
+//     its own g_run.CAS publishes PreStopConfirmed and beats DurationElapsed
+//     even if main wins g_run.CAS with pre_cas_qpc < sig_qpc.
+//   - B4A_4: Post-CAS recordSignalAndStop() observes g_run == false, tags
+//     PostStopConfirmed with sig_qpc > cutoff_qpc, and preserves DurationElapsed.
+//   - Exit-code coherence across all ShutdownReason values (including earlier
+//     SignalInterrupt beating concurrent SourceLost).
+//   - 64-bit StopEligibility pack/unpack round-trip & bounded QPC wait
+//     termination on failing/frozen clocks (never hangs before os->stop()).
+// ============================================================================
+void testRev5PreCasB4AAndExitCodeCoherence() {
+    auto findReasonQpc = [](const core::FinalShutdownSnapshot& snap, core::ShutdownReason r, int64_t& out) -> bool {
+        for (const auto& ev : snap.observed_stop_signals) {
+            if (ev.reason == r) {
+                out = ev.qpc_ticks;
+                return true;
+            }
+        }
+        return false;
+    };
+
+    // 1. B4A_1 Pre-CAS SourceLost (notifyCaptureFault runs after pre_cas_qpc while g_run == true)
+    //    AND Post-CAS SourceLost (notifyCaptureFault runs after g_run.CAS while g_run == false).
+    {
+        const auto dir = makeTempDir("rev5_b4a1_precas_sourcelost");
+        core::TimingWitness w;
+        std::string err;
+        CHECK(w.prepare((dir / "w.json").string(), err));
+        w.recordPipelineEpoch(core::Clock::now());
+        w.recordTimerStart(core::Clock::now());
+        w.shutdown().recordStop(core::ShutdownReason::DurationElapsed, w.recordTimerStop(core::Clock::now()));
+
+        std::atomic<bool> run{true}, tearing{false}, done{false}, lost{false}, fmt{false};
+        std::atomic<int> stage{0};
+        bool capture_reported = false;
+
+        std::thread cap_thread([&] {
+            while (stage.load(std::memory_order_acquire) != 1) std::this_thread::yield();
+            CHECK(run.load(std::memory_order_seq_cst));
+            capture_reported = core::notifyCaptureFault(&w, run, core::ShutdownReason::SourceLost, lost);
+            stage.store(2, std::memory_order_release);
+        });
+
+        auto pause_before_cas = [](void* p) {
+            auto* st = static_cast<std::atomic<int>*>(p);
+            st->store(1, std::memory_order_release);
+            while (st->load(std::memory_order_acquire) != 2) std::this_thread::yield();
+        };
+
+        core::MainTeardownContext ctx{run, tearing, lost, fmt, done, false, false};
+        const auto res = core::executeMainTeardownSeam(
+            w, ctx, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, pause_before_cas, &stage);
+        cap_thread.join();
+
+        const auto snap = w.sealShutdownSnapshot();
+        CHECK(capture_reported);
+        CHECK(lost.load(std::memory_order_acquire));
+        CHECK(res.main_lowered_run);
+        CHECK(snap.primary_reason == core::ShutdownReason::SourceLost);
+        int64_t sl_qpc = -1;
+        CHECK(findReasonQpc(snap, core::ShutdownReason::SourceLost, sl_qpc));
+        CHECK(sl_qpc > res.cutoff_qpc); // Proves PreStopConfirmed beat pre_cas_qpc without backdating!
+        CHECK(core::resolveActiveExitCode(snap, false) == 3);
+        CHECK(core::resolveActiveExitCode(snap, true) == 3);
+
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
+    {
+        const auto dir = makeTempDir("rev5_b4a1_postcas_sourcelost");
+        core::TimingWitness w;
+        std::string err;
+        CHECK(w.prepare((dir / "w.json").string(), err));
+        w.recordPipelineEpoch(core::Clock::now());
+        w.recordTimerStart(core::Clock::now());
+        w.shutdown().recordStop(core::ShutdownReason::DurationElapsed, w.recordTimerStop(core::Clock::now()));
+
+        std::atomic<bool> run{true}, tearing{false}, done{false}, lost{false}, fmt{false};
+        struct PostCapCtx {
+            core::TimingWitness* w;
+            std::atomic<bool>*   run;
+            std::atomic<bool>*   lost;
+            bool                 reported;
+        } pctx{&w, &run, &lost, true};
+
+        auto after_cas = [](void* p) {
+            auto* c = static_cast<PostCapCtx*>(p);
+            c->reported = core::notifyCaptureFault(c->w, *c->run, core::ShutdownReason::SourceLost, *c->lost);
+        };
+
+        core::MainTeardownContext ctx{run, tearing, lost, fmt, done, false, false};
+        const auto res = core::executeMainTeardownSeam(
+            w, ctx, nullptr, nullptr, nullptr, nullptr, after_cas, &pctx);
+        const auto snap = w.sealShutdownSnapshot();
+        CHECK(res.main_lowered_run);
+        CHECK(!pctx.reported);
+        CHECK(!lost.load(std::memory_order_acquire));
+        CHECK(snap.primary_reason == core::ShutdownReason::DurationElapsed);
+        int64_t sl_qpc = -1;
+        CHECK(!findReasonQpc(snap, core::ShutdownReason::SourceLost, sl_qpc));
+        CHECK(core::resolveActiveExitCode(snap, false) == 0);
+
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
+
+    // 2. B4A_2 Pre-CAS & Post-CAS FrameFormatChanged via notifyCaptureFault().
+    {
+        const auto dir = makeTempDir("rev5_b4a2_precas_fmt");
+        core::TimingWitness w;
+        std::string err;
+        CHECK(w.prepare((dir / "w.json").string(), err));
+        w.recordPipelineEpoch(core::Clock::now());
+        w.recordTimerStart(core::Clock::now());
+        w.shutdown().recordStop(core::ShutdownReason::DurationElapsed, w.recordTimerStop(core::Clock::now()));
+
+        std::atomic<bool> run{true}, tearing{false}, done{false}, lost{false}, fmt{false};
+        std::atomic<int> stage{0};
+        bool capture_reported = false;
+
+        std::thread cap_thread([&] {
+            while (stage.load(std::memory_order_acquire) != 1) std::this_thread::yield();
+            CHECK(run.load(std::memory_order_seq_cst));
+            capture_reported = core::notifyCaptureFault(&w, run, core::ShutdownReason::FrameFormatChanged, fmt);
+            stage.store(2, std::memory_order_release);
+        });
+
+        auto pause_before_cas = [](void* p) {
+            auto* st = static_cast<std::atomic<int>*>(p);
+            st->store(1, std::memory_order_release);
+            while (st->load(std::memory_order_acquire) != 2) std::this_thread::yield();
+        };
+
+        core::MainTeardownContext ctx{run, tearing, lost, fmt, done, false, false};
+        const auto res = core::executeMainTeardownSeam(
+            w, ctx, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, pause_before_cas, &stage);
+        cap_thread.join();
+
+        const auto snap = w.sealShutdownSnapshot();
+        CHECK(capture_reported);
+        CHECK(fmt.load(std::memory_order_acquire));
+        CHECK(res.main_lowered_run);
+        CHECK(snap.primary_reason == core::ShutdownReason::FrameFormatChanged);
+        int64_t ff_qpc = -1;
+        CHECK(findReasonQpc(snap, core::ShutdownReason::FrameFormatChanged, ff_qpc));
+        CHECK(ff_qpc > res.cutoff_qpc);
+        CHECK(core::resolveActiveExitCode(snap, false) == 0);
+        CHECK(core::resolveActiveExitCode(snap, true) == 0);
+
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
+    {
+        const auto dir = makeTempDir("rev5_b4a2_postcas_fmt");
+        core::TimingWitness w;
+        std::string err;
+        CHECK(w.prepare((dir / "w.json").string(), err));
+        w.recordPipelineEpoch(core::Clock::now());
+        w.recordTimerStart(core::Clock::now());
+        w.shutdown().recordStop(core::ShutdownReason::DurationElapsed, w.recordTimerStop(core::Clock::now()));
+
+        std::atomic<bool> run{true}, tearing{false}, done{false}, lost{false}, fmt{false};
+        struct PostFmtCtx {
+            core::TimingWitness* w;
+            std::atomic<bool>*   run;
+            std::atomic<bool>*   fmt;
+            bool                 reported;
+        } pctx{&w, &run, &fmt, true};
+
+        auto after_cas = [](void* p) {
+            auto* c = static_cast<PostFmtCtx*>(p);
+            c->reported = core::notifyCaptureFault(c->w, *c->run, core::ShutdownReason::FrameFormatChanged, *c->fmt);
+        };
+
+        core::MainTeardownContext ctx{run, tearing, lost, fmt, done, false, false};
+        const auto res = core::executeMainTeardownSeam(
+            w, ctx, nullptr, nullptr, nullptr, nullptr, after_cas, &pctx);
+        const auto snap = w.sealShutdownSnapshot();
+        CHECK(res.main_lowered_run);
+        CHECK(!pctx.reported);
+        CHECK(!fmt.load(std::memory_order_acquire));
+        CHECK(snap.primary_reason == core::ShutdownReason::DurationElapsed);
+        CHECK(core::resolveActiveExitCode(snap, false) == 0);
+
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
+
+    // 3. B4A_3 Pre-CAS SignalInterrupt: recordSignalAndStop observes g_run == true, publishes
+    //    PreStopConfirmed, and pauses before its own g_run.CAS while main wins g_run.CAS.
+    {
+        const auto dir = makeTempDir("rev5_b4a3_precas_signal");
+        core::TimingWitness w;
+        std::string err;
+        CHECK(w.prepare((dir / "w.json").string(), err));
+        w.recordPipelineEpoch(core::Clock::now());
+        w.recordTimerStart(core::Clock::now());
+        w.shutdown().recordStop(core::ShutdownReason::DurationElapsed, w.recordTimerStop(core::Clock::now()));
+
+        std::atomic<bool> run{true}, tearing{false}, done{false}, lost{false}, fmt{false};
+        std::atomic<int> main_stage{0};
+        std::atomic<int> sig_stage{0};
+
+        auto sig_pause_before_cas = [](void* p) {
+            auto* st = static_cast<std::atomic<int>*>(p);
+            st->store(1, std::memory_order_release);
+            while (st->load(std::memory_order_acquire) != 2) std::this_thread::yield();
+        };
+
+        std::thread sig_thread([&] {
+            while (main_stage.load(std::memory_order_acquire) != 1) std::this_thread::yield();
+            CHECK(run.load(std::memory_order_seq_cst));
+            CHECK(w.shutdown().recordSignalAndStopWithHook(
+                run, core::SignalSubtype::CtrlBreak, sig_pause_before_cas, &sig_stage));
+        });
+
+        struct MainSyncCtx {
+            std::atomic<int>* main_stage;
+            std::atomic<int>* sig_stage;
+        } mctx{&main_stage, &sig_stage};
+
+        auto main_pause_before_cas = [](void* p) {
+            auto* c = static_cast<MainSyncCtx*>(p);
+            c->main_stage->store(1, std::memory_order_release);
+            while (c->sig_stage->load(std::memory_order_acquire) != 1) std::this_thread::yield();
+        };
+
+        core::MainTeardownContext ctx{run, tearing, lost, fmt, done, false, false};
+        const auto res = core::executeMainTeardownSeam(
+            w, ctx, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, main_pause_before_cas, &mctx);
+        sig_stage.store(2, std::memory_order_release);
+        sig_thread.join();
+
+        const auto snap = w.sealShutdownSnapshot();
+        CHECK(res.main_lowered_run);
+        CHECK(snap.primary_reason == core::ShutdownReason::SignalInterrupt);
+        CHECK(snap.signal_subtype == core::SignalSubtype::CtrlBreak);
+        int64_t sig_qpc = -1;
+        CHECK(findReasonQpc(snap, core::ShutdownReason::SignalInterrupt, sig_qpc));
+        CHECK(sig_qpc > res.cutoff_qpc);
+        CHECK(core::resolveActiveExitCode(snap, false) == 0);
+        CHECK(core::resolveActiveExitCode(snap, true) == 4);
+
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
+
+    // 4. B4A_4 Post-CAS SignalInterrupt: arrives strictly AFTER main's g_run.CAS ->
+    //    PostStopConfirmed, sig_qpc > cutoff_qpc, DurationElapsed remains primary, exit_code == 0.
+    {
+        const auto dir = makeTempDir("rev5_b4a4_postcas_signal");
+        core::TimingWitness w;
+        std::string err;
+        CHECK(w.prepare((dir / "w.json").string(), err));
+        w.recordPipelineEpoch(core::Clock::now());
+        w.recordTimerStart(core::Clock::now());
+        w.shutdown().recordStop(core::ShutdownReason::DurationElapsed, w.recordTimerStop(core::Clock::now()));
+
+        std::atomic<bool> run{true}, tearing{false}, done{false}, lost{false}, fmt{false};
+        struct PostSigCtx {
+            core::TimingWitness* w;
+            std::atomic<bool>*   run;
+        } psctx{&w, &run};
+
+        auto after_cas = [](void* p) {
+            auto* c = static_cast<PostSigCtx*>(p);
+            CHECK(c->w->shutdown().recordSignalAndStop(*c->run, core::SignalSubtype::CtrlBreak));
+        };
+
+        core::MainTeardownContext ctx{run, tearing, lost, fmt, done, false, false};
+        const auto res = core::executeMainTeardownSeam(
+            w, ctx, nullptr, nullptr, nullptr, nullptr, after_cas, &psctx);
+        const auto snap = w.sealShutdownSnapshot();
+        CHECK(res.main_lowered_run);
+        CHECK(snap.primary_reason == core::ShutdownReason::DurationElapsed);
+        CHECK(snap.signal_subtype == core::SignalSubtype::CtrlBreak);
+        int64_t sig_qpc = -1;
+        CHECK(findReasonQpc(snap, core::ShutdownReason::SignalInterrupt, sig_qpc));
+        CHECK(sig_qpc > res.cutoff_qpc);
+        CHECK(core::resolveActiveExitCode(snap, false) == 0);
+
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
+
+    // 5. Exit-code coherence across all ShutdownReason values + concurrent SignalInterrupt vs SourceLost.
+    {
+        core::ShutdownTracker tr(true);
+        tr.recordStopWithEligibility(core::ShutdownReason::SignalInterrupt, 1000,
+                                     core::SignalSubtype::CtrlC, core::StopEligibility::PreStopConfirmed);
+        tr.recordStopWithEligibility(core::ShutdownReason::SourceLost, 2000,
+                                     core::SignalSubtype::None, core::StopEligibility::PreStopConfirmed);
+        tr.commitCutoff(1500);
+        const auto snap = tr.sealAndSnapshot(3000);
+        CHECK(snap.primary_reason == core::ShutdownReason::SignalInterrupt);
+        CHECK(snap.signal_subtype == core::SignalSubtype::CtrlC);
+        // Must NOT emit exit_code=3 for signal_interrupt even if source_lost also occurred!
+        CHECK(core::resolveActiveExitCode(snap, false) == 0);
+        CHECK(core::resolveActiveExitCode(snap, true) == 4);
+
+        // Check every ShutdownReason against Contract v1.1 EXIT table.
+        core::FinalShutdownSnapshot s;
+        s.primary_reason = core::ShutdownReason::DurationElapsed;
+        CHECK(core::resolveActiveExitCode(s, false) == 0 && core::resolveActiveExitCode(s, true) == 4);
+        s.primary_reason = core::ShutdownReason::SourceLost;
+        CHECK(core::resolveActiveExitCode(s, false) == 3 && core::resolveActiveExitCode(s, true) == 3);
+        s.primary_reason = core::ShutdownReason::FrameFormatChanged;
+        CHECK(core::resolveActiveExitCode(s, false) == 0 && core::resolveActiveExitCode(s, true) == 0);
+        s.primary_reason = core::ShutdownReason::HotkeyF9;
+        CHECK(core::resolveActiveExitCode(s, false) == 0 && core::resolveActiveExitCode(s, true) == 4);
+        s.primary_reason = core::ShutdownReason::TrayExit;
+        CHECK(core::resolveActiveExitCode(s, false) == 0 && core::resolveActiveExitCode(s, true) == 4);
+        s.primary_reason = core::ShutdownReason::PreviewQuit;
+        CHECK(core::resolveActiveExitCode(s, false) == 0 && core::resolveActiveExitCode(s, true) == 4);
+        s.primary_reason = core::ShutdownReason::AiDone;
+        CHECK(core::resolveActiveExitCode(s, false) == 0 && core::resolveActiveExitCode(s, true) == 4);
+        s.primary_reason = core::ShutdownReason::InterruptedBeforeReady;
+        CHECK(core::resolveActiveExitCode(s, false) == 130 && core::resolveActiveExitCode(s, true) == 130);
+        s.primary_reason = core::ShutdownReason::InitFailed;
+        CHECK(core::resolveActiveExitCode(s, false) == 1 && core::resolveActiveExitCode(s, true) == 4);
+    }
+
+    // 6. 64-bit StopEligibility packing round-trip + domination + equal-boundary preservation.
+    {
+        const uint64_t p_pre  = core::ShutdownTracker::packSlotValue(
+            static_cast<int64_t>(core::ShutdownTracker::kMaxPackedQpc),
+            core::SignalSubtype::CtrlBreak, core::StopEligibility::PreStopConfirmed);
+        const uint64_t p_cut  = core::ShutdownTracker::packSlotValue(
+            100, core::SignalSubtype::SigInt, core::StopEligibility::CutoffEvaluated);
+        const uint64_t p_post = core::ShutdownTracker::packSlotValue(
+            10, core::SignalSubtype::SigInt, core::StopEligibility::PostStopConfirmed);
+        CHECK(p_pre < p_cut && p_cut < p_post && p_post < core::ShutdownTracker::kEmptyPacked);
+        CHECK(core::ShutdownTracker::unpackEligibility(p_pre) == core::StopEligibility::PreStopConfirmed);
+        CHECK(core::ShutdownTracker::unpackQpc(p_pre) ==
+              static_cast<int64_t>(core::ShutdownTracker::kMaxPackedQpc));
+        CHECK(core::ShutdownTracker::unpackSubtype(p_pre) == core::SignalSubtype::CtrlBreak);
+        CHECK(core::ShutdownTracker::unpackEligibility(p_post) == core::StopEligibility::PostStopConfirmed);
+        CHECK(core::ShutdownTracker::unpackQpc(p_post) == 10);
+
+        // Equal-boundary (tick == cutoff) and earlier (tick < cutoff) CutoffEvaluated events still win.
+        core::ShutdownTracker eq_tr(true);
+        eq_tr.recordStop(core::ShutdownReason::DurationElapsed, 500);
+        eq_tr.recordStop(core::ShutdownReason::SignalInterrupt, 600, core::SignalSubtype::SigTerm);
+        eq_tr.commitCutoff(600);
+        const auto eq_snap = eq_tr.sealAndSnapshot(700);
+        CHECK(eq_snap.primary_reason == core::ShutdownReason::SignalInterrupt);
+        CHECK(eq_snap.signal_subtype == core::SignalSubtype::SigTerm);
+    }
+
+    // 7. Engineer 5 robustness check: advancePastQpcTickBounded terminates deterministically on
+    //    QPC failure, stalled/frozen QPC, advancing QPC, and real Win32 QPC.
+    {
+        static std::atomic<uint32_t> g_mock_calls{0};
+
+        g_mock_calls.store(0, std::memory_order_relaxed);
+        auto fail_qpc = [](int64_t& out) noexcept -> bool {
+            g_mock_calls.fetch_add(1, std::memory_order_relaxed);
+            out = 0;
+            return false;
+        };
+        CHECK(!core::advancePastQpcTickBounded(100, 500u, fail_qpc));
+        CHECK(g_mock_calls.load(std::memory_order_relaxed) == 1u);
+
+        g_mock_calls.store(0, std::memory_order_relaxed);
+        auto frozen_qpc = [](int64_t& out) noexcept -> bool {
+            g_mock_calls.fetch_add(1, std::memory_order_relaxed);
+            out = 100;
+            return true;
+        };
+        CHECK(!core::advancePastQpcTickBounded(100, 64u, frozen_qpc));
+        CHECK(g_mock_calls.load(std::memory_order_relaxed) == 64u);
+
+        g_mock_calls.store(0, std::memory_order_relaxed);
+        auto advancing_qpc = [](int64_t& out) noexcept -> bool {
+            const uint32_t n = g_mock_calls.fetch_add(1, std::memory_order_relaxed) + 1u;
+            out = (n >= 3u) ? 101 : 100;
+            return true;
+        };
+        CHECK(core::advancePastQpcTickBounded(100, 64u, advancing_qpc));
+        CHECK(g_mock_calls.load(std::memory_order_relaxed) == 3u);
+
+        const int64_t hw_ref = core::queryQpcTicks();
+        CHECK(core::advancePastQpcTickBounded(hw_ref));
+        CHECK(core::queryQpcTicks() > hw_ref);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1758,6 +2155,7 @@ int main() {
     testBlocker3ConcurrentCallbackTimestampAndSubtypeCoherence();
     testBlocker4ActiveNonDurationTimerStopChronology();
     testRev4AdverseB1B4AB4BRegressions();
+    testRev5PreCasB4AAndExitCodeCoherence();
 
     if (g_failed != 0) {
         std::fprintf(stderr, "timing_witness_tests: %d assertion(s) FAILED\n", g_failed);

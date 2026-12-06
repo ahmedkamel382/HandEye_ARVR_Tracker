@@ -1,6 +1,7 @@
 # Engineer 4 — DSP Evaluation, B4B Reconciliation & Offline Integration Readiness
 
 - **Author Role:** Engineer 4 (Basselad) — Digital Signal Processing (DSP), Adaptive Filtering, Integration Verification & Experimental Evaluation
+- **Complete Project-Wide Contribution Index:** **[ENGINEER4_COMPLETE_CONTRIBUTION_INDEX.md](./ENGINEER4_COMPLETE_CONTRIBUTION_INDEX.md)** *(covers all 33 historical and prospective Engineer 4 workstreams from project inception through today)*
 - **Target Integration Branch:** `first-full-working-demo` (Base commit `95ef3d55047fbf07ad37303b3080ef25a4380055`, Tree `29020b14a1a46b723daf676d3937d7ae8e9c4755`)
 - **Reviewed Native PR #17 Rev 5 Identity (Preserved Unmerged & Untouched):**
   - Branch: `feat/e1-core-engine-timing-witness-v1` (PR #17)
@@ -9,13 +10,13 @@
   - *No native C++ code, no production DSP parameters, no frozen baselines, and no files from PR #17 are modified or merged by this branch.*
 
 > **IMPORTANT GOVERNANCE & EXECUTION NOTICE:**
-> This Draft Pull Request publishes **prospective offline evaluation, safety design, analysis tools, real-data technical documentation, and unsigned approval requests** for team review. **It does NOT authorize merging, native Release binding, `core_engine.exe` execution, webcam activation, physical benchmarks, or formal FAST V2 scoring.**
+> This Draft Pull Request publishes **sanitized historical Engineer 4 evaluation deliverables (under `historical_evidence/`)** alongside **prospective offline evaluation, safety design, analysis tools, real-data technical documentation, and unsigned approval requests** for team review. **It does NOT authorize merging, native Release binding, `core_engine.exe` execution, webcam activation, physical benchmarks, or formal FAST V2 scoring.**
 
 ---
 
 ## Honest Technical Status & Scope Boundaries
 
-1. **Not 100% Project Completion:** Offline engineering preparation and acceptance corrections are complete, but component-owner approvals, merged official Release binding, attended file-backed native integration, 4-cell preliminary hand benchmarks, and formal FAST V2 physical qualification remain **`PENDING AUTHORIZED MEASUREMENT`**.
+1. **Not 100% Project Completion:** Historical DSP implementation, mathematical proofs, physical recovery/independence/gaze/Step-4 campaigns, and offline readiness acceptance corrections are complete, while component-owner approvals, merged official Release binding, attended file-backed native integration, 4-cell preliminary hand benchmarks, and formal FAST V2 physical qualification remain **`PENDING AUTHORIZED MEASUREMENT`**.
 2. **External B4B Candidate04 (`b4b_candidate04/`):** Prospective and **UNADOPTED** pending Engineer 1 (Karim) disposition and Acting Implementer (Ahmed) concurrence. Preserves `J1–J3`, closes empty/partial campaign attestation (`11` required fields), separates wire-level prerequisites from complete campaign attestation, refuses caller-label-only RC4 provenance without verified external sealed custody, and restores all `28` Candidate02 scenarios (`34/34` tests).
 3. **Unbound Native-Binding Supervisor Candidate02 (`native_binding_unbound_candidate02/`):** **UNAPPROVED FOR NATIVE EXECUTION** (`NATIVE_EXECUTION_ENABLED = False`, `KNOWN_FOLDER_PROBING_ENABLED = False`). The disposable CLI rehearsal uses a simulated preflight and limited monitoring behavior inside disposable lab roots only; genuine native safeguards (real `core_engine.exe` process tree, live `SHGetKnownFolderPath` in a standard local Windows test account, live `C:` AppData swap, live Ctrl+C) must be enforced and exact-byte reviewed in a **separately versioned bound supervisor** after an accepted merged Release exists.
 4. **Benchmark Analyzer v2 (`benchmark_readiness_v2/`):** A **descriptive analysis tool**, NOT sufficient as the sole operational benchmark acceptance authority. Before real benchmarking, the operational gate MUST independently verify actual process exit code, required recording duration, complete lifecycle evidence, campaign identity, and recorder consistency. The analyzer's `capture_cadence_fps` (`captured / trace_span_s`) is a trace-span ratio and MUST NOT be represented as direct measurement of the complete capture interval.
@@ -29,8 +30,10 @@
 
 ## Directory Layout
 
-| Directory | Contents | Primary Reviewer(s) |
+| Path | Contents | Primary Reviewer(s) |
 |---|---|---|
+| `ENGINEER4_COMPLETE_CONTRIBUTION_INDEX.md` | **Complete 33-workstream historical-to-current Engineer 4 contribution index** with GitHub refs, exact numbers, sample counts, publication status, limitations, and dependencies | All Engineers, AI Agents & Graduation Evaluators |
+| `historical_evidence/` | **Sanitized historical Engineer 4 evidence previously available only locally:** Step 4A matched-input report v2 + JSON + 4 300-DPI figures, Step 4B real-mouse handover (`PARTIALLY VERIFIED`), FAST V1 10-trial segment assessment + JSON, PR #16 18-window gaze closure report v2 + JSON, PR #17 Rev 5 independent technical review, cross-team/H1/H2/Exp 6A/6B/7/disposable-supervisor summary, and 4 byte-exact offline Python verifiers (`score_fast_responsiveness.py`, `verify_hand_loss_recovery.py`, `verify_gaze_loss_recovery.py`, `verify_dual_channel_independence_pr16_v3.py`) | All Engineers & Faculty/Evaluation Reviewers |
 | `b4b_candidate04/` | Prospective B4B Candidate04 addendum, chronology validator, branch composer, 34-test suite, Candidate02->04 coverage mapping, compact fixtures | Karim (`@Karim-killer14`), Ahmed (`@ahmedkamel382`) |
 | `native_binding_unbound_candidate02/` | Execution-disabled unbound supervisor (`NATIVE_EXECUTION_ENABLED=False`), S1–S4 integrated safety, pinned `mock_child.py`, integrated test suite, design spec | Engineer 5 (`@Heithamreal`) |
 | `benchmark_readiness_v2/` | Frozen-format `E4REC v2` & `core_engine_timing_witness_v1` analyzer v2, real-format & adverse tests, 4-cell plan v2, attended runbook (sanitized), operational scope note | Ahmed (`@ahmedkamel382`), Engineer 5 (`@Heithamreal`) |
@@ -47,6 +50,7 @@
   ```bash
   python3 -B evaluation/engineer4/offline_readiness/fast_v2_prospective_protocol/test_physical_measurement_analyzer_v2.py
   python3 -O -B evaluation/engineer4/offline_readiness/fast_v2_prospective_protocol/test_physical_measurement_analyzer_v2.py
+  python3 -B evaluation/engineer4/offline_readiness/historical_evidence/verifiers/score_fast_responsiveness.py --self-test
   ```
 - **B4B Candidate04 (requires pinned external frozen dependencies configured via env vars):**
   - `E4_CONTRACT_WIRE_PATH` -> frozen `contract_wire.py` (`11,158` B, SHA-256 `5a8147f74d9459cd49da7fd6974c1784c0dee59bfc51a64e28ba6900269ec18a`)

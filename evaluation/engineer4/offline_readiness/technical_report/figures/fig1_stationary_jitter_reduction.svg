@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1060" height="560" viewBox="0 0 1060 560">
+<rect width="100%" height="100%" fill="#ffffff"/>
+<text x="92" y="34" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="bold" fill="#111827">Figure 1: Stationary High-Frequency 2D Step Jitter (Raw vs Adaptive 1 Euro Filter)</text>
+<text x="92" y="56" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#4b5563">Genuine Physical Sessions: H1 (ap6rc50c), Exp 6A (f7gx5gr8), Exp 6B (pcbpjh34) | Hand (1.2,4.0,1.0), Gaze (0.8,6.0,1.5)</text>
+<rect x="92" y="66" width="474" height="22" rx="4" fill="#0f766e"/>
+<text x="100" y="81" font-family="Segoe UI, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#ffffff">GENUINE PHYSICAL | MATCHED-INPUT REPLAY (NOT LIVE --no-filter A/B)</text>
+<line x1="92" y1="442" x2="1020" y2="442" stroke="#e5e7eb" stroke-width="1"/>
+<text x="82" y="446" text-anchor="end" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#374151">0.0000</text>
+<line x1="92" y1="375" x2="1020" y2="375" stroke="#e5e7eb" stroke-width="1"/>
+<text x="82" y="379" text-anchor="end" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#374151">0.0018</text>
+<line x1="92" y1="308" x2="1020" y2="308" stroke="#e5e7eb" stroke-width="1"/>
+<text x="82" y="312" text-anchor="end" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#374151">0.0036</text>
+<line x1="92" y1="240" x2="1020" y2="240" stroke="#e5e7eb" stroke-width="1"/>
+<text x="82" y="244" text-anchor="end" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#374151">0.0054</text>
+<line x1="92" y1="173" x2="1020" y2="173" stroke="#e5e7eb" stroke-width="1"/>
+<text x="82" y="177" text-anchor="end" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#374151">0.0071</text>
+<line x1="92" y1="105" x2="1020" y2="105" stroke="#e5e7eb" stroke-width="1"/>
+<text x="82" y="109" text-anchor="end" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#374151">0.0089</text>
+<line x1="92" y1="105" x2="92" y2="442" stroke="#111827" stroke-width="1.5"/>
+<line x1="92" y1="442" x2="1020" y2="442" stroke="#111827" stroke-width="1.5"/>
+<text x="24" y="273" transform="rotate(-90 24,273)" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="bold" fill="#111827">Mean Frame-to-Frame 2D Step (norm. coords)</text>
+<rect x="150" y="392" width="32" height="50" fill="#c0392b"/>
+<rect x="186" y="423" width="32" height="19" fill="#1f6feb"/>
+<text x="184" y="460" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="10" fill="#1f2937">H1 Hold1 L (n=160)</text>
+<rect x="336" y="402" width="32" height="40" fill="#c0392b"/>
+<rect x="372" y="424" width="32" height="18" fill="#1f6feb"/>
+<text x="370" y="460" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="10" fill="#1f2937">H1 Hold2 R (n=159)</text>
+<rect x="522" y="383" width="32" height="59" fill="#c0392b"/>
+<rect x="558" y="422" width="32" height="20" fill="#1f6feb"/>
+<text x="556" y="460" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="10" fill="#1f2937">H1 Hold3 L (n=239)</text>
+<rect x="707" y="414" width="32" height="28" fill="#c0392b"/>
+<rect x="743" y="434" width="32" height="8" fill="#1f6feb"/>
+<text x="741" y="460" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="10" fill="#1f2937">Exp6A Hand (n=119)</text>
+<rect x="893" y="157" width="32" height="285" fill="#c0392b"/>
+<rect x="929" y="333" width="32" height="109" fill="#1f6feb"/>
+<text x="927" y="460" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="10" fill="#1f2937">Exp6B Gaze (n=68)</text>
+<rect x="685" y="70" width="14" height="14" fill="#c0392b"/><text x="705" y="81" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#111827">Raw HF 2D Step</text>
+<rect x="855" y="70" width="14" height="14" fill="#1f6feb"/><text x="875" y="81" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#111827">Filtered HF 2D Step</text>
+<text x="92" y="546" font-family="Segoe UI, Arial, sans-serif" font-size="10" fill="#4b5563">Source: step4a_numerical_summary.json | Reductions: 55.71%-70.42% | Replay err &lt;= 3.33e-16.</text>
+</svg>

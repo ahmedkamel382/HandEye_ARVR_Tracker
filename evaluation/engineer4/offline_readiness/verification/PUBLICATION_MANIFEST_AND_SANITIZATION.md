@@ -79,7 +79,7 @@
 | `benchmark_readiness_v2/NATIVE_INTEGRATION_RUNBOOK.md` | `14034` | `sanitized_publication_copy` | `0b993891370354af91ba9c2eeb83d737c144402b25b8184c9126a94c10500c0f` |
 | `benchmark_readiness_v2/PRELIMINARY_4_CELL_HAND_BENCHMARK_PLAN_V2.md` | `2485` | `byte_identical` | `7f603c0257bbc054b872764c53abcff5391cda67df6089ba80061e96a97d9290` |
 | `benchmark_readiness_v2/test_benchmark_analyzer_v2.py` | `10902` | `byte_identical` | `d91501889f73f69ddb1af2b62321e5eaaf0dddb9f70452c87a8cedab83cf489b` |
-| `ENGINEER4_COMPLETE_CONTRIBUTION_INDEX.md` | `74759` | `generated_publication_doc` | `5760c317db8748309efb43f61c67ac27c30b4e65d43ce385493aadb24ff347a4` |
+| `ENGINEER4_COMPLETE_CONTRIBUTION_INDEX.md` | `76324` | `generated_publication_doc` | `3d1a417689a3737ca37e84d3b4e0338d2e68d076630a9ccaaac88b0af76cfc7b` |
 | `fast_v2_prospective_protocol/physical_measurement_analyzer_v2.py` | `13953` | `byte_identical` | `3723e8d9635ee6bdd6786328a053abdc1c798ff5a2ca93843c5bfecdfe6ed0d2` |
 | `fast_v2_prospective_protocol/PROSPECTIVE_FAST_HAND_V2_PROTOCOL_CANDIDATE_02.md` | `5577` | `byte_identical` | `38f35467a5612fc2c6f0e5216385ab23181ecba3c1de657db435a0c0a6b4a6dc` |
 | `fast_v2_prospective_protocol/test_physical_measurement_analyzer_v2.py` | `6085` | `byte_identical` | `3a57d92532a189a47ec1c3370fba3db380b77140b66f376624fc9a2acbd0ea0f` |
@@ -90,7 +90,7 @@
 | `historical_evidence/figures/fig2_hand_responsiveness_raw_vs_filtered.png` | `315137` | `byte_identical` | `25cc8c9688a6d5b14c62015b1f2d7c57b73183261e693e316615999aeacea6ca` |
 | `historical_evidence/figures/fig3_gaze_fixation_and_saccade_pr16.png` | `465975` | `byte_identical` | `045ba742d524deb76ee2cd5f0526b2f93a894375647f9a6b6e28ed815c887c30` |
 | `historical_evidence/figures/fig4_tracking_loss_and_recovery_6a_6b.png` | `316139` | `byte_identical` | `74cdfc2662fe84ac869d793f421ca0d899fd38f2cc7379e67f0f6f448f821b02` |
-| `historical_evidence/HISTORICAL_VERIFICATION_AND_SUPERVISOR_SUMMARY.md` | `11310` | `generated_publication_doc` | `09e01b81060b18d2c2023e28d31435e566b5ab427e1438820d3779baf36c89c8` |
+| `historical_evidence/HISTORICAL_VERIFICATION_AND_SUPERVISOR_SUMMARY.md` | `11381` | `generated_publication_doc` | `803f9ca469b674081bac0c8be3f15d176d8837c822544eaeaeb789b903d271ec` |
 | `historical_evidence/PR17_REV5_ENGINEER4_INDEPENDENT_REVIEW.md` | `25790` | `sanitized_publication_copy` | `319818e2bf808850685f8637cb6b95ab64196d8899dbc666f36e44279b2a6ebb` |
 | `historical_evidence/segment_fast_responsiveness_analysis.json` | `100618` | `lf_normalized_json` | `8c3961e1f52cf18a903eccc4e594171abad8ecdb71b82c1013a84686e4569307` |
 | `historical_evidence/SEGMENT_LEVEL_FAST_HAND_RESPONSIVENESS_ASSESSMENT.md` | `26188` | `sanitized_publication_copy` | `2b8dc047bd7650c08e829798f3d7af86471f79371e468bab98f1d9d23511ef6b` |
@@ -111,7 +111,7 @@
 | `native_binding_unbound_candidate02/UNBOUND_DESIGN_SPEC_02.md` | `2222` | `byte_identical` | `26b8550fa0895ec22f6d09211ff1c6698e7f33dad5d491105187a6a9cfcf8d92` |
 | `native_binding_unbound_candidate02/unbound_supervisor.py` | `18529` | `byte_identical` | `866a06eb54d62cc4dae079a32b4ef836a31010477e89639af3604cd167bcec8c` |
 | `native_binding_unbound_candidate02/win_primitives.py` | `11835` | `byte_identical` | `2266a6f45e1b2eceb96728c2aabe701a21216e8644ff33f615948600f823031f` |
-| `README.md` | `8980` | `generated_publication_doc` | `1e9af3eab9eaac12bbb3e68c7c5c4aef5141db3f317e8252003b39605874595a` |
+| `README.md` | `9061` | `generated_publication_doc` | `9743661bada36448d310ec5b806f6ac7d527a0e1c657c3425d80fbc6dede175f` |
 | `technical_report/ENGINEER4_GRADUATION_TECHNICAL_REPORT_V2.md` | `9084` | `byte_identical` | `0b62e92545d7a3a0ba0bc8acef561a00cb8f4a73a9f7ffc9f3102a30c8a0552b` |
 | `technical_report/figures/fig1_stationary_jitter_reduction.png` | `6429` | `byte_identical` | `c189e17dd23affed7ce6a5a21232f5e633ba7695cee6d76f678a719d12bc317b` |
 | `technical_report/figures/fig1_stationary_jitter_reduction.svg` | `4328` | `byte_identical` | `dc4434ba188665cb24ff4d16ab54ff1dc8729496841934fc7f78cb61eaf2ab95` |

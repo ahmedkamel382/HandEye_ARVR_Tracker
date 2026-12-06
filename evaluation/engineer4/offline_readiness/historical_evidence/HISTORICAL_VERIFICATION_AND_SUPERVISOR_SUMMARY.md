@@ -85,5 +85,5 @@
 - **Verified Results:**
   - Offline test suite: **`41/41 PASS`** inside disposable temp/lab directories.
   - Human-visible interactive stop verification: **`8.672 s`** clean stop check (preserved evidence hash `14235cad…`).
-  - Engineer 5 Scoped Approval: recorded in preserved local response `E5_SUPERVISOR_REVIEW_02_RESPONSE.md` (`SHA-256: 4332a3c74a4f3474d61f8efec642661bf97489056775c102883692492184dd15`) — strictly limited to the **disposable Windows lab supervisor** (does NOT authorize native `core_engine.exe` execution, genuine AppData operations, or Engineer 5 Item 3 native binding).
+  - Engineer 5 Scoped Approval: recorded in preserved local response `E5_SUPERVISOR_REVIEW_02_RESPONSE.md` (`SHA-256: 4332a3c74a4f3474d61f8efec642661bf97489056775c102883692492184dd15`) — strictly limited to the **disposable Windows lab supervisor** (does NOT authorize native `core_engine.exe` execution, genuine AppData operations, Engineer 5 pre-run exact-byte bound-supervisor approval, or Final Engineer 5 Item 3 operational acceptance).
 - **Superseded by Prospective Unbound Native-Binding Design:** `../native_binding_unbound_candidate02/` (`NATIVE_EXECUTION_ENABLED = False`, `KNOWN_FOLDER_PROBING_ENABLED = False`) carries forward the safety architecture for future post-merge native binding.

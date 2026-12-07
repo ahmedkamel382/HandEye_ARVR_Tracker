@@ -1,0 +1,11 @@
+# `E4_NATIVE_BINDING_CANDIDATE02_UNBOUND` — Integrated Safety Specification (S1–S4 Corrections)
+
+- **Candidate ID:** `E4_NATIVE_BINDING_CANDIDATE02_UNBOUND`
+- **Status:** `UNBOUND — PROSPECTIVE — NOT APPROVED FOR NATIVE EXECUTION` (`NATIVE_EXECUTION_ENABLED = False`)
+- **Preserved Historical Packages:** Approved disposable Candidate 02 (`d2abea9b...`) and `E4_NATIVE_BINDING_UNBOUND_CANDIDATE_01.zip` (`c4421b54...`) remain unchanged.
+
+## Bounded Corrections Implemented (Part 4 S1–S4)
+1. **S1 — Mandatory Pre-SWAP Stop-Check Gate:** `DisposableTransaction.swap()` enforces `validate_stop_check_receipt_b1()` strictly **BEFORE** any directory relocation. Zero-hash (`00..00`), archived `8.672 s`, reused, wrong-session, missing, or unpermitted synthetic receipts prevent SWAP and leave disposable live profiles untouched. Disposable rehearsal tests use an unmistakably labeled `DISPOSABLE_TEST_SYNTHETIC_RECEIPT` (`genuine_operator_sigint_proven = False`).
+2. **S2 — Live Integrated Process-Tree, RECORD-Phase & Tray Monitoring:** `run_disposable_mock_child()` integrates `verify_process_tree()`, `verify_during_record_phase()` (PID+FILETIME + external/opaque writer check), and live `handeye_tray.log` monitoring directly inside its monitoring loop. Verified live with `mock_child.py` (`unexpected-grandchild`, controlled external writer injection, `unsafe` tray log, and `timeout` -> `RECOVERY_REQUIRED` with zero force-kill and blocked restoration).
+3. **S3 — Independently Pinned Mock Executable Identity:** `verify_pinned_mock_child_bytes()` enforces `EXPECTED_MOCK_CHILD_SHA256 = cea503007c2ea6197124f4ee3e89c3162de04811b05598f4438851cdaffcb86c` before spawning `mock_child.py`. Arbitrary executables and native launch remain hard-disabled (CLI exit `64`).
+4. **S4 — Approval Honesty & Restoration-Before-Archival Ordering:** R1/R6 return fields explicitly report `schema_syntax_valid_not_authenticity_proof` and `genuine_owner_or_cryptographic_authenticity_verified = False`. `copy_permanent_evidence_verified()` requires a verified restoration receipt matching the transaction ID before copying permanent evidence. Genuine Windows AppData and live native behavior remain explicitly unverified.

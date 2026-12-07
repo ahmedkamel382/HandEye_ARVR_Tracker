@@ -1,0 +1,110 @@
+{
+  "environment_note": "Reported offline regression totals were executed locally on Windows with base Python 3.11.9 and 3.13.2 (normal and -O) against locally preserved pinned dependencies and archived traces. Independent Linux/CI environments without Windows APIs or pinned local archives can run the portable FAST V2 tests directly; tests requiring unavailable local artifacts report explicit BLOCKED (SkipTest) rather than passing.",
+  "acceptance_correction_suites_local_windows": {
+    "b4b_candidate04": {
+      "file": "b4b_candidate04/test_e4_b4b_candidate04.py",
+      "modes": [
+        "py311_normal",
+        "py311_opt",
+        "py313_normal",
+        "py313_opt"
+      ],
+      "passed_per_mode": 34,
+      "total_executions": 136,
+      "failed": 0,
+      "skipped_or_blocked_locally": 0,
+      "external_deps_required_for_full_run": [
+        "E4_CONTRACT_WIRE_PATH",
+        "E4_RECORDER_REFUSAL_PATH",
+        "E4_REV5_EVIDENCE_DIR"
+      ]
+    },
+    "native_binding_unbound_candidate02": {
+      "file": "native_binding_unbound_candidate02/test_unbound_supervisor_02_integrated.py",
+      "modes": [
+        "py311_normal",
+        "py311_opt",
+        "py313_normal",
+        "py313_opt"
+      ],
+      "passed_per_mode": 7,
+      "total_executions": 28,
+      "failed": 0,
+      "skipped_or_blocked_locally": 0,
+      "platform_requirement": "Windows Win32 APIs (disposable directories and designated mock_child.py only)"
+    },
+    "benchmark_readiness_v2": {
+      "file": "benchmark_readiness_v2/test_benchmark_analyzer_v2.py",
+      "modes": [
+        "py311_normal",
+        "py311_opt",
+        "py313_normal",
+        "py313_opt"
+      ],
+      "passed_per_mode": 4,
+      "total_executions": 16,
+      "failed": 0,
+      "skipped_or_blocked_locally": 0,
+      "external_deps_required_for_full_run": [
+        "archived Rev 5 5s/55s E4REC v2 traces",
+        "historical physical H1/Exp6A/Exp6B E4REC v2 traces"
+      ]
+    },
+    "fast_v2_prospective_protocol": {
+      "file": "fast_v2_prospective_protocol/test_physical_measurement_analyzer_v2.py",
+      "modes": [
+        "py311_normal",
+        "py311_opt",
+        "py313_normal",
+        "py313_opt"
+      ],
+      "passed_per_mode": 3,
+      "total_executions": 12,
+      "failed": 0,
+      "skipped_or_blocked_locally": 0,
+      "platform_requirement": "Fully portable (zero external dependencies)"
+    }
+  },
+  "independent_chatgpt_audit_baseline_note": {
+    "python_version": "3.13.5 (Linux, normal & -O)",
+    "archive_integrity": "6/6 Stage A+B ZIPs CRC OK; 87/87 payload SHA-256 verified",
+    "supplied_tests_in_linux_without_local_deps": {
+      "passed": 10,
+      "blocked_missing_pinned_deps": 10,
+      "windows_supervisor_tests": "not_executed_on_linux"
+    },
+    "recalculated_rev5_55s_trace_parity": {
+      "rows": 1634,
+      "span_s": 54.9739619,
+      "trace_fps": 29.704972,
+      "median_dt_ms": 31.286,
+      "max_dt_ms": 246.2561
+    }
+  },
+  "authoritative_source_archives": {
+    "E4_B4B_EXTERNAL_CANDIDATE_04.zip": {
+      "size": 42751,
+      "sha256": "dee2a54e8c8bf2f75d961f96bcb1547fcaf4ff76d6d8f7dd97b57e08c1361772"
+    },
+    "E4_NATIVE_BINDING_UNBOUND_CANDIDATE_02.zip": {
+      "size": 40439,
+      "sha256": "824453c973abf446ec9b1a5125536639589a538c36c43dfb4285521a21b6c345"
+    },
+    "E4_NATIVE_INTEGRATION_AND_BENCHMARK_READINESS_02.zip": {
+      "size": 15592,
+      "sha256": "6f97dafd97f0a9af977e32c0d881caf679daedadc5a8fec7e26b37cbf3193b33"
+    },
+    "E4_FAST_V2_PROSPECTIVE_PROTOCOL_AND_ANALYSIS_02.zip": {
+      "size": 12866,
+      "sha256": "a8b00c1264f7dbbc956ca59b2d6c790ef5acb5afbd6c2293c4821580c5f2ff5f"
+    },
+    "E4_TECHNICAL_REPORT_AND_EVIDENCE_02.zip": {
+      "size": 4863,
+      "sha256": "41499ebc386330f03fc9a32bc0252ad41fd35b4da610d6d2ad7e41f99db26b54"
+    },
+    "E4_COMPONENT_OWNER_APPROVAL_MATERIALS_02.zip": {
+      "size": 7822,
+      "sha256": "9f510f4514cfad3de6c9cea844e9de815c206f97963646e464db55e20fdcc656"
+    }
+  }
+}

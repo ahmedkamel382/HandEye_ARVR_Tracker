@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1060" height="560" viewBox="0 0 1060 560">
+<rect width="100%" height="100%" fill="#ffffff"/>
+<text x="92" y="34" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="bold" fill="#111827">Figure 4: Historical Hand Responsiveness Upper-Bound Delay Brackets (50% Lag &amp; Settling)</text>
+<text x="92" y="56" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#4b5563">5 Physical Segments: H1 (ap6rc50c, Unscored) &amp; FAST V1 Trials 6/7/9 (INCONCLUSIVE_INPUT_NOT_QUALIFIED)</text>
+<rect x="92" y="66" width="495" height="22" rx="4" fill="#4338ca"/>
+<text x="100" y="81" font-family="Segoe UI, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#ffffff">SUPPLEMENTARY / HISTORICAL FAST V1 — NOT FORMAL FAST V2 QUALIFICATION</text>
+<line x1="92" y1="442" x2="1020" y2="442" stroke="#e5e7eb" stroke-width="1"/>
+<text x="82" y="446" text-anchor="end" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#374151">0.0</text>
+<line x1="92" y1="375" x2="1020" y2="375" stroke="#e5e7eb" stroke-width="1"/>
+<text x="82" y="379" text-anchor="end" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#374151">47.2</text>
+<line x1="92" y1="308" x2="1020" y2="308" stroke="#e5e7eb" stroke-width="1"/>
+<text x="82" y="312" text-anchor="end" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#374151">94.4</text>
+<line x1="92" y1="240" x2="1020" y2="240" stroke="#e5e7eb" stroke-width="1"/>
+<text x="82" y="244" text-anchor="end" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#374151">141.6</text>
+<line x1="92" y1="173" x2="1020" y2="173" stroke="#e5e7eb" stroke-width="1"/>
+<text x="82" y="177" text-anchor="end" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#374151">188.8</text>
+<line x1="92" y1="105" x2="1020" y2="105" stroke="#e5e7eb" stroke-width="1"/>
+<text x="82" y="109" text-anchor="end" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#374151">236.0</text>
+<line x1="92" y1="105" x2="92" y2="442" stroke="#111827" stroke-width="1.5"/>
+<line x1="92" y1="442" x2="1020" y2="442" stroke="#111827" stroke-width="1.5"/>
+<text x="24" y="273" transform="rotate(-90 24,273)" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="bold" fill="#111827">Conservative Upper-Bound DSP Delay (ms)</text>
+<rect x="150" y="304" width="32" height="138" fill="#c0392b"/>
+<rect x="186" y="308" width="32" height="134" fill="#1f6feb"/>
+<text x="184" y="460" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="10" fill="#1f2937">H1  L-&gt;T</text>
+<rect x="336" y="308" width="32" height="134" fill="#c0392b"/>
+<rect x="372" y="303" width="32" height="139" fill="#1f6feb"/>
+<text x="370" y="460" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="10" fill="#1f2937">H1  R-&gt;T</text>
+<rect x="522" y="306" width="32" height="136" fill="#c0392b"/>
+<rect x="558" y="305" width="32" height="137" fill="#1f6feb"/>
+<text x="556" y="460" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="10" fill="#1f2937">Trial 6 R-&gt;T</text>
+<rect x="707" y="284" width="32" height="158" fill="#c0392b"/>
+<rect x="743" y="307" width="32" height="135" fill="#1f6feb"/>
+<text x="741" y="460" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="10" fill="#1f2937">Trial 7 R-&gt;T</text>
+<rect x="893" y="307" width="32" height="135" fill="#c0392b"/>
+<rect x="929" y="283" width="32" height="159" fill="#1f6feb"/>
+<text x="927" y="460" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="10" fill="#1f2937">Trial 9 L-&gt;T</text>
+<line x1="92" y1="157" x2="1020" y2="157" stroke="#d97706" stroke-width="2" stroke-dasharray="6,4"/>
+<text x="1014" y="151" text-anchor="end" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="bold" fill="#b45309">Rev 02 50%/90% Lag Pass Limit = 200 ms</text>
+<rect x="685" y="70" width="14" height="14" fill="#c0392b"/><text x="705" y="81" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#111827">50% Lag Upper Bound (ms)</text>
+<rect x="855" y="70" width="14" height="14" fill="#1f6feb"/><text x="875" y="81" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#111827">Settling Delay Upper (ms)</text>
+<text x="92" y="546" font-family="Segoe UI, Arial, sans-serif" font-size="10" fill="#4b5563">Source: step4a_numerical_summary.json | DSP filter response vs raw tracker ONLY (NOT physical cursor latency) | Formal FAST V2 PENDING.</text>
+</svg>

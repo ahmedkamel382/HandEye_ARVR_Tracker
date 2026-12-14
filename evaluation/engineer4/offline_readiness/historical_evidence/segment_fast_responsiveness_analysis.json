@@ -1,0 +1,3182 @@
+{
+  "analysis_scope": "SUPPLEMENTARY_EXPLORATORY_SEGMENT_LEVEL_FAST_HAND_RESPONSIVENESS",
+  "scored_responsiveness_authorized": false,
+  "locked_scorer_sha256_verified": "6080CBB865683AE0ACA58CDF4A718E5AB58FCB8BB6164F827E76EB51C98BF273",
+  "total_trials_surveyed": 10,
+  "qualified_release_640x480_segments_count": 5,
+  "qualified_historical_debug_segments_count": 0,
+  "qualified_release_640x480_segments": [
+    {
+      "trial": "H1 (Unscored Qual)",
+      "session": "main-h1-640x480-unscored-ap6rc50c",
+      "cohort": "release_640x480",
+      "matches_release_exe": true,
+      "camera_source": "640x480 FOURCC=YUY2 @ 60.000 FPS | pool=8 (7.0 MB) | policy=latest-only",
+      "leg": "LEFT_TO_RIGHT",
+      "amplitude": 0.39487,
+      "abs_dy": 0.01084,
+      "raw_10_90_ms": [
+        301.7,
+        400.89
+      ],
+      "crossing_intervals": 8,
+      "max_gap_ms": 67.31,
+      "delay_50_ms": [
+        0.0,
+        97.21
+      ],
+      "delay_50_verdict": "PASS",
+      "delay_90_ms": [
+        0.0,
+        96.35
+      ],
+      "delay_90_verdict": "PASS",
+      "settling_band": 0.01974,
+      "settling_band_frac": 0.05,
+      "settling_delay_ms": [
+        0.0,
+        93.85
+      ],
+      "settling_verdict": "PASS",
+      "settling_raw_reason": null,
+      "settling_flt_reason": null,
+      "raw_overshoot": 0.03351,
+      "flt_overshoot": 0.02945,
+      "x_rms_diff": 0.02569,
+      "rms_2d_diff": 0.02799,
+      "max_disp_diff": 0.03311,
+      "ep_mean_dx": 0.001058,
+      "ep_mean_dy": -0.000919,
+      "recrossings": {
+        "raw_10": 0,
+        "raw_50": 0,
+        "raw_90": 0,
+        "flt_10": 0,
+        "flt_50": 0,
+        "flt_90": 0
+      },
+      "exploratory_segment_verdict": "PASS",
+      "trajectory_10_90": [
+        {
+          "frame_id": 287,
+          "rel_t_s": 14.3509,
+          "raw_x": 0.28598,
+          "flt_x": 0.26722,
+          "dx_flt_minus_raw": -0.01876,
+          "raw_prog_pct": 7.9,
+          "flt_prog_pct": 3.2,
+          "raw_y": 0.42564,
+          "flt_y": 0.43054
+        },
+        {
+          "frame_id": 288,
+          "rel_t_s": 14.401,
+          "raw_x": 0.31868,
+          "flt_x": 0.29149,
+          "dx_flt_minus_raw": -0.0272,
+          "raw_prog_pct": 16.2,
+          "flt_prog_pct": 9.3,
+          "raw_y": 0.41649,
+          "flt_y": 0.42587
+        },
+        {
+          "frame_id": 289,
+          "rel_t_s": 14.447,
+          "raw_x": 0.35595,
+          "flt_x": 0.32495,
+          "dx_flt_minus_raw": -0.031,
+          "raw_prog_pct": 25.6,
+          "flt_prog_pct": 17.8,
+          "raw_y": 0.40803,
+          "flt_y": 0.41966
+        },
+        {
+          "frame_id": 290,
+          "rel_t_s": 14.4947,
+          "raw_x": 0.39659,
+          "flt_x": 0.3662,
+          "dx_flt_minus_raw": -0.03039,
+          "raw_prog_pct": 35.9,
+          "flt_prog_pct": 28.2,
+          "raw_y": 0.3989,
+          "flt_y": 0.41165
+        },
+        {
+          "frame_id": 291,
+          "rel_t_s": 14.5428,
+          "raw_x": 0.43104,
+          "flt_x": 0.40524,
+          "dx_flt_minus_raw": -0.02579,
+          "raw_prog_pct": 44.7,
+          "flt_prog_pct": 38.1,
+          "raw_y": 0.38959,
+          "flt_y": 0.40257
+        },
+        {
+          "frame_id": 292,
+          "rel_t_s": 14.5909,
+          "raw_x": 0.4717,
+          "flt_x": 0.44647,
+          "dx_flt_minus_raw": -0.02524,
+          "raw_prog_pct": 54.9,
+          "flt_prog_pct": 48.6,
+          "raw_y": 0.3897,
+          "flt_y": 0.39729
+        },
+        {
+          "frame_id": 293,
+          "rel_t_s": 14.64,
+          "raw_x": 0.52425,
+          "flt_x": 0.49671,
+          "dx_flt_minus_raw": -0.02754,
+          "raw_prog_pct": 68.3,
+          "flt_prog_pct": 61.3,
+          "raw_y": 0.39658,
+          "flt_y": 0.39702
+        },
+        {
+          "frame_id": 294,
+          "rel_t_s": 14.7027,
+          "raw_x": 0.57123,
+          "flt_x": 0.54885,
+          "dx_flt_minus_raw": -0.02237,
+          "raw_prog_pct": 80.2,
+          "flt_prog_pct": 74.5,
+          "raw_y": 0.40841,
+          "flt_y": 0.40144
+        },
+        {
+          "frame_id": 295,
+          "rel_t_s": 14.7518,
+          "raw_x": 0.61754,
+          "flt_x": 0.59379,
+          "dx_flt_minus_raw": -0.02374,
+          "raw_prog_pct": 91.9,
+          "flt_prog_pct": 85.9,
+          "raw_y": 0.42511,
+          "flt_y": 0.40837
+        },
+        {
+          "frame_id": 296,
+          "rel_t_s": 14.799,
+          "raw_x": 0.65746,
+          "flt_x": 0.63511,
+          "dx_flt_minus_raw": -0.02235,
+          "raw_prog_pct": 102.0,
+          "flt_prog_pct": 96.3,
+          "raw_y": 0.43356,
+          "flt_y": 0.41713
+        }
+      ]
+    },
+    {
+      "trial": "H1 (Unscored Qual)",
+      "session": "main-h1-640x480-unscored-ap6rc50c",
+      "cohort": "release_640x480",
+      "matches_release_exe": true,
+      "camera_source": "640x480 FOURCC=YUY2 @ 60.000 FPS | pool=8 (7.0 MB) | policy=latest-only",
+      "leg": "RIGHT_TO_LEFT",
+      "amplitude": 0.44664,
+      "abs_dy": 0.00591,
+      "raw_10_90_ms": [
+        350.7,
+        445.64
+      ],
+      "crossing_intervals": 9,
+      "max_gap_ms": 67.86,
+      "delay_50_ms": [
+        0.0,
+        94.36
+      ],
+      "delay_50_verdict": "PASS",
+      "delay_90_ms": [
+        0.0,
+        96.05
+      ],
+      "delay_90_verdict": "PASS",
+      "settling_band": 0.02233,
+      "settling_band_frac": 0.05,
+      "settling_delay_ms": [
+        0.0,
+        97.44
+      ],
+      "settling_verdict": "PASS",
+      "settling_raw_reason": null,
+      "settling_flt_reason": null,
+      "raw_overshoot": 0.00644,
+      "flt_overshoot": 0.0044,
+      "x_rms_diff": 0.02647,
+      "rms_2d_diff": 0.02925,
+      "max_disp_diff": 0.06234,
+      "ep_mean_dx": 0.000726,
+      "ep_mean_dy": -3e-06,
+      "recrossings": {
+        "raw_10": 0,
+        "raw_50": 0,
+        "raw_90": 0,
+        "flt_10": 0,
+        "flt_50": 0,
+        "flt_90": 0
+      },
+      "exploratory_segment_verdict": "PASS",
+      "trajectory_10_90": [
+        {
+          "frame_id": 576,
+          "rel_t_s": 28.8333,
+          "raw_x": 0.62649,
+          "flt_x": 0.65222,
+          "dx_flt_minus_raw": 0.02573,
+          "raw_prog_pct": 5.2,
+          "flt_prog_pct": -0.6,
+          "raw_y": 0.42968,
+          "flt_y": 0.43134
+        },
+        {
+          "frame_id": 577,
+          "rel_t_s": 28.8813,
+          "raw_x": 0.59196,
+          "flt_x": 0.62328,
+          "dx_flt_minus_raw": 0.03132,
+          "raw_prog_pct": 12.9,
+          "flt_prog_pct": 5.9,
+          "raw_y": 0.42662,
+          "flt_y": 0.42998
+        },
+        {
+          "frame_id": 578,
+          "rel_t_s": 28.929,
+          "raw_x": 0.5649,
+          "flt_x": 0.59233,
+          "dx_flt_minus_raw": 0.02743,
+          "raw_prog_pct": 19.0,
+          "flt_prog_pct": 12.8,
+          "raw_y": 0.42585,
+          "flt_y": 0.42876
+        },
+        {
+          "frame_id": 579,
+          "rel_t_s": 28.9788,
+          "raw_x": 0.44457,
+          "flt_x": 0.49598,
+          "dx_flt_minus_raw": 0.05141,
+          "raw_prog_pct": 45.9,
+          "flt_prog_pct": 34.4,
+          "raw_y": 0.4883,
+          "flt_y": 0.45304
+        },
+        {
+          "frame_id": 580,
+          "rel_t_s": 29.0251,
+          "raw_x": 0.41449,
+          "flt_x": 0.4427,
+          "dx_flt_minus_raw": 0.02822,
+          "raw_prog_pct": 52.6,
+          "flt_prog_pct": 46.3,
+          "raw_y": 0.43306,
+          "flt_y": 0.44674
+        },
+        {
+          "frame_id": 581,
+          "rel_t_s": 29.0732,
+          "raw_x": 0.36952,
+          "flt_x": 0.39379,
+          "dx_flt_minus_raw": 0.02427,
+          "raw_prog_pct": 62.7,
+          "flt_prog_pct": 57.3,
+          "raw_y": 0.43817,
+          "flt_y": 0.44429
+        },
+        {
+          "frame_id": 582,
+          "rel_t_s": 29.1372,
+          "raw_x": 0.32277,
+          "flt_x": 0.3427,
+          "dx_flt_minus_raw": 0.01992,
+          "raw_prog_pct": 73.2,
+          "flt_prog_pct": 68.7,
+          "raw_y": 0.44745,
+          "flt_y": 0.4454
+        },
+        {
+          "frame_id": 583,
+          "rel_t_s": 29.1846,
+          "raw_x": 0.29625,
+          "flt_x": 0.31276,
+          "dx_flt_minus_raw": 0.01651,
+          "raw_prog_pct": 79.1,
+          "flt_prog_pct": 75.4,
+          "raw_y": 0.44214,
+          "flt_y": 0.44451
+        },
+        {
+          "frame_id": 584,
+          "rel_t_s": 29.232,
+          "raw_x": 0.26251,
+          "flt_x": 0.28066,
+          "dx_flt_minus_raw": 0.01815,
+          "raw_prog_pct": 86.7,
+          "flt_prog_pct": 82.6,
+          "raw_y": 0.4381,
+          "flt_y": 0.44274
+        },
+        {
+          "frame_id": 585,
+          "rel_t_s": 29.2789,
+          "raw_x": 0.24196,
+          "flt_x": 0.25653,
+          "dx_flt_minus_raw": 0.01457,
+          "raw_prog_pct": 91.3,
+          "flt_prog_pct": 88.0,
+          "raw_y": 0.43065,
+          "flt_y": 0.43903
+        },
+        {
+          "frame_id": 586,
+          "rel_t_s": 29.328,
+          "raw_x": 0.23526,
+          "flt_x": 0.24365,
+          "dx_flt_minus_raw": 0.00839,
+          "raw_prog_pct": 92.8,
+          "flt_prog_pct": 90.9,
+          "raw_y": 0.42281,
+          "flt_y": 0.43336
+        }
+      ]
+    },
+    {
+      "trial": "Trial 6 (Scored)",
+      "session": "main-hand-fast-trial6-scored-640x480-fr6zilcd",
+      "cohort": "release_640x480",
+      "matches_release_exe": true,
+      "camera_source": "640x480 FOURCC=YUY2 @ 60.000 FPS | pool=8 (7.0 MB) | policy=latest-only",
+      "leg": "RIGHT_TO_LEFT",
+      "amplitude": 0.35662,
+      "abs_dy": 0.00966,
+      "raw_10_90_ms": [
+        449.07,
+        546.81
+      ],
+      "crossing_intervals": 11,
+      "max_gap_ms": 67.61,
+      "delay_50_ms": [
+        0.0,
+        95.31
+      ],
+      "delay_50_verdict": "PASS",
+      "delay_90_ms": [
+        0.0,
+        95.7
+      ],
+      "delay_90_verdict": "PASS",
+      "settling_band": 0.01783,
+      "settling_band_frac": 0.05,
+      "settling_delay_ms": [
+        0.0,
+        95.98
+      ],
+      "settling_verdict": "PASS",
+      "settling_raw_reason": null,
+      "settling_flt_reason": null,
+      "raw_overshoot": 0.02254,
+      "flt_overshoot": 0.01937,
+      "x_rms_diff": 0.02019,
+      "rms_2d_diff": 0.02144,
+      "max_disp_diff": 0.03311,
+      "ep_mean_dx": -0.000657,
+      "ep_mean_dy": -4.8e-05,
+      "recrossings": {
+        "raw_10": 0,
+        "raw_50": 0,
+        "raw_90": 0,
+        "flt_10": 0,
+        "flt_50": 0,
+        "flt_90": 0
+      },
+      "exploratory_segment_verdict": "PASS",
+      "trajectory_10_90": [
+        {
+          "frame_id": 574,
+          "rel_t_s": 28.8027,
+          "raw_x": 0.56175,
+          "flt_x": 0.57136,
+          "dx_flt_minus_raw": 0.00961,
+          "raw_prog_pct": 5.7,
+          "flt_prog_pct": 3.0,
+          "raw_y": 0.43796,
+          "flt_y": 0.43873
+        },
+        {
+          "frame_id": 575,
+          "rel_t_s": 28.8504,
+          "raw_x": 0.54425,
+          "flt_x": 0.5609,
+          "dx_flt_minus_raw": 0.01665,
+          "raw_prog_pct": 10.6,
+          "flt_prog_pct": 5.9,
+          "raw_y": 0.43733,
+          "flt_y": 0.43835
+        },
+        {
+          "frame_id": 576,
+          "rel_t_s": 28.8989,
+          "raw_x": 0.51887,
+          "flt_x": 0.54194,
+          "dx_flt_minus_raw": 0.02307,
+          "raw_prog_pct": 17.7,
+          "flt_prog_pct": 11.2,
+          "raw_y": 0.43963,
+          "flt_y": 0.43869
+        },
+        {
+          "frame_id": 577,
+          "rel_t_s": 28.9481,
+          "raw_x": 0.49728,
+          "flt_x": 0.51975,
+          "dx_flt_minus_raw": 0.02247,
+          "raw_prog_pct": 23.8,
+          "flt_prog_pct": 17.5,
+          "raw_y": 0.4451,
+          "flt_y": 0.44054
+        },
+        {
+          "frame_id": 578,
+          "rel_t_s": 28.9949,
+          "raw_x": 0.47311,
+          "flt_x": 0.4956,
+          "dx_flt_minus_raw": 0.02248,
+          "raw_prog_pct": 30.5,
+          "flt_prog_pct": 24.2,
+          "raw_y": 0.47942,
+          "flt_y": 0.45512
+        },
+        {
+          "frame_id": 579,
+          "rel_t_s": 29.0428,
+          "raw_x": 0.43055,
+          "flt_x": 0.45874,
+          "dx_flt_minus_raw": 0.02819,
+          "raw_prog_pct": 42.5,
+          "flt_prog_pct": 34.6,
+          "raw_y": 0.4541,
+          "flt_y": 0.45476
+        },
+        {
+          "frame_id": 580,
+          "rel_t_s": 29.0909,
+          "raw_x": 0.38638,
+          "flt_x": 0.41517,
+          "dx_flt_minus_raw": 0.02879,
+          "raw_prog_pct": 54.9,
+          "flt_prog_pct": 46.8,
+          "raw_y": 0.44968,
+          "flt_y": 0.45311
+        },
+        {
+          "frame_id": 581,
+          "rel_t_s": 29.1381,
+          "raw_x": 0.36236,
+          "flt_x": 0.38322,
+          "dx_flt_minus_raw": 0.02086,
+          "raw_prog_pct": 61.6,
+          "flt_prog_pct": 55.7,
+          "raw_y": 0.45441,
+          "flt_y": 0.45352
+        },
+        {
+          "frame_id": 582,
+          "rel_t_s": 29.2043,
+          "raw_x": 0.32537,
+          "flt_x": 0.34409,
+          "dx_flt_minus_raw": 0.01873,
+          "raw_prog_pct": 72.0,
+          "flt_prog_pct": 66.7,
+          "raw_y": 0.46184,
+          "flt_y": 0.45681
+        },
+        {
+          "frame_id": 583,
+          "rel_t_s": 29.2501,
+          "raw_x": 0.29765,
+          "flt_x": 0.31651,
+          "dx_flt_minus_raw": 0.01886,
+          "raw_prog_pct": 79.7,
+          "flt_prog_pct": 74.5,
+          "raw_y": 0.46264,
+          "flt_y": 0.45865
+        },
+        {
+          "frame_id": 584,
+          "rel_t_s": 29.2995,
+          "raw_x": 0.27587,
+          "flt_x": 0.29192,
+          "dx_flt_minus_raw": 0.01605,
+          "raw_prog_pct": 85.8,
+          "flt_prog_pct": 81.3,
+          "raw_y": 0.46281,
+          "flt_y": 0.46002
+        },
+        {
+          "frame_id": 585,
+          "rel_t_s": 29.3496,
+          "raw_x": 0.25852,
+          "flt_x": 0.27203,
+          "dx_flt_minus_raw": 0.01351,
+          "raw_prog_pct": 90.7,
+          "flt_prog_pct": 86.9,
+          "raw_y": 0.4603,
+          "flt_y": 0.46011
+        },
+        {
+          "frame_id": 586,
+          "rel_t_s": 29.3952,
+          "raw_x": 0.24119,
+          "flt_x": 0.25464,
+          "dx_flt_minus_raw": 0.01345,
+          "raw_prog_pct": 95.6,
+          "flt_prog_pct": 91.8,
+          "raw_y": 0.45801,
+          "flt_y": 0.45951
+        }
+      ]
+    },
+    {
+      "trial": "Trial 7 (Scored)",
+      "session": "main-hand-fast-trial7-scored-640x480-yfwj4pi0",
+      "cohort": "release_640x480",
+      "matches_release_exe": true,
+      "camera_source": "640x480 FOURCC=YUY2 @ 60.000 FPS | pool=8 (7.0 MB) | policy=latest-only",
+      "leg": "RIGHT_TO_LEFT",
+      "amplitude": 0.35854,
+      "abs_dy": 0.03453,
+      "raw_10_90_ms": [
+        305.81,
+        400.12
+      ],
+      "crossing_intervals": 8,
+      "max_gap_ms": 67.71,
+      "delay_50_ms": [
+        0.0,
+        111.22
+      ],
+      "delay_50_verdict": "PASS",
+      "delay_90_ms": [
+        0.0,
+        95.47
+      ],
+      "delay_90_verdict": "PASS",
+      "settling_band": 0.01793,
+      "settling_band_frac": 0.05,
+      "settling_delay_ms": [
+        0.0,
+        95.18
+      ],
+      "settling_verdict": "PASS",
+      "settling_raw_reason": null,
+      "settling_flt_reason": null,
+      "raw_overshoot": 0.00972,
+      "flt_overshoot": 0.00655,
+      "x_rms_diff": 0.02437,
+      "rms_2d_diff": 0.0249,
+      "max_disp_diff": 0.03653,
+      "ep_mean_dx": 0.000327,
+      "ep_mean_dy": -0.001212,
+      "recrossings": {
+        "raw_10": 0,
+        "raw_50": 0,
+        "raw_90": 0,
+        "flt_10": 0,
+        "flt_50": 0,
+        "flt_90": 0
+      },
+      "exploratory_segment_verdict": "PASS",
+      "trajectory_10_90": [
+        {
+          "frame_id": 583,
+          "rel_t_s": 28.857,
+          "raw_x": 0.63136,
+          "flt_x": 0.64177,
+          "dx_flt_minus_raw": 0.01042,
+          "raw_prog_pct": 6.9,
+          "flt_prog_pct": 4.0,
+          "raw_y": 0.38413,
+          "flt_y": 0.38274
+        },
+        {
+          "frame_id": 584,
+          "rel_t_s": 28.9032,
+          "raw_x": 0.60622,
+          "flt_x": 0.62783,
+          "dx_flt_minus_raw": 0.02161,
+          "raw_prog_pct": 13.9,
+          "flt_prog_pct": 7.8,
+          "raw_y": 0.3863,
+          "flt_y": 0.38371
+        },
+        {
+          "frame_id": 585,
+          "rel_t_s": 28.9522,
+          "raw_x": 0.55332,
+          "flt_x": 0.58965,
+          "dx_flt_minus_raw": 0.03633,
+          "raw_prog_pct": 28.6,
+          "flt_prog_pct": 18.5,
+          "raw_y": 0.37849,
+          "flt_y": 0.38227
+        },
+        {
+          "frame_id": 586,
+          "rel_t_s": 29.0013,
+          "raw_x": 0.50797,
+          "flt_x": 0.54234,
+          "dx_flt_minus_raw": 0.03437,
+          "raw_prog_pct": 41.3,
+          "flt_prog_pct": 31.7,
+          "raw_y": 0.37699,
+          "flt_y": 0.38074
+        },
+        {
+          "frame_id": 587,
+          "rel_t_s": 29.0488,
+          "raw_x": 0.45903,
+          "flt_x": 0.4912,
+          "dx_flt_minus_raw": 0.03217,
+          "raw_prog_pct": 54.9,
+          "flt_prog_pct": 45.9,
+          "raw_y": 0.37339,
+          "flt_y": 0.37853
+        },
+        {
+          "frame_id": 588,
+          "rel_t_s": 29.1125,
+          "raw_x": 0.4134,
+          "flt_x": 0.43758,
+          "dx_flt_minus_raw": 0.02418,
+          "raw_prog_pct": 67.6,
+          "flt_prog_pct": 60.9,
+          "raw_y": 0.37695,
+          "flt_y": 0.37796
+        },
+        {
+          "frame_id": 589,
+          "rel_t_s": 29.1603,
+          "raw_x": 0.38027,
+          "flt_x": 0.40151,
+          "dx_flt_minus_raw": 0.02125,
+          "raw_prog_pct": 76.9,
+          "flt_prog_pct": 71.0,
+          "raw_y": 0.38855,
+          "flt_y": 0.38086
+        },
+        {
+          "frame_id": 590,
+          "rel_t_s": 29.209,
+          "raw_x": 0.35446,
+          "flt_x": 0.37199,
+          "dx_flt_minus_raw": 0.01753,
+          "raw_prog_pct": 84.1,
+          "flt_prog_pct": 79.2,
+          "raw_y": 0.3887,
+          "flt_y": 0.3832
+        },
+        {
+          "frame_id": 591,
+          "rel_t_s": 29.2571,
+          "raw_x": 0.32786,
+          "flt_x": 0.3447,
+          "dx_flt_minus_raw": 0.01683,
+          "raw_prog_pct": 91.5,
+          "flt_prog_pct": 86.8,
+          "raw_y": 0.39356,
+          "flt_y": 0.3865
+        },
+        {
+          "frame_id": 592,
+          "rel_t_s": 29.3045,
+          "raw_x": 0.30909,
+          "flt_x": 0.32324,
+          "dx_flt_minus_raw": 0.01415,
+          "raw_prog_pct": 96.7,
+          "flt_prog_pct": 92.8,
+          "raw_y": 0.39773,
+          "flt_y": 0.39025
+        }
+      ]
+    },
+    {
+      "trial": "Trial 9 (Scored)",
+      "session": "main-hand-fast-trial9-scored-640x480-vr4vphsg",
+      "cohort": "release_640x480",
+      "matches_release_exe": true,
+      "camera_source": "640x480 FOURCC=YUY2 @ 60.000 FPS | pool=8 (7.0 MB) | policy=latest-only",
+      "leg": "LEFT_TO_RIGHT",
+      "amplitude": 0.27932,
+      "abs_dy": 0.04877,
+      "raw_10_90_ms": [
+        655.36,
+        749.93
+      ],
+      "crossing_intervals": 15,
+      "max_gap_ms": 69.06,
+      "delay_50_ms": [
+        0.0,
+        94.84
+      ],
+      "delay_50_verdict": "PASS",
+      "delay_90_ms": [
+        0.0,
+        96.75
+      ],
+      "delay_90_verdict": "PASS",
+      "settling_band": 0.01397,
+      "settling_band_frac": 0.05,
+      "settling_delay_ms": [
+        0.0,
+        111.45
+      ],
+      "settling_verdict": "PASS",
+      "settling_raw_reason": null,
+      "settling_flt_reason": null,
+      "raw_overshoot": 0.00303,
+      "flt_overshoot": 0.00257,
+      "x_rms_diff": 0.01509,
+      "rms_2d_diff": 0.0159,
+      "max_disp_diff": 0.0215,
+      "ep_mean_dx": -0.001229,
+      "ep_mean_dy": 0.000824,
+      "recrossings": {
+        "raw_10": 0,
+        "raw_50": 0,
+        "raw_90": 0,
+        "flt_10": 0,
+        "flt_50": 0,
+        "flt_90": 0
+      },
+      "exploratory_segment_verdict": "PASS",
+      "trajectory_10_90": [
+        {
+          "frame_id": 312,
+          "rel_t_s": 15.6129,
+          "raw_x": 0.2994,
+          "flt_x": 0.28809,
+          "dx_flt_minus_raw": -0.01131,
+          "raw_prog_pct": 5.4,
+          "flt_prog_pct": 1.3,
+          "raw_y": 0.39874,
+          "flt_y": 0.39883
+        },
+        {
+          "frame_id": 313,
+          "rel_t_s": 15.6586,
+          "raw_x": 0.31647,
+          "flt_x": 0.29894,
+          "dx_flt_minus_raw": -0.01753,
+          "raw_prog_pct": 11.5,
+          "flt_prog_pct": 5.2,
+          "raw_y": 0.39749,
+          "flt_y": 0.39848
+        },
+        {
+          "frame_id": 314,
+          "rel_t_s": 15.7233,
+          "raw_x": 0.33304,
+          "flt_x": 0.3161,
+          "dx_flt_minus_raw": -0.01694,
+          "raw_prog_pct": 17.4,
+          "flt_prog_pct": 11.4,
+          "raw_y": 0.39783,
+          "flt_y": 0.39826
+        },
+        {
+          "frame_id": 315,
+          "rel_t_s": 15.7709,
+          "raw_x": 0.35046,
+          "flt_x": 0.33194,
+          "dx_flt_minus_raw": -0.01852,
+          "raw_prog_pct": 23.7,
+          "flt_prog_pct": 17.0,
+          "raw_y": 0.39629,
+          "flt_y": 0.39772
+        },
+        {
+          "frame_id": 316,
+          "rel_t_s": 15.8225,
+          "raw_x": 0.37318,
+          "flt_x": 0.35304,
+          "dx_flt_minus_raw": -0.02014,
+          "raw_prog_pct": 31.8,
+          "flt_prog_pct": 24.6,
+          "raw_y": 0.38665,
+          "flt_y": 0.39417
+        },
+        {
+          "frame_id": 317,
+          "rel_t_s": 15.8663,
+          "raw_x": 0.38952,
+          "flt_x": 0.37098,
+          "dx_flt_minus_raw": -0.01854,
+          "raw_prog_pct": 37.7,
+          "flt_prog_pct": 31.0,
+          "raw_y": 0.38539,
+          "flt_y": 0.39151
+        },
+        {
+          "frame_id": 318,
+          "rel_t_s": 15.9153,
+          "raw_x": 0.41582,
+          "flt_x": 0.39525,
+          "dx_flt_minus_raw": -0.02057,
+          "raw_prog_pct": 47.1,
+          "flt_prog_pct": 39.7,
+          "raw_y": 0.38836,
+          "flt_y": 0.39049
+        },
+        {
+          "frame_id": 319,
+          "rel_t_s": 15.9638,
+          "raw_x": 0.43774,
+          "flt_x": 0.41869,
+          "dx_flt_minus_raw": -0.01904,
+          "raw_prog_pct": 54.9,
+          "flt_prog_pct": 48.1,
+          "raw_y": 0.38762,
+          "flt_y": 0.38958
+        },
+        {
+          "frame_id": 320,
+          "rel_t_s": 16.0101,
+          "raw_x": 0.4576,
+          "flt_x": 0.43998,
+          "dx_flt_minus_raw": -0.01762,
+          "raw_prog_pct": 62.0,
+          "flt_prog_pct": 55.7,
+          "raw_y": 0.37683,
+          "flt_y": 0.38537
+        },
+        {
+          "frame_id": 321,
+          "rel_t_s": 16.0634,
+          "raw_x": 0.47874,
+          "flt_x": 0.4625,
+          "dx_flt_minus_raw": -0.01624,
+          "raw_prog_pct": 69.6,
+          "flt_prog_pct": 63.8,
+          "raw_y": 0.37028,
+          "flt_y": 0.37958
+        },
+        {
+          "frame_id": 322,
+          "rel_t_s": 16.1234,
+          "raw_x": 0.49301,
+          "flt_x": 0.48065,
+          "dx_flt_minus_raw": -0.01236,
+          "raw_prog_pct": 74.7,
+          "flt_prog_pct": 70.3,
+          "raw_y": 0.36884,
+          "flt_y": 0.37513
+        },
+        {
+          "frame_id": 323,
+          "rel_t_s": 16.171,
+          "raw_x": 0.50286,
+          "flt_x": 0.49232,
+          "dx_flt_minus_raw": -0.01054,
+          "raw_prog_pct": 78.2,
+          "flt_prog_pct": 74.5,
+          "raw_y": 0.36726,
+          "flt_y": 0.37231
+        },
+        {
+          "frame_id": 324,
+          "rel_t_s": 16.2189,
+          "raw_x": 0.51335,
+          "flt_x": 0.50315,
+          "dx_flt_minus_raw": -0.0102,
+          "raw_prog_pct": 82.0,
+          "flt_prog_pct": 78.3,
+          "raw_y": 0.36838,
+          "flt_y": 0.37093
+        },
+        {
+          "frame_id": 325,
+          "rel_t_s": 16.2703,
+          "raw_x": 0.52174,
+          "flt_x": 0.51277,
+          "dx_flt_minus_raw": -0.00898,
+          "raw_prog_pct": 85.0,
+          "flt_prog_pct": 81.8,
+          "raw_y": 0.36768,
+          "flt_y": 0.36978
+        },
+        {
+          "frame_id": 326,
+          "rel_t_s": 16.314,
+          "raw_x": 0.53059,
+          "flt_x": 0.52112,
+          "dx_flt_minus_raw": -0.00948,
+          "raw_prog_pct": 88.2,
+          "flt_prog_pct": 84.8,
+          "raw_y": 0.3637,
+          "flt_y": 0.36783
+        },
+        {
+          "frame_id": 327,
+          "rel_t_s": 16.3629,
+          "raw_x": 0.53867,
+          "flt_x": 0.52965,
+          "dx_flt_minus_raw": -0.00902,
+          "raw_prog_pct": 91.1,
+          "flt_prog_pct": 87.8,
+          "raw_y": 0.35829,
+          "flt_y": 0.36445
+        },
+        {
+          "frame_id": 328,
+          "rel_t_s": 16.4107,
+          "raw_x": 0.54646,
+          "flt_x": 0.53757,
+          "dx_flt_minus_raw": -0.00889,
+          "raw_prog_pct": 93.8,
+          "flt_prog_pct": 90.7,
+          "raw_y": 0.35632,
+          "flt_y": 0.36159
+        }
+      ]
+    }
+  ],
+  "qualified_historical_debug_segments": [],
+  "all_trials": [
+    {
+      "trial": "Trial 1 (Historical)",
+      "session": "Engineer4-HandAudio-fast-2ovbjth5",
+      "provenance": {
+        "cohort": "historical_debug",
+        "session_dir": "D:\\GitHub\\Engineer4-HandAudio-fast-2ovbjth5",
+        "exe_path": "D:\\GitHub\\HandEye_ARVR_Tracker\\out\\build\\windows-debug\\core_engine.exe",
+        "exe_sha256": "3A3F05472A441E225006A276D03297A38135F13827E83F1B13CA278E46167200",
+        "git_commit": "6354a143964d7f4aa8f1957bed0a2eed59e37341",
+        "git_branch": "codex/engineer4-dsp-recorder",
+        "matches_release_exe": false,
+        "scored_authorized_flag": null,
+        "camera_source": "640x480 @ 60.0 FPS | pool=8 (7.0 MB) | policy=latest-only",
+        "filter_line": "dsp_filter (Eng 4) hand 1.2/4/1 gaze 0.8/6/1.5",
+        "os_line": "OS integration (dry run, mouse untouched). Starts PAUSED (Ctrl+Alt+P or the tray menu to pause/resume).",
+        "console_counts": {
+          "captured": 1100,
+          "processed": 1100,
+          "evicted": 0,
+          "skipped": 0,
+          "stale": 0,
+          "pyerr": 0
+        }
+      },
+      "recorder_and_cadence": {
+        "recorder_integrity_pass": true,
+        "timestamps_strictly_increasing": true,
+        "initial_frame_initialized_equals_raw": true,
+        "header": "E4REC BEGIN version=2 channel=hand capacity=4096 min_cutoff=1.2 beta=4 derivative_cutoff=1 min_dt=9.9999999999999995e-07 reset_gap=0.25",
+        "footer": "E4REC END submitted=1100 attempted=1100 stored=1100 overflow=0 config_changes=0 complete=1",
+        "rows": 1100,
+        "neutral_tracked_rows": 1100,
+        "held_rows": 0,
+        "lost_rows": 0,
+        "id_gaps": 0,
+        "span_s": 55.0508,
+        "hz": 19.9634,
+        "gap_p50_ms": 48.25,
+        "gap_p95_ms": 64.36,
+        "gap_max_ms": 70.28,
+        "gaps_above_100ms": 0
+      },
+      "independent_replay": {
+        "rows_replayed": 1100,
+        "status_mismatches": 0,
+        "max_abs_err_x": 0.0,
+        "max_abs_err_y": 0.0,
+        "pass": true
+      },
+      "v5_source": "computed_readonly_temp_via_check_protocol_readiness_exact.py",
+      "original_v5_complete_trial_verdict": "INCONCLUSIVE",
+      "original_scored_verdict": null,
+      "baseline_qualified": true,
+      "baseline": {
+        "n": 40,
+        "sd": 0.004578346755288943,
+        "rng": 0.01755291223526001,
+        "slope": 0.0046176200008579416,
+        "mean_x": 0.27916043251752853,
+        "mean_y": 0.26627887785434723,
+        "t0": 3.0333791000000003,
+        "t1": 4.9858935,
+        "qualified": true
+      },
+      "legs": [
+        {
+          "trial": "Trial 1 (Historical)",
+          "cohort": "historical_debug",
+          "leg": "LEFT_TO_RIGHT",
+          "v5_leg_verdict": "INCONCLUSIVE",
+          "starting_ref_qualified": true,
+          "starting_ref": {
+            "n": 40,
+            "sd": 0.004578346755288943,
+            "rng": 0.01755291223526001,
+            "slope": 0.0046176200008579416,
+            "mean_x": 0.27916043251752853,
+            "mean_y": 0.26627887785434723,
+            "t0": 3.0333791000000003,
+            "t1": 4.9858935,
+            "qualified": true
+          },
+          "arrival_qualified": false,
+          "arrival": {
+            "n": null,
+            "sd": null,
+            "rng": null,
+            "slope": null,
+            "mean_x": null,
+            "mean_y": null,
+            "t0": null,
+            "t1": null,
+            "qualified": null
+          },
+          "amplitude": null,
+          "y_diff": null,
+          "raw_10_90_ms": null,
+          "crossing_intervals": null,
+          "interruptions": null,
+          "independently_qualified_segment": false,
+          "exploratory_dsp_metrics": null
+        },
+        {
+          "trial": "Trial 1 (Historical)",
+          "cohort": "historical_debug",
+          "leg": "RIGHT_TO_LEFT",
+          "v5_leg_verdict": "INCONCLUSIVE",
+          "starting_ref_qualified": false,
+          "starting_ref": {
+            "n": null,
+            "sd": null,
+            "rng": null,
+            "slope": null,
+            "mean_x": null,
+            "mean_y": null,
+            "t0": null,
+            "t1": null,
+            "qualified": null
+          },
+          "arrival_qualified": false,
+          "arrival": {
+            "n": null,
+            "sd": null,
+            "rng": null,
+            "slope": null,
+            "mean_x": null,
+            "mean_y": null,
+            "t0": null,
+            "t1": null,
+            "qualified": null
+          },
+          "amplitude": null,
+          "y_diff": null,
+          "raw_10_90_ms": null,
+          "crossing_intervals": null,
+          "interruptions": null,
+          "independently_qualified_segment": false,
+          "exploratory_dsp_metrics": null
+        }
+      ]
+    },
+    {
+      "trial": "Trial 2 (Historical)",
+      "session": "Engineer4-HandAudio-fast-delpnvpr",
+      "provenance": {
+        "cohort": "historical_debug",
+        "session_dir": "D:\\GitHub\\Engineer4-HandAudio-fast-delpnvpr",
+        "exe_path": "D:\\GitHub\\HandEye_ARVR_Tracker\\out\\build\\windows-debug\\core_engine.exe",
+        "exe_sha256": "3A3F05472A441E225006A276D03297A38135F13827E83F1B13CA278E46167200",
+        "git_commit": "6354a143964d7f4aa8f1957bed0a2eed59e37341",
+        "git_branch": "codex/engineer4-dsp-recorder",
+        "matches_release_exe": false,
+        "scored_authorized_flag": null,
+        "camera_source": "640x480 @ 60.0 FPS | pool=8 (7.0 MB) | policy=latest-only",
+        "filter_line": "dsp_filter (Eng 4) hand 1.2/4/1 gaze 0.8/6/1.5",
+        "os_line": "OS integration (dry run, mouse untouched). Starts PAUSED (Ctrl+Alt+P or the tray menu to pause/resume).",
+        "console_counts": {
+          "captured": 1055,
+          "processed": 1055,
+          "evicted": 0,
+          "skipped": 0,
+          "stale": 0,
+          "pyerr": 0
+        }
+      },
+      "recorder_and_cadence": {
+        "recorder_integrity_pass": true,
+        "timestamps_strictly_increasing": true,
+        "initial_frame_initialized_equals_raw": true,
+        "header": "E4REC BEGIN version=2 channel=hand capacity=4096 min_cutoff=1.2 beta=4 derivative_cutoff=1 min_dt=9.9999999999999995e-07 reset_gap=0.25",
+        "footer": "E4REC END submitted=1055 attempted=1055 stored=1055 overflow=0 config_changes=0 complete=1",
+        "rows": 1055,
+        "neutral_tracked_rows": 1050,
+        "held_rows": 5,
+        "lost_rows": 0,
+        "id_gaps": 0,
+        "span_s": 55.0261,
+        "hz": 19.1545,
+        "gap_p50_ms": 48.52,
+        "gap_p95_ms": 67.67,
+        "gap_max_ms": 86.41,
+        "gaps_above_100ms": 0
+      },
+      "independent_replay": {
+        "rows_replayed": 1050,
+        "status_mismatches": 0,
+        "max_abs_err_x": 0.0,
+        "max_abs_err_y": 0.0,
+        "pass": true
+      },
+      "v5_source": "computed_readonly_temp_via_check_protocol_readiness_exact.py",
+      "original_v5_complete_trial_verdict": "FAIL",
+      "original_scored_verdict": "['trace_sha256', 'protocol_sha256', 'frames']",
+      "baseline_qualified": false,
+      "baseline": {
+        "n": 40,
+        "sd": 0.006409454858762263,
+        "rng": 0.025099962949752808,
+        "slope": 0.00827953759324242,
+        "mean_x": 0.29749773666262624,
+        "mean_y": 0.24533010758459567,
+        "t0": 3.0089900000000007,
+        "t1": 4.9630408,
+        "qualified": false
+      },
+      "legs": []
+    },
+    {
+      "trial": "Trial 3 (Historical)",
+      "session": "Engineer4-HandAudio-fast-uippxoia",
+      "provenance": {
+        "cohort": "historical_debug",
+        "session_dir": "D:\\GitHub\\Engineer4-HandAudio-fast-uippxoia",
+        "exe_path": "D:\\GitHub\\HandEye_ARVR_Tracker\\out\\build\\windows-debug\\core_engine.exe",
+        "exe_sha256": "3A3F05472A441E225006A276D03297A38135F13827E83F1B13CA278E46167200",
+        "git_commit": "6354a143964d7f4aa8f1957bed0a2eed59e37341",
+        "git_branch": "codex/engineer4-dsp-recorder",
+        "matches_release_exe": false,
+        "scored_authorized_flag": null,
+        "camera_source": "640x480 @ 60.0 FPS | pool=8 (7.0 MB) | policy=latest-only",
+        "filter_line": "dsp_filter (Eng 4) hand 1.2/4/1 gaze 0.8/6/1.5",
+        "os_line": "OS integration (dry run, mouse untouched). Starts PAUSED (Ctrl+Alt+P or the tray menu to pause/resume).",
+        "console_counts": {
+          "captured": 826,
+          "processed": 826,
+          "evicted": 0,
+          "skipped": 0,
+          "stale": 0,
+          "pyerr": 0
+        }
+      },
+      "recorder_and_cadence": {
+        "recorder_integrity_pass": true,
+        "timestamps_strictly_increasing": true,
+        "initial_frame_initialized_equals_raw": true,
+        "header": "E4REC BEGIN version=2 channel=hand capacity=4096 min_cutoff=1.2 beta=4 derivative_cutoff=1 min_dt=9.9999999999999995e-07 reset_gap=0.25",
+        "footer": "E4REC END submitted=826 attempted=826 stored=826 overflow=0 config_changes=0 complete=1",
+        "rows": 826,
+        "neutral_tracked_rows": 822,
+        "held_rows": 4,
+        "lost_rows": 0,
+        "id_gaps": 0,
+        "span_s": 55.0341,
+        "hz": 14.9907,
+        "gap_p50_ms": 64.31,
+        "gap_p95_ms": 80.36,
+        "gap_max_ms": 85.78,
+        "gaps_above_100ms": 0
+      },
+      "independent_replay": {
+        "rows_replayed": 822,
+        "status_mismatches": 0,
+        "max_abs_err_x": 0.0,
+        "max_abs_err_y": 0.0,
+        "pass": true
+      },
+      "v5_source": "check_protocol_readiness_exact_rc_1",
+      "original_v5_complete_trial_verdict": "SCORER_REJECTED(rc=1)",
+      "original_scored_verdict": "['trace_hash', 'protocol_hash', 'footer']",
+      "baseline_qualified": false,
+      "baseline": {
+        "n": null,
+        "sd": null,
+        "rng": null,
+        "slope": null,
+        "mean_x": null,
+        "mean_y": null,
+        "t0": null,
+        "t1": null,
+        "qualified": false
+      },
+      "legs": []
+    },
+    {
+      "trial": "Trial 4 (Historical)",
+      "session": "Engineer4-HandAudio-fast-c_cr_7up",
+      "provenance": {
+        "cohort": "historical_debug",
+        "session_dir": "D:\\GitHub\\Engineer4-HandFAST-Trial4-713495f0\\Engineer4-HandAudio-fast-c_cr_7up",
+        "exe_path": "D:\\GitHub\\HandEye_ARVR_Tracker\\out\\build\\windows-debug\\core_engine.exe",
+        "exe_sha256": "3A3F05472A441E225006A276D03297A38135F13827E83F1B13CA278E46167200",
+        "git_commit": "6354a143964d7f4aa8f1957bed0a2eed59e37341",
+        "git_branch": "codex/engineer4-dsp-recorder",
+        "matches_release_exe": false,
+        "scored_authorized_flag": null,
+        "camera_source": "640x480 @ 60.0 FPS | pool=8 (7.0 MB) | policy=latest-only",
+        "filter_line": "dsp_filter (Eng 4) hand 1.2/4/1 gaze 0.8/6/1.5",
+        "os_line": "OS integration (dry run, mouse untouched). Starts PAUSED (Ctrl+Alt+P or the tray menu to pause/resume).",
+        "console_counts": {
+          "captured": 1647,
+          "processed": 1645,
+          "evicted": 0,
+          "skipped": 0,
+          "stale": 2,
+          "pyerr": 0
+        }
+      },
+      "recorder_and_cadence": {
+        "recorder_integrity_pass": true,
+        "timestamps_strictly_increasing": true,
+        "initial_frame_initialized_equals_raw": true,
+        "header": "E4REC BEGIN version=2 channel=hand capacity=4096 min_cutoff=1.2 beta=4 derivative_cutoff=1 min_dt=9.9999999999999995e-07 reset_gap=0.25",
+        "footer": "E4REC END submitted=1645 attempted=1645 stored=1645 overflow=0 config_changes=0 complete=1",
+        "rows": 1645,
+        "neutral_tracked_rows": 1640,
+        "held_rows": 5,
+        "lost_rows": 0,
+        "id_gaps": 2,
+        "span_s": 55.0352,
+        "hz": 29.8718,
+        "gap_p50_ms": 32.15,
+        "gap_p95_ms": 47.98,
+        "gap_max_ms": 64.57,
+        "gaps_above_100ms": 0
+      },
+      "independent_replay": {
+        "rows_replayed": 1640,
+        "status_mismatches": 0,
+        "max_abs_err_x": 0.0,
+        "max_abs_err_y": 0.0,
+        "pass": true
+      },
+      "v5_source": "check_protocol_readiness_exact_rc_1",
+      "original_v5_complete_trial_verdict": "SCORER_REJECTED(rc=1)",
+      "original_scored_verdict": null,
+      "baseline_qualified": false,
+      "baseline": {
+        "n": null,
+        "sd": null,
+        "rng": null,
+        "slope": null,
+        "mean_x": null,
+        "mean_y": null,
+        "t0": null,
+        "t1": null,
+        "qualified": false
+      },
+      "legs": []
+    },
+    {
+      "trial": "H1 (Unscored Qual)",
+      "session": "main-h1-640x480-unscored-ap6rc50c",
+      "provenance": {
+        "cohort": "release_640x480",
+        "session_dir": "D:\\GitHub\\E4-Physical-20261129-1795968221626\\main-h1-640x480-unscored-ap6rc50c",
+        "exe_sha256": "3E867D5279003743B297C6BC607ABAA4DCFE0350CA3DE05D8C3282A44D38C0B2",
+        "exe_path": "D:\\GitHub\\Antigravity_Evidence\\E4_CompleteIntegration_PR3_PR12_2026-11-29_16-43-22\\builds\\pr3_pr12_release\\core_engine.exe",
+        "matches_release_exe": true,
+        "scored_authorized_flag": false,
+        "camera_source": "640x480 FOURCC=YUY2 @ 60.000 FPS | pool=8 (7.0 MB) | policy=latest-only",
+        "filter_line": "dsp_filter (Eng 4) hand 1.2/4/1 gaze 0.8/6/1.5",
+        "os_line": "OS integration (dry run, mouse untouched). Starts PAUSED (Ctrl+Alt+P or the tray menu to pause/resume).",
+        "console_counts": {
+          "captured": 1100,
+          "processed": 1100,
+          "evicted": 0,
+          "skipped": 0,
+          "stale": 0,
+          "pyerr": 0
+        }
+      },
+      "recorder_and_cadence": {
+        "recorder_integrity_pass": true,
+        "timestamps_strictly_increasing": true,
+        "initial_frame_initialized_equals_raw": true,
+        "header": "E4REC BEGIN version=2 channel=hand capacity=4096 min_cutoff=1.2 beta=4 derivative_cutoff=1 min_dt=9.9999999999999995e-07 reset_gap=0.25",
+        "footer": "E4REC END submitted=1100 attempted=1100 stored=1100 overflow=0 config_changes=0 complete=1",
+        "rows": 1100,
+        "neutral_tracked_rows": 1100,
+        "held_rows": 0,
+        "lost_rows": 0,
+        "id_gaps": 0,
+        "span_s": 55.0406,
+        "hz": 19.9671,
+        "gap_p50_ms": 48.19,
+        "gap_p95_ms": 64.63,
+        "gap_max_ms": 69.36,
+        "gaps_above_100ms": 0
+      },
+      "independent_replay": {
+        "rows_replayed": 1100,
+        "status_mismatches": 0,
+        "max_abs_err_x": 0.0,
+        "max_abs_err_y": 0.0,
+        "pass": true
+      },
+      "v5_source": "D:\\GitHub\\E4-Physical-20261129-1795968221626\\main-h1-640x480-unscored-ap6rc50c\\h1-v5.json",
+      "original_v5_complete_trial_verdict": "PASS",
+      "original_scored_verdict": null,
+      "baseline_qualified": true,
+      "baseline": {
+        "n": 40,
+        "sd": 0.001540303057478843,
+        "rng": 0.004923403263092041,
+        "slope": 0.00024165932400999757,
+        "mean_x": 0.25472565442323686,
+        "mean_y": 0.4230819933116436,
+        "t0": 3.0229694,
+        "t1": 4.9768253,
+        "qualified": true
+      },
+      "legs": [
+        {
+          "trial": "H1 (Unscored Qual)",
+          "cohort": "release_640x480",
+          "leg": "LEFT_TO_RIGHT",
+          "v5_leg_verdict": "PASS",
+          "starting_ref_qualified": true,
+          "starting_ref": {
+            "n": 40,
+            "sd": 0.001540303057478843,
+            "rng": 0.004923403263092041,
+            "slope": 0.00024165932400999757,
+            "mean_x": 0.25472565442323686,
+            "mean_y": 0.4230819933116436,
+            "t0": 3.0229694,
+            "t1": 4.9768253,
+            "qualified": true
+          },
+          "arrival_qualified": true,
+          "arrival": {
+            "n": 41,
+            "sd": 0.004590175466868127,
+            "rng": 0.022029757499694824,
+            "slope": 0.004634906784572178,
+            "mean_x": 0.6495906957765905,
+            "mean_y": 0.4339171371808866,
+            "t0": 15.200652400000001,
+            "t1": 17.1993973,
+            "qualified": true
+          },
+          "amplitude": 0.3948650413533536,
+          "y_diff": 0.010835143869243002,
+          "raw_10_90_ms": [
+            301.7,
+            400.89
+          ],
+          "crossing_intervals": 8,
+          "interruptions": [],
+          "independently_qualified_segment": true,
+          "exploratory_dsp_metrics": {
+            "leg": "LEFT_TO_RIGHT",
+            "verdict": "PASS",
+            "a_raw_mean_x": 0.25472565442323686,
+            "b_raw_mean_x": 0.6495906957765905,
+            "amplitude": 0.3948650413533536,
+            "endpoint_abs_dy": 0.010835143869243002,
+            "max_adjacent_gap_ms": 67.31139999999947,
+            "integrity_problems": [],
+            "crossing_intervals": 8,
+            "raw_10_90_duration_ms": [
+              301.69970000000035,
+              400.88530000000054
+            ],
+            "speed_category_verdict": "PASS",
+            "crossings_s": {
+              "raw_10": [
+                14.3509248,
+                14.4009512
+              ],
+              "raw_50": [
+                14.5428237,
+                14.5908981
+              ],
+              "raw_90": [
+                14.7026509,
+                14.7518101
+              ],
+              "flt_10": [
+                14.4009512,
+                14.4470492
+              ],
+              "flt_50": [
+                14.5908981,
+                14.640034
+              ],
+              "flt_90": [
+                14.7518101,
+                14.799005
+              ]
+            },
+            "recrossings": {
+              "raw_10": 0,
+              "raw_50": 0,
+              "raw_90": 0,
+              "flt_10": 0,
+              "flt_50": 0,
+              "flt_90": 0
+            },
+            "added_delay_50_ms": [
+              0.0,
+              97.21030000000042
+            ],
+            "added_delay_50_verdict": "PASS",
+            "added_delay_90_ms": [
+              0.0,
+              96.35409999999922
+            ],
+            "added_delay_90_verdict": "PASS",
+            "settling": {
+              "band": 0.01974325206766768,
+              "band_fraction_of_amplitude": 0.05,
+              "band_ok": true,
+              "raw": {
+                "bracketed": true,
+                "lo_idx": 302,
+                "hi_idx": 303,
+                "bracket_s": [
+                  15.106802199999999,
+                  15.151243899999999
+                ],
+                "dwell_observed_s": 0.5454884,
+                "dwell_end_idx": 314
+              },
+              "filtered": {
+                "bracketed": true,
+                "lo_idx": 303,
+                "hi_idx": 304,
+                "bracket_s": [
+                  15.151243899999999,
+                  15.200652400000001
+                ],
+                "dwell_observed_s": 0.5436987999999978,
+                "dwell_end_idx": 315
+              },
+              "added_delay_ms": [
+                0.0,
+                93.8502000000021
+              ],
+              "verdict": "PASS"
+            },
+            "descriptive_fidelity": {
+              "movement_rows": 10,
+              "x_rms_diff": 0.02569208631357341,
+              "rms_2d_diff": 0.027991463219780095,
+              "max_displacement_diff": 0.03310711442069597,
+              "arrival_endpoint_mean_dx": 0.0010578568039219948,
+              "arrival_endpoint_mean_dy": -0.0009186911464641578,
+              "raw_overshoot": 0.033511792741170776,
+              "filtered_overshoot": 0.02944503019882394
+            }
+          },
+          "trajectory_10_90": [
+            {
+              "frame_id": 287,
+              "rel_t_s": 14.3509,
+              "raw_x": 0.28598,
+              "flt_x": 0.26722,
+              "dx_flt_minus_raw": -0.01876,
+              "raw_prog_pct": 7.9,
+              "flt_prog_pct": 3.2,
+              "raw_y": 0.42564,
+              "flt_y": 0.43054
+            },
+            {
+              "frame_id": 288,
+              "rel_t_s": 14.401,
+              "raw_x": 0.31868,
+              "flt_x": 0.29149,
+              "dx_flt_minus_raw": -0.0272,
+              "raw_prog_pct": 16.2,
+              "flt_prog_pct": 9.3,
+              "raw_y": 0.41649,
+              "flt_y": 0.42587
+            },
+            {
+              "frame_id": 289,
+              "rel_t_s": 14.447,
+              "raw_x": 0.35595,
+              "flt_x": 0.32495,
+              "dx_flt_minus_raw": -0.031,
+              "raw_prog_pct": 25.6,
+              "flt_prog_pct": 17.8,
+              "raw_y": 0.40803,
+              "flt_y": 0.41966
+            },
+            {
+              "frame_id": 290,
+              "rel_t_s": 14.4947,
+              "raw_x": 0.39659,
+              "flt_x": 0.3662,
+              "dx_flt_minus_raw": -0.03039,
+              "raw_prog_pct": 35.9,
+              "flt_prog_pct": 28.2,
+              "raw_y": 0.3989,
+              "flt_y": 0.41165
+            },
+            {
+              "frame_id": 291,
+              "rel_t_s": 14.5428,
+              "raw_x": 0.43104,
+              "flt_x": 0.40524,
+              "dx_flt_minus_raw": -0.02579,
+              "raw_prog_pct": 44.7,
+              "flt_prog_pct": 38.1,
+              "raw_y": 0.38959,
+              "flt_y": 0.40257
+            },
+            {
+              "frame_id": 292,
+              "rel_t_s": 14.5909,
+              "raw_x": 0.4717,
+              "flt_x": 0.44647,
+              "dx_flt_minus_raw": -0.02524,
+              "raw_prog_pct": 54.9,
+              "flt_prog_pct": 48.6,
+              "raw_y": 0.3897,
+              "flt_y": 0.39729
+            },
+            {
+              "frame_id": 293,
+              "rel_t_s": 14.64,
+              "raw_x": 0.52425,
+              "flt_x": 0.49671,
+              "dx_flt_minus_raw": -0.02754,
+              "raw_prog_pct": 68.3,
+              "flt_prog_pct": 61.3,
+              "raw_y": 0.39658,
+              "flt_y": 0.39702
+            },
+            {
+              "frame_id": 294,
+              "rel_t_s": 14.7027,
+              "raw_x": 0.57123,
+              "flt_x": 0.54885,
+              "dx_flt_minus_raw": -0.02237,
+              "raw_prog_pct": 80.2,
+              "flt_prog_pct": 74.5,
+              "raw_y": 0.40841,
+              "flt_y": 0.40144
+            },
+            {
+              "frame_id": 295,
+              "rel_t_s": 14.7518,
+              "raw_x": 0.61754,
+              "flt_x": 0.59379,
+              "dx_flt_minus_raw": -0.02374,
+              "raw_prog_pct": 91.9,
+              "flt_prog_pct": 85.9,
+              "raw_y": 0.42511,
+              "flt_y": 0.40837
+            },
+            {
+              "frame_id": 296,
+              "rel_t_s": 14.799,
+              "raw_x": 0.65746,
+              "flt_x": 0.63511,
+              "dx_flt_minus_raw": -0.02235,
+              "raw_prog_pct": 102.0,
+              "flt_prog_pct": 96.3,
+              "raw_y": 0.43356,
+              "flt_y": 0.41713
+            }
+          ]
+        },
+        {
+          "trial": "H1 (Unscored Qual)",
+          "cohort": "release_640x480",
+          "leg": "RIGHT_TO_LEFT",
+          "v5_leg_verdict": "PASS",
+          "starting_ref_qualified": true,
+          "starting_ref": {
+            "n": 41,
+            "sd": 0.004590175466868127,
+            "rng": 0.022029757499694824,
+            "slope": 0.004634906784572178,
+            "mean_x": 0.6495906957765905,
+            "mean_y": 0.4339171371808866,
+            "t0": 15.200652400000001,
+            "t1": 17.1993973,
+            "qualified": true
+          },
+          "arrival_qualified": true,
+          "arrival": {
+            "n": 40,
+            "sd": 0.00333957057361216,
+            "rng": 0.012224823236465454,
+            "slope": 0.003542597213677201,
+            "mean_x": 0.20294676460325717,
+            "mean_y": 0.4280052177608013,
+            "t0": 29.425450100000003,
+            "t1": 31.3760265,
+            "qualified": true
+          },
+          "amplitude": 0.4466439311733333,
+          "y_diff": 0.005911919420085288,
+          "raw_10_90_ms": [
+            350.7,
+            445.64
+          ],
+          "crossing_intervals": 9,
+          "interruptions": [],
+          "independently_qualified_segment": true,
+          "exploratory_dsp_metrics": {
+            "leg": "RIGHT_TO_LEFT",
+            "verdict": "PASS",
+            "a_raw_mean_x": 0.6495906957765905,
+            "b_raw_mean_x": 0.20294676460325717,
+            "amplitude": 0.4466439311733333,
+            "endpoint_abs_dy": 0.005911919420085288,
+            "max_adjacent_gap_ms": 67.86199999999809,
+            "integrity_problems": [],
+            "crossing_intervals": 9,
+            "raw_10_90_duration_ms": [
+              350.7019000000007,
+              445.6410999999996
+            ],
+            "speed_category_verdict": "PASS",
+            "crossings_s": {
+              "raw_10": [
+                28.833283100000003,
+                28.8812582
+              ],
+              "raw_50": [
+                28.9788369,
+                29.025144
+              ],
+              "raw_90": [
+                29.231960100000002,
+                29.278924200000002
+              ],
+              "flt_10": [
+                28.8812582,
+                28.9289536
+              ],
+              "flt_50": [
+                29.025144,
+                29.0731997
+              ],
+              "flt_90": [
+                29.278924200000002,
+                29.328014000000003
+              ]
+            },
+            "recrossings": {
+              "raw_10": 0,
+              "raw_50": 0,
+              "raw_90": 0,
+              "flt_10": 0,
+              "flt_50": 0,
+              "flt_90": 0
+            },
+            "added_delay_50_ms": [
+              0.0,
+              94.36279999999897
+            ],
+            "added_delay_50_verdict": "PASS",
+            "added_delay_90_ms": [
+              0.0,
+              96.05390000000114
+            ],
+            "added_delay_90_verdict": "PASS",
+            "settling": {
+              "band": 0.022332196558666667,
+              "band_fraction_of_amplitude": 0.05,
+              "band_ok": true,
+              "raw": {
+                "bracketed": true,
+                "lo_idx": 586,
+                "hi_idx": 587,
+                "bracket_s": [
+                  29.328014000000003,
+                  29.374858600000003
+                ],
+                "dwell_observed_s": 0.516978199999997,
+                "dwell_end_idx": 597
+              },
+              "filtered": {
+                "bracketed": true,
+                "lo_idx": 587,
+                "hi_idx": 588,
+                "bracket_s": [
+                  29.374858600000003,
+                  29.425450100000003
+                ],
+                "dwell_observed_s": 0.510212499999998,
+                "dwell_end_idx": 598
+              },
+              "added_delay_ms": [
+                0.0,
+                97.43609999999947
+              ],
+              "verdict": "PASS"
+            },
+            "descriptive_fidelity": {
+              "movement_rows": 11,
+              "x_rms_diff": 0.02646652431226346,
+              "rms_2d_diff": 0.029245553375060178,
+              "max_displacement_diff": 0.06233982527354611,
+              "arrival_endpoint_mean_dx": 0.000726318568548974,
+              "arrival_endpoint_mean_dy": -2.7732989026765797e-06,
+              "raw_overshoot": 0.006439191475510586,
+              "filtered_overshoot": 0.00439529150711665
+            }
+          },
+          "trajectory_10_90": [
+            {
+              "frame_id": 576,
+              "rel_t_s": 28.8333,
+              "raw_x": 0.62649,
+              "flt_x": 0.65222,
+              "dx_flt_minus_raw": 0.02573,
+              "raw_prog_pct": 5.2,
+              "flt_prog_pct": -0.6,
+              "raw_y": 0.42968,
+              "flt_y": 0.43134
+            },
+            {
+              "frame_id": 577,
+              "rel_t_s": 28.8813,
+              "raw_x": 0.59196,
+              "flt_x": 0.62328,
+              "dx_flt_minus_raw": 0.03132,
+              "raw_prog_pct": 12.9,
+              "flt_prog_pct": 5.9,
+              "raw_y": 0.42662,
+              "flt_y": 0.42998
+            },
+            {
+              "frame_id": 578,
+              "rel_t_s": 28.929,
+              "raw_x": 0.5649,
+              "flt_x": 0.59233,
+              "dx_flt_minus_raw": 0.02743,
+              "raw_prog_pct": 19.0,
+              "flt_prog_pct": 12.8,
+              "raw_y": 0.42585,
+              "flt_y": 0.42876
+            },
+            {
+              "frame_id": 579,
+              "rel_t_s": 28.9788,
+              "raw_x": 0.44457,
+              "flt_x": 0.49598,
+              "dx_flt_minus_raw": 0.05141,
+              "raw_prog_pct": 45.9,
+              "flt_prog_pct": 34.4,
+              "raw_y": 0.4883,
+              "flt_y": 0.45304
+            },
+            {
+              "frame_id": 580,
+              "rel_t_s": 29.0251,
+              "raw_x": 0.41449,
+              "flt_x": 0.4427,
+              "dx_flt_minus_raw": 0.02822,
+              "raw_prog_pct": 52.6,
+              "flt_prog_pct": 46.3,
+              "raw_y": 0.43306,
+              "flt_y": 0.44674
+            },
+            {
+              "frame_id": 581,
+              "rel_t_s": 29.0732,
+              "raw_x": 0.36952,
+              "flt_x": 0.39379,
+              "dx_flt_minus_raw": 0.02427,
+              "raw_prog_pct": 62.7,
+              "flt_prog_pct": 57.3,
+              "raw_y": 0.43817,
+              "flt_y": 0.44429
+            },
+            {
+              "frame_id": 582,
+              "rel_t_s": 29.1372,
+              "raw_x": 0.32277,
+              "flt_x": 0.3427,
+              "dx_flt_minus_raw": 0.01992,
+              "raw_prog_pct": 73.2,
+              "flt_prog_pct": 68.7,
+              "raw_y": 0.44745,
+              "flt_y": 0.4454
+            },
+            {
+              "frame_id": 583,
+              "rel_t_s": 29.1846,
+              "raw_x": 0.29625,
+              "flt_x": 0.31276,
+              "dx_flt_minus_raw": 0.01651,
+              "raw_prog_pct": 79.1,
+              "flt_prog_pct": 75.4,
+              "raw_y": 0.44214,
+              "flt_y": 0.44451
+            },
+            {
+              "frame_id": 584,
+              "rel_t_s": 29.232,
+              "raw_x": 0.26251,
+              "flt_x": 0.28066,
+              "dx_flt_minus_raw": 0.01815,
+              "raw_prog_pct": 86.7,
+              "flt_prog_pct": 82.6,
+              "raw_y": 0.4381,
+              "flt_y": 0.44274
+            },
+            {
+              "frame_id": 585,
+              "rel_t_s": 29.2789,
+              "raw_x": 0.24196,
+              "flt_x": 0.25653,
+              "dx_flt_minus_raw": 0.01457,
+              "raw_prog_pct": 91.3,
+              "flt_prog_pct": 88.0,
+              "raw_y": 0.43065,
+              "flt_y": 0.43903
+            },
+            {
+              "frame_id": 586,
+              "rel_t_s": 29.328,
+              "raw_x": 0.23526,
+              "flt_x": 0.24365,
+              "dx_flt_minus_raw": 0.00839,
+              "raw_prog_pct": 92.8,
+              "flt_prog_pct": 90.9,
+              "raw_y": 0.42281,
+              "flt_y": 0.43336
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "trial": "Trial 5 (Scored)",
+      "session": "main-hand-fast-trial5-scored-640x480-uj9dyrxn",
+      "provenance": {
+        "cohort": "release_640x480",
+        "session_dir": "D:\\GitHub\\E4-Physical-20261129-1795968221626\\main-hand-fast-trial5-scored-640x480-uj9dyrxn",
+        "exe_sha256": "3E867D5279003743B297C6BC607ABAA4DCFE0350CA3DE05D8C3282A44D38C0B2",
+        "exe_path": "D:\\GitHub\\Antigravity_Evidence\\E4_CompleteIntegration_PR3_PR12_2026-11-29_16-43-22\\builds\\pr3_pr12_release\\core_engine.exe",
+        "matches_release_exe": true,
+        "scored_authorized_flag": true,
+        "camera_source": "640x480 FOURCC=YUY2 @ 60.000 FPS | pool=8 (7.0 MB) | policy=latest-only",
+        "filter_line": "dsp_filter (Eng 4) hand 1.2/4/1 gaze 0.8/6/1.5",
+        "os_line": "OS integration (dry run, mouse untouched). Starts PAUSED (Ctrl+Alt+P or the tray menu to pause/resume).",
+        "console_counts": {
+          "captured": 1086,
+          "processed": 1086,
+          "evicted": 0,
+          "skipped": 0,
+          "stale": 0,
+          "pyerr": 0
+        }
+      },
+      "recorder_and_cadence": {
+        "recorder_integrity_pass": true,
+        "timestamps_strictly_increasing": true,
+        "initial_frame_initialized_equals_raw": true,
+        "header": "E4REC BEGIN version=2 channel=hand capacity=4096 min_cutoff=1.2 beta=4 derivative_cutoff=1 min_dt=9.9999999999999995e-07 reset_gap=0.25",
+        "footer": "E4REC END submitted=1086 attempted=1086 stored=1086 overflow=0 config_changes=0 complete=1",
+        "rows": 1086,
+        "neutral_tracked_rows": 1086,
+        "held_rows": 0,
+        "lost_rows": 0,
+        "id_gaps": 0,
+        "span_s": 55.0374,
+        "hz": 19.7139,
+        "gap_p50_ms": 48.3,
+        "gap_p95_ms": 64.91,
+        "gap_max_ms": 81.37,
+        "gaps_above_100ms": 0
+      },
+      "independent_replay": {
+        "rows_replayed": 1086,
+        "status_mismatches": 0,
+        "max_abs_err_x": 0.0,
+        "max_abs_err_y": 0.0,
+        "pass": true
+      },
+      "v5_source": "D:\\GitHub\\E4-Physical-20261129-1795968221626\\main-hand-fast-trial5-scored-640x480-uj9dyrxn\\trial5-v5.json",
+      "original_v5_complete_trial_verdict": "FAIL",
+      "original_scored_verdict": "INCONCLUSIVE_INPUT_NOT_QUALIFIED",
+      "baseline_qualified": false,
+      "baseline": {
+        "n": 40,
+        "sd": 0.014264845336722695,
+        "rng": 0.041313305497169495,
+        "slope": 0.022969672123524236,
+        "mean_x": 0.21852553598582744,
+        "mean_y": 0.3840055286884308,
+        "t0": 3.0403104,
+        "t1": 4.9894212,
+        "qualified": false
+      },
+      "legs": []
+    },
+    {
+      "trial": "Trial 6 (Scored)",
+      "session": "main-hand-fast-trial6-scored-640x480-fr6zilcd",
+      "provenance": {
+        "cohort": "release_640x480",
+        "session_dir": "D:\\GitHub\\E4-Physical-20261129-1795968221626\\main-hand-fast-trial6-scored-640x480-fr6zilcd",
+        "exe_sha256": "3E867D5279003743B297C6BC607ABAA4DCFE0350CA3DE05D8C3282A44D38C0B2",
+        "exe_path": "D:\\GitHub\\Antigravity_Evidence\\E4_CompleteIntegration_PR3_PR12_2026-11-29_16-43-22\\builds\\pr3_pr12_release\\core_engine.exe",
+        "matches_release_exe": true,
+        "scored_authorized_flag": true,
+        "camera_source": "640x480 FOURCC=YUY2 @ 60.000 FPS | pool=8 (7.0 MB) | policy=latest-only",
+        "filter_line": "dsp_filter (Eng 4) hand 1.2/4/1 gaze 0.8/6/1.5",
+        "os_line": "OS integration (dry run, mouse untouched). Starts PAUSED (Ctrl+Alt+P or the tray menu to pause/resume).",
+        "console_counts": {
+          "captured": 1151,
+          "processed": 1151,
+          "evicted": 0,
+          "skipped": 0,
+          "stale": 0,
+          "pyerr": 0
+        }
+      },
+      "recorder_and_cadence": {
+        "recorder_integrity_pass": true,
+        "timestamps_strictly_increasing": true,
+        "initial_frame_initialized_equals_raw": true,
+        "header": "E4REC BEGIN version=2 channel=hand capacity=4096 min_cutoff=1.2 beta=4 derivative_cutoff=1 min_dt=9.9999999999999995e-07 reset_gap=0.25",
+        "footer": "E4REC END submitted=1151 attempted=1151 stored=1151 overflow=0 config_changes=0 complete=1",
+        "rows": 1151,
+        "neutral_tracked_rows": 1151,
+        "held_rows": 0,
+        "lost_rows": 0,
+        "id_gaps": 0,
+        "span_s": 55.0592,
+        "hz": 20.8866,
+        "gap_p50_ms": 48.02,
+        "gap_p95_ms": 64.37,
+        "gap_max_ms": 68.49,
+        "gaps_above_100ms": 0
+      },
+      "independent_replay": {
+        "rows_replayed": 1151,
+        "status_mismatches": 0,
+        "max_abs_err_x": 0.0,
+        "max_abs_err_y": 0.0,
+        "pass": true
+      },
+      "v5_source": "D:\\GitHub\\E4-Physical-20261129-1795968221626\\main-hand-fast-trial6-scored-640x480-fr6zilcd\\trial6-v5.json",
+      "original_v5_complete_trial_verdict": "INCONCLUSIVE",
+      "original_scored_verdict": "INCONCLUSIVE_INPUT_NOT_QUALIFIED",
+      "baseline_qualified": true,
+      "baseline": {
+        "n": 40,
+        "sd": 0.0010361694509852613,
+        "rng": 0.0038025230169296265,
+        "slope": 0.00126670794730217,
+        "mean_x": 0.20684718266129493,
+        "mean_y": 0.4447133384644985,
+        "t0": 3.0430599000000003,
+        "t1": 4.9979433,
+        "qualified": true
+      },
+      "legs": [
+        {
+          "trial": "Trial 6 (Scored)",
+          "cohort": "release_640x480",
+          "leg": "LEFT_TO_RIGHT",
+          "v5_leg_verdict": "INCONCLUSIVE",
+          "starting_ref_qualified": true,
+          "starting_ref": {
+            "n": 40,
+            "sd": 0.0010361694509852613,
+            "rng": 0.0038025230169296265,
+            "slope": 0.00126670794730217,
+            "mean_x": 0.20684718266129493,
+            "mean_y": 0.4447133384644985,
+            "t0": 3.0430599000000003,
+            "t1": 4.9979433,
+            "qualified": true
+          },
+          "arrival_qualified": true,
+          "arrival": {
+            "n": 40,
+            "sd": 0.0035175381928513384,
+            "rng": 0.012473464012145996,
+            "slope": 0.004961833305725915,
+            "mean_x": 0.5820294141769409,
+            "mean_y": 0.45677176415920256,
+            "t0": 16.1634151,
+            "t1": 18.1154594,
+            "qualified": true
+          },
+          "amplitude": 0.37518223151564595,
+          "y_diff": 0.012058425694704056,
+          "raw_10_90_ms": [
+            144.24,
+            239.24
+          ],
+          "crossing_intervals": 5,
+          "interruptions": [],
+          "independently_qualified_segment": false,
+          "exploratory_dsp_metrics": null
+        },
+        {
+          "trial": "Trial 6 (Scored)",
+          "cohort": "release_640x480",
+          "leg": "RIGHT_TO_LEFT",
+          "v5_leg_verdict": "PASS",
+          "starting_ref_qualified": true,
+          "starting_ref": {
+            "n": 40,
+            "sd": 0.0035175381928513384,
+            "rng": 0.012473464012145996,
+            "slope": 0.004961833305725915,
+            "mean_x": 0.5820294141769409,
+            "mean_y": 0.45677176415920256,
+            "t0": 16.1634151,
+            "t1": 18.1154594,
+            "qualified": true
+          },
+          "arrival_qualified": true,
+          "arrival": {
+            "n": 40,
+            "sd": 0.003046701501974083,
+            "rng": 0.010714828968048096,
+            "slope": 0.004730021247802925,
+            "mean_x": 0.22541126199066638,
+            "mean_y": 0.46643445789814,
+            "t0": 30.450702300000003,
+            "t1": 32.4031253,
+            "qualified": true
+          },
+          "amplitude": 0.35661815218627446,
+          "y_diff": 0.009662693738937411,
+          "raw_10_90_ms": [
+            449.07,
+            546.81
+          ],
+          "crossing_intervals": 11,
+          "interruptions": [],
+          "independently_qualified_segment": true,
+          "exploratory_dsp_metrics": {
+            "leg": "RIGHT_TO_LEFT",
+            "verdict": "PASS",
+            "a_raw_mean_x": 0.5820294141769409,
+            "b_raw_mean_x": 0.22541126199066638,
+            "amplitude": 0.35661815218627446,
+            "endpoint_abs_dy": 0.009662693738937411,
+            "max_adjacent_gap_ms": 67.6088999999962,
+            "integrity_problems": [],
+            "crossing_intervals": 11,
+            "raw_10_90_duration_ms": [
+              449.07279999999616,
+              546.8084999999974
+            ],
+            "speed_category_verdict": "PASS",
+            "crossings_s": {
+              "raw_10": [
+                28.802745700000003,
+                28.850437900000003
+              ],
+              "raw_50": [
+                29.0427854,
+                29.090868399999998
+              ],
+              "raw_90": [
+                29.2995107,
+                29.3495542
+              ],
+              "flt_10": [
+                28.850437900000003,
+                28.898944399999998
+              ],
+              "flt_50": [
+                29.090868399999998,
+                29.138090400000003
+              ],
+              "flt_90": [
+                29.3495542,
+                29.3952132
+              ]
+            },
+            "recrossings": {
+              "raw_10": 0,
+              "raw_50": 0,
+              "raw_90": 0,
+              "flt_10": 0,
+              "flt_50": 0,
+              "flt_90": 0
+            },
+            "added_delay_50_ms": [
+              0.0,
+              95.3050000000033
+            ],
+            "added_delay_50_verdict": "PASS",
+            "added_delay_90_ms": [
+              0.0,
+              95.70250000000158
+            ],
+            "added_delay_90_verdict": "PASS",
+            "settling": {
+              "band": 0.017830907609313724,
+              "band_fraction_of_amplitude": 0.05,
+              "band_ok": true,
+              "raw": {
+                "bracketed": true,
+                "lo_idx": 593,
+                "hi_idx": 594,
+                "bracket_s": [
+                  29.7459092,
+                  29.7942203
+                ],
+                "dwell_observed_s": 0.5616254999999981,
+                "dwell_end_idx": 605
+              },
+              "filtered": {
+                "bracketed": true,
+                "lo_idx": 594,
+                "hi_idx": 595,
+                "bracket_s": [
+                  29.7942203,
+                  29.8418881
+                ],
+                "dwell_observed_s": 0.5139576999999989,
+                "dwell_end_idx": 605
+              },
+              "added_delay_ms": [
+                0.0,
+                95.97889999999865
+              ],
+              "verdict": "PASS"
+            },
+            "descriptive_fidelity": {
+              "movement_rows": 13,
+              "x_rms_diff": 0.020188798397284338,
+              "rms_2d_diff": 0.021442040928414063,
+              "max_displacement_diff": 0.03310974843272744,
+              "arrival_endpoint_mean_dx": -0.0006570575394781765,
+              "arrival_endpoint_mean_dy": -4.823058294934346e-05,
+              "raw_overshoot": 0.022544156387448305,
+              "filtered_overshoot": 0.019366441515457772
+            }
+          },
+          "trajectory_10_90": [
+            {
+              "frame_id": 574,
+              "rel_t_s": 28.8027,
+              "raw_x": 0.56175,
+              "flt_x": 0.57136,
+              "dx_flt_minus_raw": 0.00961,
+              "raw_prog_pct": 5.7,
+              "flt_prog_pct": 3.0,
+              "raw_y": 0.43796,
+              "flt_y": 0.43873
+            },
+            {
+              "frame_id": 575,
+              "rel_t_s": 28.8504,
+              "raw_x": 0.54425,
+              "flt_x": 0.5609,
+              "dx_flt_minus_raw": 0.01665,
+              "raw_prog_pct": 10.6,
+              "flt_prog_pct": 5.9,
+              "raw_y": 0.43733,
+              "flt_y": 0.43835
+            },
+            {
+              "frame_id": 576,
+              "rel_t_s": 28.8989,
+              "raw_x": 0.51887,
+              "flt_x": 0.54194,
+              "dx_flt_minus_raw": 0.02307,
+              "raw_prog_pct": 17.7,
+              "flt_prog_pct": 11.2,
+              "raw_y": 0.43963,
+              "flt_y": 0.43869
+            },
+            {
+              "frame_id": 577,
+              "rel_t_s": 28.9481,
+              "raw_x": 0.49728,
+              "flt_x": 0.51975,
+              "dx_flt_minus_raw": 0.02247,
+              "raw_prog_pct": 23.8,
+              "flt_prog_pct": 17.5,
+              "raw_y": 0.4451,
+              "flt_y": 0.44054
+            },
+            {
+              "frame_id": 578,
+              "rel_t_s": 28.9949,
+              "raw_x": 0.47311,
+              "flt_x": 0.4956,
+              "dx_flt_minus_raw": 0.02248,
+              "raw_prog_pct": 30.5,
+              "flt_prog_pct": 24.2,
+              "raw_y": 0.47942,
+              "flt_y": 0.45512
+            },
+            {
+              "frame_id": 579,
+              "rel_t_s": 29.0428,
+              "raw_x": 0.43055,
+              "flt_x": 0.45874,
+              "dx_flt_minus_raw": 0.02819,
+              "raw_prog_pct": 42.5,
+              "flt_prog_pct": 34.6,
+              "raw_y": 0.4541,
+              "flt_y": 0.45476
+            },
+            {
+              "frame_id": 580,
+              "rel_t_s": 29.0909,
+              "raw_x": 0.38638,
+              "flt_x": 0.41517,
+              "dx_flt_minus_raw": 0.02879,
+              "raw_prog_pct": 54.9,
+              "flt_prog_pct": 46.8,
+              "raw_y": 0.44968,
+              "flt_y": 0.45311
+            },
+            {
+              "frame_id": 581,
+              "rel_t_s": 29.1381,
+              "raw_x": 0.36236,
+              "flt_x": 0.38322,
+              "dx_flt_minus_raw": 0.02086,
+              "raw_prog_pct": 61.6,
+              "flt_prog_pct": 55.7,
+              "raw_y": 0.45441,
+              "flt_y": 0.45352
+            },
+            {
+              "frame_id": 582,
+              "rel_t_s": 29.2043,
+              "raw_x": 0.32537,
+              "flt_x": 0.34409,
+              "dx_flt_minus_raw": 0.01873,
+              "raw_prog_pct": 72.0,
+              "flt_prog_pct": 66.7,
+              "raw_y": 0.46184,
+              "flt_y": 0.45681
+            },
+            {
+              "frame_id": 583,
+              "rel_t_s": 29.2501,
+              "raw_x": 0.29765,
+              "flt_x": 0.31651,
+              "dx_flt_minus_raw": 0.01886,
+              "raw_prog_pct": 79.7,
+              "flt_prog_pct": 74.5,
+              "raw_y": 0.46264,
+              "flt_y": 0.45865
+            },
+            {
+              "frame_id": 584,
+              "rel_t_s": 29.2995,
+              "raw_x": 0.27587,
+              "flt_x": 0.29192,
+              "dx_flt_minus_raw": 0.01605,
+              "raw_prog_pct": 85.8,
+              "flt_prog_pct": 81.3,
+              "raw_y": 0.46281,
+              "flt_y": 0.46002
+            },
+            {
+              "frame_id": 585,
+              "rel_t_s": 29.3496,
+              "raw_x": 0.25852,
+              "flt_x": 0.27203,
+              "dx_flt_minus_raw": 0.01351,
+              "raw_prog_pct": 90.7,
+              "flt_prog_pct": 86.9,
+              "raw_y": 0.4603,
+              "flt_y": 0.46011
+            },
+            {
+              "frame_id": 586,
+              "rel_t_s": 29.3952,
+              "raw_x": 0.24119,
+              "flt_x": 0.25464,
+              "dx_flt_minus_raw": 0.01345,
+              "raw_prog_pct": 95.6,
+              "flt_prog_pct": 91.8,
+              "raw_y": 0.45801,
+              "flt_y": 0.45951
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "trial": "Trial 7 (Scored)",
+      "session": "main-hand-fast-trial7-scored-640x480-yfwj4pi0",
+      "provenance": {
+        "cohort": "release_640x480",
+        "session_dir": "D:\\GitHub\\E4-Physical-20261129-1795968221626\\main-hand-fast-trial7-scored-640x480-yfwj4pi0",
+        "exe_sha256": "3E867D5279003743B297C6BC607ABAA4DCFE0350CA3DE05D8C3282A44D38C0B2",
+        "exe_path": "D:\\GitHub\\Antigravity_Evidence\\E4_CompleteIntegration_PR3_PR12_2026-11-29_16-43-22\\builds\\pr3_pr12_release\\core_engine.exe",
+        "matches_release_exe": true,
+        "scored_authorized_flag": true,
+        "camera_source": "640x480 FOURCC=YUY2 @ 60.000 FPS | pool=8 (7.0 MB) | policy=latest-only",
+        "filter_line": "dsp_filter (Eng 4) hand 1.2/4/1 gaze 0.8/6/1.5",
+        "os_line": "OS integration (dry run, mouse untouched). Starts PAUSED (Ctrl+Alt+P or the tray menu to pause/resume).",
+        "console_counts": {
+          "captured": 1107,
+          "processed": 1107,
+          "evicted": 0,
+          "skipped": 0,
+          "stale": 0,
+          "pyerr": 0
+        }
+      },
+      "recorder_and_cadence": {
+        "recorder_integrity_pass": true,
+        "timestamps_strictly_increasing": true,
+        "initial_frame_initialized_equals_raw": true,
+        "header": "E4REC BEGIN version=2 channel=hand capacity=4096 min_cutoff=1.2 beta=4 derivative_cutoff=1 min_dt=9.9999999999999995e-07 reset_gap=0.25",
+        "footer": "E4REC END submitted=1107 attempted=1107 stored=1107 overflow=0 config_changes=0 complete=1",
+        "rows": 1107,
+        "neutral_tracked_rows": 1107,
+        "held_rows": 0,
+        "lost_rows": 0,
+        "id_gaps": 0,
+        "span_s": 55.0647,
+        "hz": 20.0855,
+        "gap_p50_ms": 48.19,
+        "gap_p95_ms": 64.5,
+        "gap_max_ms": 67.82,
+        "gaps_above_100ms": 0
+      },
+      "independent_replay": {
+        "rows_replayed": 1107,
+        "status_mismatches": 0,
+        "max_abs_err_x": 0.0,
+        "max_abs_err_y": 0.0,
+        "pass": true
+      },
+      "v5_source": "D:\\GitHub\\E4-Physical-20261129-1795968221626\\main-hand-fast-trial7-scored-640x480-yfwj4pi0\\trial7-v5.json",
+      "original_v5_complete_trial_verdict": "FAIL",
+      "original_scored_verdict": "INCONCLUSIVE_INPUT_NOT_QUALIFIED",
+      "baseline_qualified": true,
+      "baseline": {
+        "n": 40,
+        "sd": 0.0008319516547932234,
+        "rng": 0.0033965706825256348,
+        "slope": 0.000425156843809101,
+        "mean_x": 0.25817921087145806,
+        "mean_y": 0.4027682483196259,
+        "t0": 3.050288,
+        "t1": 4.9999725999999995,
+        "qualified": true
+      },
+      "legs": [
+        {
+          "trial": "Trial 7 (Scored)",
+          "cohort": "release_640x480",
+          "leg": "LEFT_TO_RIGHT",
+          "v5_leg_verdict": "FAIL",
+          "starting_ref_qualified": true,
+          "starting_ref": {
+            "n": 40,
+            "sd": 0.0008319516547932234,
+            "rng": 0.0033965706825256348,
+            "slope": 0.000425156843809101,
+            "mean_x": 0.25817921087145806,
+            "mean_y": 0.4027682483196259,
+            "t0": 3.050288,
+            "t1": 4.9999725999999995,
+            "qualified": true
+          },
+          "arrival_qualified": true,
+          "arrival": {
+            "n": 41,
+            "sd": 0.0035254212094957315,
+            "rng": 0.014371514320373535,
+            "slope": 0.004538093120105806,
+            "mean_x": 0.6559365188203207,
+            "mean_y": 0.38024722948306944,
+            "t0": 18.6800894,
+            "t1": 20.6794005,
+            "qualified": true
+          },
+          "amplitude": 0.3977573079488626,
+          "y_diff": 0.02252101883655644,
+          "raw_10_90_ms": [
+            1488.39,
+            1564.12
+          ],
+          "crossing_intervals": 34,
+          "interruptions": [],
+          "independently_qualified_segment": false,
+          "exploratory_dsp_metrics": null
+        },
+        {
+          "trial": "Trial 7 (Scored)",
+          "cohort": "release_640x480",
+          "leg": "RIGHT_TO_LEFT",
+          "v5_leg_verdict": "PASS",
+          "starting_ref_qualified": true,
+          "starting_ref": {
+            "n": 41,
+            "sd": 0.0035254212094957315,
+            "rng": 0.014371514320373535,
+            "slope": 0.004538093120105806,
+            "mean_x": 0.6559365188203207,
+            "mean_y": 0.38024722948306944,
+            "t0": 18.6800894,
+            "t1": 20.6794005,
+            "qualified": true
+          },
+          "arrival_qualified": true,
+          "arrival": {
+            "n": 40,
+            "sd": 0.004158841010666173,
+            "rng": 0.02140253782272339,
+            "slope": 0.004868541297165892,
+            "mean_x": 0.29739975109696387,
+            "mean_y": 0.4147795118391514,
+            "t0": 29.304464300000003,
+            "t1": 31.2570271,
+            "qualified": true
+          },
+          "amplitude": 0.3585367677233568,
+          "y_diff": 0.03453228235608197,
+          "raw_10_90_ms": [
+            305.81,
+            400.12
+          ],
+          "crossing_intervals": 8,
+          "interruptions": [],
+          "independently_qualified_segment": true,
+          "exploratory_dsp_metrics": {
+            "leg": "RIGHT_TO_LEFT",
+            "verdict": "PASS",
+            "a_raw_mean_x": 0.6559365188203207,
+            "b_raw_mean_x": 0.29739975109696387,
+            "amplitude": 0.3585367677233568,
+            "endpoint_abs_dy": 0.03453228235608197,
+            "max_adjacent_gap_ms": 67.70960000000059,
+            "integrity_problems": [],
+            "crossing_intervals": 8,
+            "raw_10_90_duration_ms": [
+              305.80780000000016,
+              400.1188999999989
+            ],
+            "speed_category_verdict": "PASS",
+            "crossings_s": {
+              "raw_10": [
+                28.8570053,
+                28.9031872
+              ],
+              "raw_50": [
+                29.001278600000003,
+                29.048797
+              ],
+              "raw_90": [
+                29.208995,
+                29.2571242
+              ],
+              "flt_10": [
+                28.9031872,
+                28.952164800000002
+              ],
+              "flt_50": [
+                29.048797,
+                29.112500400000002
+              ],
+              "flt_90": [
+                29.2571242,
+                29.304464300000003
+              ]
+            },
+            "recrossings": {
+              "raw_10": 0,
+              "raw_50": 0,
+              "raw_90": 0,
+              "flt_10": 0,
+              "flt_50": 0,
+              "flt_90": 0
+            },
+            "added_delay_50_ms": [
+              0.0,
+              111.22179999999915
+            ],
+            "added_delay_50_verdict": "PASS",
+            "added_delay_90_ms": [
+              0.0,
+              95.46930000000131
+            ],
+            "added_delay_90_verdict": "PASS",
+            "settling": {
+              "band": 0.01792683838616784,
+              "band_fraction_of_amplitude": 0.05,
+              "band_ok": true,
+              "raw": {
+                "bracketed": true,
+                "lo_idx": 591,
+                "hi_idx": 592,
+                "bracket_s": [
+                  29.2571242,
+                  29.304464300000003
+                ],
+                "dwell_observed_s": 0.5596069999999997,
+                "dwell_end_idx": 603
+              },
+              "filtered": {
+                "bracketed": true,
+                "lo_idx": 592,
+                "hi_idx": 593,
+                "bracket_s": [
+                  29.304464300000003,
+                  29.352299600000002
+                ],
+                "dwell_observed_s": 0.5117717000000006,
+                "dwell_end_idx": 603
+              },
+              "added_delay_ms": [
+                0.0,
+                95.17540000000224
+              ],
+              "verdict": "PASS"
+            },
+            "descriptive_fidelity": {
+              "movement_rows": 10,
+              "x_rms_diff": 0.024369970055295346,
+              "rms_2d_diff": 0.024897208622117487,
+              "max_displacement_diff": 0.0365307192906762,
+              "arrival_endpoint_mean_dx": 0.0003267636287481612,
+              "arrival_endpoint_mean_dy": -0.0012116543821746358,
+              "raw_overshoot": 0.009715638309717167,
+              "filtered_overshoot": 0.006548307407820919
+            }
+          },
+          "trajectory_10_90": [
+            {
+              "frame_id": 583,
+              "rel_t_s": 28.857,
+              "raw_x": 0.63136,
+              "flt_x": 0.64177,
+              "dx_flt_minus_raw": 0.01042,
+              "raw_prog_pct": 6.9,
+              "flt_prog_pct": 4.0,
+              "raw_y": 0.38413,
+              "flt_y": 0.38274
+            },
+            {
+              "frame_id": 584,
+              "rel_t_s": 28.9032,
+              "raw_x": 0.60622,
+              "flt_x": 0.62783,
+              "dx_flt_minus_raw": 0.02161,
+              "raw_prog_pct": 13.9,
+              "flt_prog_pct": 7.8,
+              "raw_y": 0.3863,
+              "flt_y": 0.38371
+            },
+            {
+              "frame_id": 585,
+              "rel_t_s": 28.9522,
+              "raw_x": 0.55332,
+              "flt_x": 0.58965,
+              "dx_flt_minus_raw": 0.03633,
+              "raw_prog_pct": 28.6,
+              "flt_prog_pct": 18.5,
+              "raw_y": 0.37849,
+              "flt_y": 0.38227
+            },
+            {
+              "frame_id": 586,
+              "rel_t_s": 29.0013,
+              "raw_x": 0.50797,
+              "flt_x": 0.54234,
+              "dx_flt_minus_raw": 0.03437,
+              "raw_prog_pct": 41.3,
+              "flt_prog_pct": 31.7,
+              "raw_y": 0.37699,
+              "flt_y": 0.38074
+            },
+            {
+              "frame_id": 587,
+              "rel_t_s": 29.0488,
+              "raw_x": 0.45903,
+              "flt_x": 0.4912,
+              "dx_flt_minus_raw": 0.03217,
+              "raw_prog_pct": 54.9,
+              "flt_prog_pct": 45.9,
+              "raw_y": 0.37339,
+              "flt_y": 0.37853
+            },
+            {
+              "frame_id": 588,
+              "rel_t_s": 29.1125,
+              "raw_x": 0.4134,
+              "flt_x": 0.43758,
+              "dx_flt_minus_raw": 0.02418,
+              "raw_prog_pct": 67.6,
+              "flt_prog_pct": 60.9,
+              "raw_y": 0.37695,
+              "flt_y": 0.37796
+            },
+            {
+              "frame_id": 589,
+              "rel_t_s": 29.1603,
+              "raw_x": 0.38027,
+              "flt_x": 0.40151,
+              "dx_flt_minus_raw": 0.02125,
+              "raw_prog_pct": 76.9,
+              "flt_prog_pct": 71.0,
+              "raw_y": 0.38855,
+              "flt_y": 0.38086
+            },
+            {
+              "frame_id": 590,
+              "rel_t_s": 29.209,
+              "raw_x": 0.35446,
+              "flt_x": 0.37199,
+              "dx_flt_minus_raw": 0.01753,
+              "raw_prog_pct": 84.1,
+              "flt_prog_pct": 79.2,
+              "raw_y": 0.3887,
+              "flt_y": 0.3832
+            },
+            {
+              "frame_id": 591,
+              "rel_t_s": 29.2571,
+              "raw_x": 0.32786,
+              "flt_x": 0.3447,
+              "dx_flt_minus_raw": 0.01683,
+              "raw_prog_pct": 91.5,
+              "flt_prog_pct": 86.8,
+              "raw_y": 0.39356,
+              "flt_y": 0.3865
+            },
+            {
+              "frame_id": 592,
+              "rel_t_s": 29.3045,
+              "raw_x": 0.30909,
+              "flt_x": 0.32324,
+              "dx_flt_minus_raw": 0.01415,
+              "raw_prog_pct": 96.7,
+              "flt_prog_pct": 92.8,
+              "raw_y": 0.39773,
+              "flt_y": 0.39025
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "trial": "Trial 8 (Scored)",
+      "session": "main-hand-fast-trial8-scored-640x480-dbagvjte",
+      "provenance": {
+        "cohort": "release_640x480",
+        "session_dir": "D:\\GitHub\\E4-Physical-20261129-1795968221626\\main-hand-fast-trial8-scored-640x480-dbagvjte",
+        "exe_sha256": "3E867D5279003743B297C6BC607ABAA4DCFE0350CA3DE05D8C3282A44D38C0B2",
+        "exe_path": "D:\\GitHub\\Antigravity_Evidence\\E4_CompleteIntegration_PR3_PR12_2026-11-29_16-43-22\\builds\\pr3_pr12_release\\core_engine.exe",
+        "matches_release_exe": true,
+        "scored_authorized_flag": true,
+        "camera_source": "640x480 FOURCC=YUY2 @ 60.000 FPS | pool=8 (7.0 MB) | policy=latest-only",
+        "filter_line": "dsp_filter (Eng 4) hand 1.2/4/1 gaze 0.8/6/1.5",
+        "os_line": "OS integration (dry run, mouse untouched). Starts PAUSED (Ctrl+Alt+P or the tray menu to pause/resume).",
+        "console_counts": {
+          "captured": 1095,
+          "processed": 1095,
+          "evicted": 0,
+          "skipped": 0,
+          "stale": 0,
+          "pyerr": 0
+        }
+      },
+      "recorder_and_cadence": {
+        "recorder_integrity_pass": true,
+        "timestamps_strictly_increasing": true,
+        "initial_frame_initialized_equals_raw": true,
+        "header": "E4REC BEGIN version=2 channel=hand capacity=4096 min_cutoff=1.2 beta=4 derivative_cutoff=1 min_dt=9.9999999999999995e-07 reset_gap=0.25",
+        "footer": "E4REC END submitted=1095 attempted=1095 stored=1095 overflow=0 config_changes=0 complete=1",
+        "rows": 1095,
+        "neutral_tracked_rows": 1095,
+        "held_rows": 0,
+        "lost_rows": 0,
+        "id_gaps": 0,
+        "span_s": 55.0753,
+        "hz": 19.8637,
+        "gap_p50_ms": 48.23,
+        "gap_p95_ms": 64.94,
+        "gap_max_ms": 79.81,
+        "gaps_above_100ms": 0
+      },
+      "independent_replay": {
+        "rows_replayed": 1095,
+        "status_mismatches": 0,
+        "max_abs_err_x": 0.0,
+        "max_abs_err_y": 0.0,
+        "pass": true
+      },
+      "v5_source": "D:\\GitHub\\E4-Physical-20261129-1795968221626\\main-hand-fast-trial8-scored-640x480-dbagvjte\\trial8-v5.json",
+      "original_v5_complete_trial_verdict": "FAIL",
+      "original_scored_verdict": "INCONCLUSIVE_INPUT_NOT_QUALIFIED",
+      "baseline_qualified": false,
+      "baseline": {
+        "n": 40,
+        "sd": 0.004538938956420879,
+        "rng": 0.012838363647460938,
+        "slope": 0.007364934554782957,
+        "mean_x": 0.2733806945383549,
+        "mean_y": 0.38246582821011543,
+        "t0": 3.0121991,
+        "t1": 4.964529,
+        "qualified": false
+      },
+      "legs": []
+    },
+    {
+      "trial": "Trial 9 (Scored)",
+      "session": "main-hand-fast-trial9-scored-640x480-vr4vphsg",
+      "provenance": {
+        "cohort": "release_640x480",
+        "session_dir": "D:\\GitHub\\E4-Physical-20261129-1795968221626\\main-hand-fast-trial9-scored-640x480-vr4vphsg",
+        "exe_sha256": "3E867D5279003743B297C6BC607ABAA4DCFE0350CA3DE05D8C3282A44D38C0B2",
+        "exe_path": "D:\\GitHub\\Antigravity_Evidence\\E4_CompleteIntegration_PR3_PR12_2026-11-29_16-43-22\\builds\\pr3_pr12_release\\core_engine.exe",
+        "matches_release_exe": true,
+        "scored_authorized_flag": true,
+        "camera_source": "640x480 FOURCC=YUY2 @ 60.000 FPS | pool=8 (7.0 MB) | policy=latest-only",
+        "filter_line": "dsp_filter (Eng 4) hand 1.2/4/1 gaze 0.8/6/1.5",
+        "os_line": "OS integration (dry run, mouse untouched). Starts PAUSED (Ctrl+Alt+P or the tray menu to pause/resume).",
+        "console_counts": {
+          "captured": 1100,
+          "processed": 1099,
+          "evicted": 0,
+          "skipped": 0,
+          "stale": 1,
+          "pyerr": 0
+        }
+      },
+      "recorder_and_cadence": {
+        "recorder_integrity_pass": true,
+        "timestamps_strictly_increasing": true,
+        "initial_frame_initialized_equals_raw": true,
+        "header": "E4REC BEGIN version=2 channel=hand capacity=4096 min_cutoff=1.2 beta=4 derivative_cutoff=1 min_dt=9.9999999999999995e-07 reset_gap=0.25",
+        "footer": "E4REC END submitted=1099 attempted=1099 stored=1099 overflow=0 config_changes=0 complete=1",
+        "rows": 1099,
+        "neutral_tracked_rows": 1099,
+        "held_rows": 0,
+        "lost_rows": 0,
+        "id_gaps": 1,
+        "span_s": 55.0515,
+        "hz": 19.9449,
+        "gap_p50_ms": 48.33,
+        "gap_p95_ms": 64.9,
+        "gap_max_ms": 78.57,
+        "gaps_above_100ms": 0
+      },
+      "independent_replay": {
+        "rows_replayed": 1099,
+        "status_mismatches": 0,
+        "max_abs_err_x": 0.0,
+        "max_abs_err_y": 0.0,
+        "pass": true
+      },
+      "v5_source": "D:\\GitHub\\E4-Physical-20261129-1795968221626\\main-hand-fast-trial9-scored-640x480-vr4vphsg\\trial9-v5.json",
+      "original_v5_complete_trial_verdict": "FAIL",
+      "original_scored_verdict": "INCONCLUSIVE_INPUT_NOT_QUALIFIED",
+      "baseline_qualified": true,
+      "baseline": {
+        "n": 40,
+        "sd": 0.0024169267834058734,
+        "rng": 0.015256315469741821,
+        "slope": 0.0005552302559684674,
+        "mean_x": 0.2843447022140026,
+        "mean_y": 0.39758346378803255,
+        "t0": 3.0369677,
+        "t1": 4.9867305,
+        "qualified": true
+      },
+      "legs": [
+        {
+          "trial": "Trial 9 (Scored)",
+          "cohort": "release_640x480",
+          "leg": "LEFT_TO_RIGHT",
+          "v5_leg_verdict": "PASS",
+          "starting_ref_qualified": true,
+          "starting_ref": {
+            "n": 40,
+            "sd": 0.0024169267834058734,
+            "rng": 0.015256315469741821,
+            "slope": 0.0005552302559684674,
+            "mean_x": 0.2843447022140026,
+            "mean_y": 0.39758346378803255,
+            "t0": 3.0369677,
+            "t1": 4.9867305,
+            "qualified": true
+          },
+          "arrival_qualified": true,
+          "arrival": {
+            "n": 40,
+            "sd": 0.0041154039140449804,
+            "rng": 0.020231544971466064,
+            "slope": 0.004814095154547584,
+            "mean_x": 0.5636647000908852,
+            "mean_y": 0.34881247133016585,
+            "t0": 16.410711,
+            "t1": 18.379197,
+            "qualified": true
+          },
+          "amplitude": 0.2793199978768826,
+          "y_diff": 0.0487709924578667,
+          "raw_10_90_ms": [
+            655.36,
+            749.93
+          ],
+          "crossing_intervals": 15,
+          "interruptions": [],
+          "independently_qualified_segment": true,
+          "exploratory_dsp_metrics": {
+            "leg": "LEFT_TO_RIGHT",
+            "verdict": "PASS",
+            "a_raw_mean_x": 0.2843447022140026,
+            "b_raw_mean_x": 0.5636647000908852,
+            "amplitude": 0.2793199978768826,
+            "endpoint_abs_dy": 0.0487709924578667,
+            "max_adjacent_gap_ms": 69.05730000000077,
+            "integrity_problems": [],
+            "crossing_intervals": 15,
+            "raw_10_90_duration_ms": [
+              655.3550000000001,
+              749.9308000000013
+            ],
+            "speed_category_verdict": "PASS",
+            "crossings_s": {
+              "raw_10": [
+                15.612944200000001,
+                15.658602300000002
+              ],
+              "raw_50": [
+                15.915254400000002,
+                15.963815400000001
+              ],
+              "raw_90": [
+                16.313957300000002,
+                16.362875000000003
+              ],
+              "flt_10": [
+                15.658602300000002,
+                15.7233023
+              ],
+              "flt_50": [
+                15.963815400000001,
+                16.0100932
+              ],
+              "flt_90": [
+                16.362875000000003,
+                16.410711
+              ]
+            },
+            "recrossings": {
+              "raw_10": 0,
+              "raw_50": 0,
+              "raw_90": 0,
+              "flt_10": 0,
+              "flt_50": 0,
+              "flt_90": 0
+            },
+            "added_delay_50_ms": [
+              0.0,
+              94.838799999998
+            ],
+            "added_delay_50_verdict": "PASS",
+            "added_delay_90_ms": [
+              0.0,
+              96.75369999999717
+            ],
+            "added_delay_90_verdict": "PASS",
+            "settling": {
+              "band": 0.01396599989384413,
+              "band_fraction_of_amplitude": 0.05,
+              "band_ok": true,
+              "raw": {
+                "bracketed": true,
+                "lo_idx": 327,
+                "hi_idx": 328,
+                "bracket_s": [
+                  16.410711,
+                  16.4603079
+                ],
+                "dwell_observed_s": 0.5096083,
+                "dwell_end_idx": 338
+              },
+              "filtered": {
+                "bracketed": true,
+                "lo_idx": 328,
+                "hi_idx": 329,
+                "bracket_s": [
+                  16.4603079,
+                  16.5221624
+                ],
+                "dwell_observed_s": 0.5457900000000002,
+                "dwell_end_idx": 340
+              },
+              "added_delay_ms": [
+                0.0,
+                111.45139999999998
+              ],
+              "verdict": "PASS"
+            },
+            "descriptive_fidelity": {
+              "movement_rows": 17,
+              "x_rms_diff": 0.01509411252073506,
+              "rms_2d_diff": 0.015898860612041203,
+              "max_displacement_diff": 0.02149622147817594,
+              "arrival_endpoint_mean_dx": -0.001229331788501342,
+              "arrival_endpoint_mean_dy": 0.0008244884059894056,
+              "raw_overshoot": 0.0030262812972068343,
+              "filtered_overshoot": 0.002572094253751156
+            }
+          },
+          "trajectory_10_90": [
+            {
+              "frame_id": 312,
+              "rel_t_s": 15.6129,
+              "raw_x": 0.2994,
+              "flt_x": 0.28809,
+              "dx_flt_minus_raw": -0.01131,
+              "raw_prog_pct": 5.4,
+              "flt_prog_pct": 1.3,
+              "raw_y": 0.39874,
+              "flt_y": 0.39883
+            },
+            {
+              "frame_id": 313,
+              "rel_t_s": 15.6586,
+              "raw_x": 0.31647,
+              "flt_x": 0.29894,
+              "dx_flt_minus_raw": -0.01753,
+              "raw_prog_pct": 11.5,
+              "flt_prog_pct": 5.2,
+              "raw_y": 0.39749,
+              "flt_y": 0.39848
+            },
+            {
+              "frame_id": 314,
+              "rel_t_s": 15.7233,
+              "raw_x": 0.33304,
+              "flt_x": 0.3161,
+              "dx_flt_minus_raw": -0.01694,
+              "raw_prog_pct": 17.4,
+              "flt_prog_pct": 11.4,
+              "raw_y": 0.39783,
+              "flt_y": 0.39826
+            },
+            {
+              "frame_id": 315,
+              "rel_t_s": 15.7709,
+              "raw_x": 0.35046,
+              "flt_x": 0.33194,
+              "dx_flt_minus_raw": -0.01852,
+              "raw_prog_pct": 23.7,
+              "flt_prog_pct": 17.0,
+              "raw_y": 0.39629,
+              "flt_y": 0.39772
+            },
+            {
+              "frame_id": 316,
+              "rel_t_s": 15.8225,
+              "raw_x": 0.37318,
+              "flt_x": 0.35304,
+              "dx_flt_minus_raw": -0.02014,
+              "raw_prog_pct": 31.8,
+              "flt_prog_pct": 24.6,
+              "raw_y": 0.38665,
+              "flt_y": 0.39417
+            },
+            {
+              "frame_id": 317,
+              "rel_t_s": 15.8663,
+              "raw_x": 0.38952,
+              "flt_x": 0.37098,
+              "dx_flt_minus_raw": -0.01854,
+              "raw_prog_pct": 37.7,
+              "flt_prog_pct": 31.0,
+              "raw_y": 0.38539,
+              "flt_y": 0.39151
+            },
+            {
+              "frame_id": 318,
+              "rel_t_s": 15.9153,
+              "raw_x": 0.41582,
+              "flt_x": 0.39525,
+              "dx_flt_minus_raw": -0.02057,
+              "raw_prog_pct": 47.1,
+              "flt_prog_pct": 39.7,
+              "raw_y": 0.38836,
+              "flt_y": 0.39049
+            },
+            {
+              "frame_id": 319,
+              "rel_t_s": 15.9638,
+              "raw_x": 0.43774,
+              "flt_x": 0.41869,
+              "dx_flt_minus_raw": -0.01904,
+              "raw_prog_pct": 54.9,
+              "flt_prog_pct": 48.1,
+              "raw_y": 0.38762,
+              "flt_y": 0.38958
+            },
+            {
+              "frame_id": 320,
+              "rel_t_s": 16.0101,
+              "raw_x": 0.4576,
+              "flt_x": 0.43998,
+              "dx_flt_minus_raw": -0.01762,
+              "raw_prog_pct": 62.0,
+              "flt_prog_pct": 55.7,
+              "raw_y": 0.37683,
+              "flt_y": 0.38537
+            },
+            {
+              "frame_id": 321,
+              "rel_t_s": 16.0634,
+              "raw_x": 0.47874,
+              "flt_x": 0.4625,
+              "dx_flt_minus_raw": -0.01624,
+              "raw_prog_pct": 69.6,
+              "flt_prog_pct": 63.8,
+              "raw_y": 0.37028,
+              "flt_y": 0.37958
+            },
+            {
+              "frame_id": 322,
+              "rel_t_s": 16.1234,
+              "raw_x": 0.49301,
+              "flt_x": 0.48065,
+              "dx_flt_minus_raw": -0.01236,
+              "raw_prog_pct": 74.7,
+              "flt_prog_pct": 70.3,
+              "raw_y": 0.36884,
+              "flt_y": 0.37513
+            },
+            {
+              "frame_id": 323,
+              "rel_t_s": 16.171,
+              "raw_x": 0.50286,
+              "flt_x": 0.49232,
+              "dx_flt_minus_raw": -0.01054,
+              "raw_prog_pct": 78.2,
+              "flt_prog_pct": 74.5,
+              "raw_y": 0.36726,
+              "flt_y": 0.37231
+            },
+            {
+              "frame_id": 324,
+              "rel_t_s": 16.2189,
+              "raw_x": 0.51335,
+              "flt_x": 0.50315,
+              "dx_flt_minus_raw": -0.0102,
+              "raw_prog_pct": 82.0,
+              "flt_prog_pct": 78.3,
+              "raw_y": 0.36838,
+              "flt_y": 0.37093
+            },
+            {
+              "frame_id": 325,
+              "rel_t_s": 16.2703,
+              "raw_x": 0.52174,
+              "flt_x": 0.51277,
+              "dx_flt_minus_raw": -0.00898,
+              "raw_prog_pct": 85.0,
+              "flt_prog_pct": 81.8,
+              "raw_y": 0.36768,
+              "flt_y": 0.36978
+            },
+            {
+              "frame_id": 326,
+              "rel_t_s": 16.314,
+              "raw_x": 0.53059,
+              "flt_x": 0.52112,
+              "dx_flt_minus_raw": -0.00948,
+              "raw_prog_pct": 88.2,
+              "flt_prog_pct": 84.8,
+              "raw_y": 0.3637,
+              "flt_y": 0.36783
+            },
+            {
+              "frame_id": 327,
+              "rel_t_s": 16.3629,
+              "raw_x": 0.53867,
+              "flt_x": 0.52965,
+              "dx_flt_minus_raw": -0.00902,
+              "raw_prog_pct": 91.1,
+              "flt_prog_pct": 87.8,
+              "raw_y": 0.35829,
+              "flt_y": 0.36445
+            },
+            {
+              "frame_id": 328,
+              "rel_t_s": 16.4107,
+              "raw_x": 0.54646,
+              "flt_x": 0.53757,
+              "dx_flt_minus_raw": -0.00889,
+              "raw_prog_pct": 93.8,
+              "flt_prog_pct": 90.7,
+              "raw_y": 0.35632,
+              "flt_y": 0.36159
+            }
+          ]
+        },
+        {
+          "trial": "Trial 9 (Scored)",
+          "cohort": "release_640x480",
+          "leg": "RIGHT_TO_LEFT",
+          "v5_leg_verdict": "FAIL",
+          "starting_ref_qualified": true,
+          "starting_ref": {
+            "n": 40,
+            "sd": 0.0041154039140449804,
+            "rng": 0.020231544971466064,
+            "slope": 0.004814095154547584,
+            "mean_x": 0.5636647000908852,
+            "mean_y": 0.34881247133016585,
+            "t0": 16.410711,
+            "t1": 18.379197,
+            "qualified": true
+          },
+          "arrival_qualified": true,
+          "arrival": {
+            "n": 41,
+            "sd": 0.004698578511795021,
+            "rng": 0.024807333946228027,
+            "slope": 0.004195768478793582,
+            "mean_x": 0.2616314182921154,
+            "mean_y": 0.3951169034329856,
+            "t0": 30.554761300000003,
+            "t1": 32.554439800000004,
+            "qualified": true
+          },
+          "amplitude": 0.3020332817987698,
+          "y_diff": 0.04630443210281976,
+          "raw_10_90_ms": [
+            897.19,
+            989.63
+          ],
+          "crossing_intervals": 20,
+          "interruptions": [],
+          "independently_qualified_segment": false,
+          "exploratory_dsp_metrics": null
+        }
+      ]
+    }
+  ]
+}

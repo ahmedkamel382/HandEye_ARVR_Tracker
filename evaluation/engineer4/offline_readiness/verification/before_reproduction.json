@@ -1,0 +1,21 @@
+{
+  "defect_part3_empty_expected_campaign": {
+    "input": "expected_campaign={}",
+    "original_campaign_attestation_status": "attested_to_expected_campaign",
+    "original_qualification_prerequisites_met": true
+  },
+  "defect_part5_benchmark_analyzer": {
+    "parse_actual_rev5_55s_trace": "ValueError: Unsupported or missing E4REC v2 header in D:\\GitHub\\Antigravity_Evidence\\E4_PR17_Rev5_Independent_Review_2026-12-06\\attached_rar_extracted\\PR17_Rev5_Shutdown_Fixes\\raw_synthetic_evidence\\duration_55s_recorded\\trace\\trace.txt",
+    "submitted_computed_for_cap1650_proc1634_stale16": 1650,
+    "classification_with_wrong_filter_and_pyerr5": "UNSCORED_COMPARISON_ONLY",
+    "issues_recorded": [
+      "approved_hand_filter_banner_missing",
+      "python_errors_nonzero"
+    ]
+  },
+  "defect_part6_missing_eligible_field": {
+    "input": "synthetic rows with eligible key removed",
+    "original_diagnostic_meets_rev02_bounds": true,
+    "original_ineligible_rows": 0
+  }
+}

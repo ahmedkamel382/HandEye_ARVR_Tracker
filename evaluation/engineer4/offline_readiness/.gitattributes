@@ -1,0 +1,7 @@
+# Preserve exact byte-for-byte line endings (including pinned mock_child.py SHA-256) across OS checkouts
+*.py text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.svg text eol=lf
+*.cmd text eol=crlf
+*.png binary

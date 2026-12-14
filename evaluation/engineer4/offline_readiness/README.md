@@ -1,5 +1,11 @@
 # Engineer 4 — DSP Evaluation, B4B Reconciliation & Offline Integration Readiness
 
+> **Historical snapshot as of 2026-12-06.** The text below reflects that date.
+> PR #17 merged on 2026-12-07 as `b12e9184ca2b8c0d7e28d171e697dee3ff6c8c7b`.
+> R1 was accepted on 2026-12-12 (Engineer 5 acceptance SHA-256 `c05130914726c91c8160645054dfbd500b821ac6ede854f7f5c6e09a9a85c6c4`).
+> On 2026-12-13, Engineer 5 approved the R3-compatible bound supervisor under Gate A (ZIP SHA-256 `4ec93409dbf5cee9c56cb19cad894d6728c646525838d2f312a7f2d854efe1ba`, approval SHA-256 `b1c76fd5cbeb9eca384a41623cce248fe759379beba2744960cd949419e9cabb`).
+> **Unbound Candidate 02 is superseded and must never be used for native execution. Final Item 3 remains PENDING.**
+
 - **Author Role:** Engineer 4 (Basselad) — Digital Signal Processing (DSP), Adaptive Filtering, Integration Verification & Experimental Evaluation
 - **Complete Project-Wide Contribution Index:** **[ENGINEER4_COMPLETE_CONTRIBUTION_INDEX.md](./ENGINEER4_COMPLETE_CONTRIBUTION_INDEX.md)** *(covers all 33 historical and prospective Engineer 4 workstreams from project inception through today)*
 - **Target Integration Branch:** `first-full-working-demo` (Base commit `95ef3d55047fbf07ad37303b3080ef25a4380055`, Tree `29020b14a1a46b723daf676d3937d7ae8e9c4755`)

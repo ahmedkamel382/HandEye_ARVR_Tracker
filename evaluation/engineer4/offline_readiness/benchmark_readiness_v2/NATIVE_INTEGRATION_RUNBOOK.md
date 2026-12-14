@@ -11,13 +11,13 @@
 
 ---
 
-## 1. Required Pre-Execution Approvals & Artifacts (R1, R6, E5 Item 3)
+## 1. Required Pre-Execution Approvals & Artifacts (R1, R6, Gate A)
 
 Before any native binary may be bound or launched, ALL of the following MUST exist as authentic, verified, locally archived artifacts:
 1. **E1 / Core Engine Lifecycle Disposition (B4B):** Explicit component-owner disposition by Karim (Engineer 1) and acting-implementer concurrence by Ahmed regarding `v1.1-A1-E4-Candidate03` (`E4_B4B_EXTERNAL_CANDIDATE_03.zip`, SHA-256 `d328fbe35f86ab361612a9a74f2bac8d161becf2d0d56f549a14f5d4c806aa4b`).
 2. **Original Direct Engineer 5 Rev 5 Approval Artifact:** Direct written artifact from Engineer 5 for PR #17 Rev 5 (or the subsequent final accepted Release commit).
 3. **Engineer 4-Accepted and Merged Official Release (R1):** Exact merged commit on `first-full-working-demo`, tree SHA, merge commit SHA, reproducible Release build provenance, and exact `core_engine.exe` SHA-256. Unmerged PR #17 Rev 5 (`0647f5dda5891f98bae7ad6956b234e9568028f1`) is **ineligible**.
-4. **Separately Versioned Bound Supervisor Review (E5 Item 3 — Currently PENDING):** Exact-byte independent Engineer 5 review and approval of a future bound supervisor candidate derived from `E4_NATIVE_BINDING_CANDIDATE01_UNBOUND`.
+4. **E5 pre-run exact-byte Gate A approval (separate from Final Item 3)** applies only to the R3-compatible bound supervisor approved on 2026-12-13. Final Item 3 remains PENDING.
 5. **Dual Written Individual Run Authorization (R6):** Separate signed/written authorization from **BOTH** Project Owner (Ahmed) **AND** Engineer 5 specifying:
    - Exact session date (`YYYY-MM-DD`).
    - Exact dedicated standard local Windows test account name.

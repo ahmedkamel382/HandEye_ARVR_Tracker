@@ -1,0 +1,79 @@
+{
+  "schema_version": "core_engine_timing_witness_v1",
+  "clock": {
+    "steady_clock_source": "win32_qpc",
+    "qpc_freq_hz": 10000000
+  },
+  "config": {
+    "requested_seconds": 0,
+    "frame_policy": "latest-only",
+    "os_mode": "log",
+    "filter_mode": "dsp",
+    "hand_enabled": true,
+    "gaze_enabled": true
+  },
+  "camera": {
+    "index": 0,
+    "requested_backend": null,
+    "negotiated_backend": null,
+    "fourcc": null,
+    "width": null,
+    "height": null,
+    "requested_fps": 0.0,
+    "reported_fps": null,
+    "effective_fps": null,
+    "advisory_startup": {
+      "luma_mean": null,
+      "noise_sigma": null,
+      "auto_exposure": null
+    }
+  },
+  "lifecycle": {
+    "p_t0_qpc": 21240958922,
+    "t_start_qpc": 21240958945,
+    "t_start_rel_s": 0.0000023,
+    "timer_stop_qpc": 21240978979,
+    "timer_stop_rel_s": 0.0020057,
+    "timer_elapsed_s": 0.0020034,
+    "shutdown_reason": "source_lost",
+    "signal_subtype": "CTRL_BREAK",
+    "observed_stop_signals": [
+      {"reason": "source_lost", "qpc_ticks": 21240958950},
+      {"reason": "signal_interrupt", "qpc_ticks": 21240958955}
+    ],
+    "process_exit_code": 3
+  },
+  "anchors": [
+    {"seq": 0, "kind": "start", "qpc_ticks": 21240958929, "steady_rel_s": 0.0000008, "captured": 0, "submitted": 0},
+    {"seq": 1, "kind": "end", "qpc_ticks": 21240979024, "steady_rel_s": 0.0020103, "captured": 20, "submitted": 20}
+  ],
+  "capture_bounds": {
+    "first_capture": null,
+    "final_capture": null,
+    "final_enqueued_capture": null
+  },
+  "submission_and_drain": {
+    "final_result_submit": null,
+    "queue_drain": {
+      "g_run_false_qpc": 21240958955,
+      "cap_join_qpc": 21240979000,
+      "ai_join_qpc": 21240979001,
+      "drain_complete_qpc": 21240979002,
+      "os_stop_qpc": 21240979003,
+      "drain_duration_ms": 2.0047
+    }
+  },
+  "counts": {
+    "captured": 20,
+    "processed": 20,
+    "evicted": 0,
+    "skipped": 0,
+    "stale": 0,
+    "py_errors": 0,
+    "submitted": 20,
+    "recorder_complete": true,
+    "recorder_stored": 20,
+    "recorder_attempted": 20,
+    "recorder_overflow": 0
+  }
+}

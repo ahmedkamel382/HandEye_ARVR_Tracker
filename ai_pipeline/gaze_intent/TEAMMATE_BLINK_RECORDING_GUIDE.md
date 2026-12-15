@@ -3,6 +3,9 @@
 This guide walks each team member (**Ahmed, Karim, Omar (`@AmoryCR`), Bassel, Haitham**) through recording two calm **~6 minute** voice-guided blink/wink sessions so we can benchmark and improve blink/wink click accuracy across real people, glasses, and lighting using strict **Leave-One-Subject-Out (LOSO)** validation.
 
 > **Safety & Isolation:** This script is a standalone offline Python recorder. It does **not** run `core_engine.exe`, does **not** touch OS mouse control, does **not** modify `%APPDATA%\HandEyeTracker\`, and saves a fresh per-session CSV + `*_meta.json` under `ai_pipeline/gaze_intent/datasets/`.
+>
+> **One-Time Recording Only (NOT daily):** You only need **2 sessions total** (~6 minutes each, ~12 minutes total), which can be recorded back-to-back today or split across two days whenever convenient.
+> **Conditions Summary:** Session 1 = normal desk lighting + your usual eyewear (`clear` for Karim & Bassel; `none` for Ahmed, Omar & Haitham). Session 2 = one realistic variation (`dim` lighting, or for glasses wearers either `dim` with glasses or `none` without glasses if comfortable).
 
 ---
 

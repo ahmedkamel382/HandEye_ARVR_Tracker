@@ -31,21 +31,50 @@ jobs:
           cache: "pip"
 
       - name: Install Python Dependencies & Pybind11
+        shell: pwsh
         run: |
           python -m pip install --upgrade pip
+          if ($LASTEXITCODE -ne 0) { throw "pip upgrade failed with exit code $LASTEXITCODE" }
           pip install -r requirements.txt
-          pip install pybind11
+          if ($LASTEXITCODE -ne 0) { throw "requirements.txt install failed with exit code $LASTEXITCODE" }
+          pip install pybind11==3.1.0
+          if ($LASTEXITCODE -ne 0) { throw "pybind11 install failed with exit code $LASTEXITCODE" }
 
-      - name: Fix tl2cgen Windows DLL Path Issue
+      - name: Fix tl2cgen Windows DLL Path Issue & Prepare Isolated Temp/AppData
         shell: pwsh
         run: |
           $pythonDir = Split-Path (Get-Command python).Source
           $libBinPath = Join-Path $pythonDir "Library\bin"
           New-Item -ItemType Directory -Force -Path $libBinPath | Out-Null
 
+          $baseTemp = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { $env:TEMP }
+          $isoRoot = Join-Path $baseTemp "handeye-ci-py-iso"
+          $isoAppData = Join-Path $isoRoot "appdata"
+          $isoLocalAppData = Join-Path $isoRoot "localappdata"
+          $isoTmp = Join-Path $isoRoot "tmp"
+          New-Item -ItemType Directory -Force -Path $isoAppData, $isoLocalAppData, $isoTmp | Out-Null
+          "APPDATA=$isoAppData" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "LOCALAPPDATA=$isoLocalAppData" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "TEMP=$isoTmp" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "TMP=$isoTmp" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
       - name: Bytecode Compilation Check (All Python Modules)
+        shell: pwsh
         run: |
-          python -m compileall -q ai_pipeline core_engine/tests core_engine/tools core_engine/os_integration/tester dsp_filter/evaluation
+          $compileTargets = @(
+            "ai_pipeline",
+            "core_engine/tests",
+            "core_engine/tools",
+            "core_engine/os_integration/tester",
+            "dsp_filter/evaluation"
+          )
+          if (Test-Path -LiteralPath "evaluation/engineer4/offline_readiness") {
+            $compileTargets += "evaluation/engineer4/offline_readiness"
+          } elseif ($env:GITHUB_REF_NAME -eq "first-full-working-demo" -or $env:GITHUB_BASE_REF -eq "first-full-working-demo") {
+            throw "Expected evaluation/engineer4/offline_readiness directory on first-full-working-demo"
+          }
+          python -m compileall -q @compileTargets
+          if ($LASTEXITCODE -ne 0) { throw "compileall failed with exit code $LASTEXITCODE" }
 
       - name: Verify Required Model Assets & Non-Zero Sizes
         shell: pwsh
@@ -97,15 +126,46 @@ jobs:
         run: |
           python -m pytest ai_pipeline/gaze_intent/tests -v
 
-      - name: DSP Evaluation Unit Tests
+      - name: DSP Evaluation Unit Tests & Unscored FAST Self-Test
         shell: pwsh
         run: |
-          $baseTemp = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { $env:TEMP }
+          $baseTemp = if ($env:TEMP) { $env:TEMP } elseif ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [System.IO.Path]::GetTempPath() }
           $resolvedTemp = (Resolve-Path -LiteralPath $baseTemp).Path
           $env:TEMP = $resolvedTemp
           $env:TMP = $resolvedTemp
           python -m unittest discover -s dsp_filter/evaluation -p "test_*.py" -v
           if ($LASTEXITCODE -ne 0) { throw "DSP evaluation unit tests failed with exit code $LASTEXITCODE" }
+          python -B dsp_filter/evaluation/check_unscored_fast_readiness.py --self-test
+          if ($LASTEXITCODE -ne 0) { throw "check_unscored_fast_readiness.py --self-test failed with exit code $LASTEXITCODE" }
+
+      # PR #18 portable offline-readiness suites (normal & -O).
+      # Deliberately excluded from CI (syntax still checked by compileall above):
+      #   - native_binding_unbound_candidate02/test_unbound_supervisor_02_integrated.py:
+      #     superseded historical-only unbound candidate; calls py -3.11 via Rehearse_Disposable.cmd
+      #     and spawns live grandchild/CTRL_BREAK process-tree tests unsuitable for shared CI runners.
+      #   - benchmark_readiness_v2/test_benchmark_analyzer_v2.py:
+      #     4/4 tests skip (BLOCKED) without local archived E4REC v2 traces.
+      - name: Engineer 4 Offline Readiness Portable Suites (PR #18)
+        shell: pwsh
+        run: |
+          $e4Root = "evaluation/engineer4/offline_readiness"
+          if (-not (Test-Path -LiteralPath $e4Root)) {
+            if ($env:GITHUB_REF_NAME -eq "first-full-working-demo" -or $env:GITHUB_BASE_REF -eq "first-full-working-demo") {
+              throw "Expected $e4Root on first-full-working-demo"
+            }
+            Write-Host "Skipping PR #18 offline_readiness suites (directory absent on this branch)."
+            exit 0
+          }
+          python -B "$e4Root/fast_v2_prospective_protocol/test_physical_measurement_analyzer_v2.py"
+          if ($LASTEXITCODE -ne 0) { throw "FAST V2 analyzer tests failed (exit $LASTEXITCODE)" }
+          python -O -B "$e4Root/fast_v2_prospective_protocol/test_physical_measurement_analyzer_v2.py"
+          if ($LASTEXITCODE -ne 0) { throw "FAST V2 analyzer tests (-O) failed (exit $LASTEXITCODE)" }
+          python -B "$e4Root/historical_evidence/verifiers/score_fast_responsiveness.py" --self-test
+          if ($LASTEXITCODE -ne 0) { throw "score_fast_responsiveness.py --self-test failed (exit $LASTEXITCODE)" }
+          python -B "$e4Root/b4b_candidate04/test_e4_b4b_candidate04.py"
+          if ($LASTEXITCODE -ne 0) { throw "B4B Candidate04 portable tests failed (exit $LASTEXITCODE)" }
+          python -O -B "$e4Root/b4b_candidate04/test_e4_b4b_candidate04.py"
+          if ($LASTEXITCODE -ne 0) { throw "B4B Candidate04 portable tests (-O) failed (exit $LASTEXITCODE)" }
 
   cpp-engine-and-e2e:
     name: C++ Engine, Parity & E2E Pipeline
@@ -125,10 +185,14 @@ jobs:
           cache: "pip"
 
       - name: Install Python Dependencies & Pybind11
+        shell: pwsh
         run: |
           python -m pip install --upgrade pip
+          if ($LASTEXITCODE -ne 0) { throw "pip upgrade failed with exit code $LASTEXITCODE" }
           pip install -r requirements.txt
-          pip install pybind11
+          if ($LASTEXITCODE -ne 0) { throw "requirements.txt install failed with exit code $LASTEXITCODE" }
+          pip install pybind11==3.1.0
+          if ($LASTEXITCODE -ne 0) { throw "pybind11 install failed with exit code $LASTEXITCODE" }
 
       - name: Setup MSVC Developer Command Prompt
         uses: ilammy/msvc-dev-cmd@v1.13.0

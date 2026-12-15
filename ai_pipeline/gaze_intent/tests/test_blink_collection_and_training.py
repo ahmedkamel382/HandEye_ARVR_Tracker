@@ -1,0 +1,807 @@
+"""Regression tests for Phase A Blink/Wink Collection, QA Validation & LOSO Training.
+
+Covers:
+  1. End-to-end mocked ``DataCollector.run()`` (proving L376 5-tuple unpack never crashes,
+     ``capture_s`` drives HybridBlinkDetector EMA, periodic CSV flush works, ``r`` recalibrates,
+     ``GuidedCueSchedule`` traverses all 7 cues, output CSV passes QA, and ``*_meta.json`` matches).
+  2. CLI argument guards & backward compatibility of ``default_session_output_path`` / new cues.
+  3. ``validate_blink_dataset.py`` positive & adverse failure modes (schema, subject_01, NaN,
+     out-of-range blendshapes, non-monotonic timestamps, low FPS, swapped left/right polarity).
+  4. ``train_blink_model.py`` LOSO zero-leakage folds, C++-parity ``EyeStateDebouncer`` timing,
+     4-candidate x 2-regime finite benchmark, squint suppression improvement, and ``--self-test``.
+  5. ``wink_trainer.ipynb`` JSON validity, deprecation banner, and absence of ``models/models/`` bug.
+"""
+
+from __future__ import annotations
+
+import csv
+import hashlib
+import json
+import os
+import sys
+import types
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+import numpy as np
+import pytest
+
+GAZE_DIR = Path(__file__).resolve().parents[1]
+if str(GAZE_DIR) not in sys.path:
+    sys.path.insert(0, str(GAZE_DIR))
+
+import train_blink_model as tbm  # noqa: E402
+import validate_blink_dataset as vbd  # noqa: E402
+import wink_data_collector as wdc  # noqa: E402
+from gaze_intent import EYE_BLENDSHAPE_NAMES, LEFT_EYE, LEFT_IRIS, RIGHT_EYE, RIGHT_IRIS  # noqa: E402
+
+
+# ---------------------------------------------------------------------------
+# Helpers for mocked DataCollector.run()
+# ---------------------------------------------------------------------------
+def _make_face_landmarks(ear_l: float, ear_r: float) -> List[types.SimpleNamespace]:
+    """Build 478 normalized face landmarks with exact pixel-scaled 3D EARs on a 640x480 frame."""
+    lms = [types.SimpleNamespace(x=0.5, y=0.5, z=0.0) for _ in range(478)]
+    w, h = 640.0, 480.0
+
+    def _place_eye(indices: Tuple[int, ...], cx: float, cy: float, ear: float) -> None:
+        # Horizontal span = 0.08 * 640 = 51.2 px; vertical span = ear * 51.2 px -> dy = (ear*51.2)/480
+        half_dx = 0.04
+        half_dy = (ear * (2.0 * half_dx * w)) / (2.0 * h)
+        p1, p2, p3, p4, p5, p6 = indices
+        lms[p1] = types.SimpleNamespace(x=cx - half_dx, y=cy, z=0.0)
+        lms[p4] = types.SimpleNamespace(x=cx + half_dx, y=cy, z=0.0)
+        lms[p2] = types.SimpleNamespace(x=cx - half_dx * 0.35, y=cy - half_dy, z=0.0)
+        lms[p3] = types.SimpleNamespace(x=cx + half_dx * 0.35, y=cy - half_dy, z=0.0)
+        lms[p6] = types.SimpleNamespace(x=cx - half_dx * 0.35, y=cy + half_dy, z=0.0)
+        lms[p5] = types.SimpleNamespace(x=cx + half_dx * 0.35, y=cy + half_dy, z=0.0)
+
+    _place_eye(LEFT_EYE, 0.35, 0.45, ear_l)
+    _place_eye(RIGHT_EYE, 0.65, 0.45, ear_r)
+    lms[LEFT_IRIS] = types.SimpleNamespace(x=0.35, y=0.45, z=0.0)
+    lms[RIGHT_IRIS] = types.SimpleNamespace(x=0.65, y=0.45, z=0.0)
+    return lms
+
+
+def _make_bs_objects(vals: Tuple[float, ...]) -> List[types.SimpleNamespace]:
+    return [types.SimpleNamespace(category_name=name, score=float(v)) for name, v in zip(EYE_BLENDSHAPE_NAMES, vals)]
+
+
+class _FakeCapture:
+    def __init__(self, max_frames: int) -> None:
+        self.max_frames = max_frames
+        self.count = 0
+        self.opened = True
+        self._frame = np.zeros((480, 640, 3), dtype=np.uint8)
+
+    def isOpened(self) -> bool:
+        return self.opened and self.count < self.max_frames
+
+    def read(self):
+        if self.count >= self.max_frames:
+            return False, None
+        self.count += 1
+        return True, self._frame.copy()
+
+    def release(self) -> None:
+        self.opened = False
+
+
+class _CueResponsiveDetector:
+    """Fake FaceLandmarker returning realistic landmarks/blendshapes matching the collector's cue."""
+
+    def __init__(self, phase_getter) -> None:
+        self._phase_getter = phase_getter
+        self.closed = False
+
+    def detect_for_video(self, _mp_image, _ts_ms: int):
+        ph = self._phase_getter()
+        base = 0.28
+        if ph == "active_left_wink":
+            ear_l, ear_r = base * 0.30, base * 0.88
+            bs = (0.86, 0.12, 0.40, 0.08, 0.30, 0.12, 0.02, 0.05)
+        elif ph == "active_right_wink":
+            ear_l, ear_r = base * 0.88, base * 0.30
+            bs = (0.12, 0.86, 0.08, 0.40, 0.12, 0.30, 0.05, 0.02)
+        elif ph == "active_closure":
+            ear_l, ear_r = base * 0.28, base * 0.28
+            bs = (0.90, 0.89, 0.45, 0.45, 0.20, 0.20, 0.01, 0.01)
+        elif ph == "active_downward_gaze":
+            ear_l, ear_r = base * 0.74, base * 0.74
+            bs = (0.25, 0.25, 0.65, 0.65, 0.10, 0.10, 0.02, 0.02)
+        elif ph == "active_natural_blink":
+            ear_l, ear_r = base * 0.35, base * 0.35
+            bs = (0.82, 0.82, 0.32, 0.32, 0.12, 0.12, 0.02, 0.02)
+        elif ph == "active_squint_smile":
+            ear_l, ear_r = base * 0.60, base * 0.60
+            bs = (0.42, 0.42, 0.08, 0.08, 0.72, 0.72, 0.01, 0.01)
+        elif ph == "active_head_tilt":
+            ear_l, ear_r = base * 0.80, base * 0.80
+            bs = (0.18, 0.18, 0.30, 0.30, 0.08, 0.08, 0.03, 0.03)
+        else:
+            ear_l, ear_r = base, base
+            bs = (0.04, 0.04, 0.05, 0.05, 0.05, 0.05, 0.04, 0.04)
+
+        return types.SimpleNamespace(
+            face_landmarks=[_make_face_landmarks(ear_l, ear_r)],
+            facial_transformation_matrixes=[np.eye(4, dtype=np.float32)],
+            face_blendshapes=[_make_bs_objects(bs)],
+        )
+
+    def close(self) -> None:
+        self.closed = True
+
+
+# ---------------------------------------------------------------------------
+# 1. DataCollector.run() mocked end-to-end + L376 + capture_s + guided + meta
+# ---------------------------------------------------------------------------
+class TestDataCollectorEndToEnd:
+    def test_mocked_guided_run_exercises_l376_recalibrate_flush_and_passes_qa(self, tmp_path):
+        out_csv = tmp_path / "blink_v2_karim_smoke.csv"
+        clock = [100.0]
+        dt = 1.0 / 30.0
+        recalibrated_once = [False]
+        beep_events: List[str] = []
+        captured_step_kwargs: List[Optional[float]] = []
+
+        def fake_clock() -> float:
+            clock[0] += dt
+            return clock[0]
+
+        collector_ref: List[wdc.DataCollector] = []
+
+        def current_phase() -> str:
+            if not collector_ref:
+                return "neutral"
+            c = collector_ref[0]
+            if not c.hybrid_blink.is_calibrated:
+                return "neutral"
+            _, ph = c.cue_sm.current(max(0.0, clock[0] - 100.0))
+            return ph
+
+        detector = _CueResponsiveDetector(current_phase)
+
+        def fake_display(_frame, hud_info: Dict[str, object]) -> int:
+            # Trigger one 'r' recalibration right after first calibration completes
+            if hud_info["calibrated"] and not recalibrated_once[0]:
+                recalibrated_once[0] = True
+                return ord("r")
+            if hud_info["schedule_finished"]:
+                return ord("q")
+            return 255
+
+        collector = wdc.DataCollector(
+            output_file=str(out_csv),
+            subject_id="karim",
+            session_id="20261215_160000",
+            session_tag="s1_smoke",
+            glasses="clear",
+            lighting="normal",
+            guided=True,
+            timing_preset="default",
+            reps_wink=2,
+            reps_closure=1,
+            reps_neg=1,
+            reps_blink=1,
+            neutral_warmup_s=1.0,
+            rest_s=0.3,
+            seed=7,
+            flush_every=30,
+            cap_factory=lambda _idx: _FakeCapture(max_frames=3000),
+            detector_factory=lambda: detector,
+            clock_fn=fake_clock,
+            display_fn=fake_display,
+            beep_fn=lambda k: beep_events.append(k),
+        )
+        collector_ref.append(collector)
+
+        # Spy on HybridBlinkDetector.step to confirm capture_s is explicitly passed
+        orig_step = collector.hybrid_blink.step
+
+        def spy_step(*args, **kwargs):
+            captured_step_kwargs.append(kwargs.get("capture_s"))
+            return orig_step(*args, **kwargs)
+
+        collector.hybrid_blink.step = spy_step  # type: ignore[method-assign]
+
+        meta = collector.run()
+        assert detector.closed is True
+        assert meta["completed_cleanly"] is True
+        assert meta["subject_id"] == "karim"
+        assert meta["glasses"] == "clear"
+        assert meta["recalibration_count"] == 1
+        assert meta["guided_completed_all"] is True
+        assert meta["written_rows"] > 200
+        assert collector.last_flush_count >= 3
+        assert len(captured_step_kwargs) == meta["written_rows"]
+        assert all(v is not None and v >= 0.0 for v in captured_step_kwargs)
+        assert "completed" in beep_events
+
+        # Verify all 7 cues were traversed by guided schedule
+        assert meta["cue_counts"] == {
+            "left_wink": 2,
+            "right_wink": 2,
+            "closure": 1,
+            "downward_gaze": 1,
+            "natural_blink": 1,
+            "squint_smile": 1,
+            "head_tilt": 1,
+        }
+
+        # Verify metadata sidecar file & SHA-256
+        mpath = Path(wdc.meta_sidecar_path(str(out_csv)))
+        assert mpath.is_file()
+        disk_meta = json.loads(mpath.read_text(encoding="utf-8"))
+        actual_sha = hashlib.sha256(out_csv.read_bytes()).hexdigest()
+        assert disk_meta["csv_sha256"] == actual_sha
+
+        # Output CSV must pass post-recording QA validator cleanly
+        qa = vbd.validate_csv_file(
+            str(out_csv),
+            min_wink_frames=20,
+            min_closure_frames=20,
+            min_neutral_frames=50,
+            min_fps=15.0,
+        )
+        assert qa.passed, f"QA failed unexpectedly: {qa.errors}"
+        assert qa.median_left_wink_bs_diff is not None and qa.median_left_wink_bs_diff > 0.5
+        assert qa.median_right_wink_bs_diff is not None and qa.median_right_wink_bs_diff > 0.5
+        assert qa.median_closure_min_bs is not None and qa.median_closure_min_bs > 0.8
+
+
+# ---------------------------------------------------------------------------
+# 2. CLI & Backward Compatibility Tests
+# ---------------------------------------------------------------------------
+class TestCollectorCliAndBackwardCompat:
+    def test_cli_refuses_default_subject_without_override(self):
+        with pytest.raises(SystemExit):
+            wdc.parse_cli_args(["--subject-id", "subject_01"])
+
+        args_ok = wdc.parse_cli_args(["--subject-id", "subject_01", "--allow-default-subject"])
+        assert args_ok.subject_id == "subject_01"
+
+        args_real = wdc.parse_cli_args([
+            "--subject-id", "karim", "--guided", "--glasses", "thick", "--lighting", "dim"
+        ])
+        assert args_real.subject_id == "karim"
+        assert args_real.guided is True
+        assert args_real.glasses == "thick"
+        assert args_real.lighting == "dim"
+
+        # --glasses aliases normalize cleanly to canonical choices
+        args_off = wdc.parse_cli_args(["--subject-id", "karim", "--glasses", "off"])
+        assert args_off.glasses == "none"
+        args_on = wdc.parse_cli_args(["--subject-id", "karim", "--glasses", "on"])
+        assert args_on.glasses == "clear"
+
+        # --reps N overrides all 4 guided rep counts for quick smoke tests
+        args_reps = wdc.parse_cli_args(["--subject-id", "ahmed", "--guided", "--reps", "1"])
+        assert (
+            args_reps.reps_wink,
+            args_reps.reps_closure,
+            args_reps.reps_neg,
+            args_reps.reps_blink,
+        ) == (1, 1, 1, 1)
+
+        # Default guided schedule sums to 56 cues (10+10+8+10+6+6+6) in 21 mini-blocks (block_size=3)
+        args_def = wdc.parse_cli_args(["--subject-id", "ahmed", "--guided"])
+        sched = wdc.GuidedCueSchedule(
+            reps_wink=args_def.reps_wink,
+            reps_closure=args_def.reps_closure,
+            reps_neg=args_def.reps_neg,
+            reps_blink=args_def.reps_blink,
+            block_size=args_def.block_size,
+            block_rest_s=args_def.block_rest_s,
+            rest_s=args_def.rest_s,
+            self_paced=args_def.self_paced,
+        )
+        assert sched.total_cues == 56
+        assert sched.total_blocks == 21
+        assert sched.block_size == 3
+        assert sched.block_rest_s == pytest.approx(3.0)
+        assert sched.rest_s == pytest.approx(1.5)
+        assert all(1 <= b_len <= 3 for _, b_len in sched._blocks)
+        for i in range(1, len(sched._blocks)):
+            assert sched._blocks[i][0] != sched._blocks[i - 1][0]
+
+        # Verify generous release-tail buffers (1.80s standard, 1.20s natural_blink)
+        for cname in ("left_wink", "right_wink", "closure", "downward_gaze", "squint_smile", "head_tilt"):
+            assert wdc.HUMAN_GUIDED_CUE_SPECS[cname].release_s == pytest.approx(1.80)
+        assert wdc.HUMAN_GUIDED_CUE_SPECS["natural_blink"].release_s == pytest.approx(1.20)
+
+        # Audio & self-paced CLI flags parse cleanly
+        args_sp = wdc.parse_cli_args([
+            "--subject-id", "ahmed", "--guided", "--self-paced", "--block-size", "2",
+            "--block-rest-s", "4.0", "--rest-s", "2.5", "--no-voice", "--no-beep",
+        ])
+        assert args_sp.self_paced is True
+        assert args_sp.block_size == 2
+        assert args_sp.block_rest_s == pytest.approx(4.0)
+        assert args_sp.rest_s == pytest.approx(2.5)
+        assert args_sp.no_voice is True
+        assert args_sp.no_beep is True
+
+
+# ---------------------------------------------------------------------------
+# 2b. VoiceCueEngine (Non-Blocking), Calm Mini-Block Pacing, Self-Paced & R-Rewind
+# ---------------------------------------------------------------------------
+class TestVoiceAndCalmPacing:
+    def test_schedule_emits_heads_up_cue_start_release_start_cue_end_with_block_vs_intra_rest(self):
+        sm = wdc.CueEventStateMachine(wdc.HUMAN_GUIDED_CUE_SPECS)
+        sched = wdc.GuidedCueSchedule(
+            wdc.HUMAN_GUIDED_CUE_SPECS,
+            reps_wink=2,
+            reps_closure=0,
+            reps_neg=0,
+            reps_blink=0,
+            neutral_warmup_s=5.0,
+            block_rest_s=3.0,
+            rest_s=1.5,
+            block_size=2,
+            seed=11,
+        )
+        assert sched.total_cues == 4
+        assert sched.total_blocks == 2
+
+        events: List[tuple] = []
+        speeches: List[str] = []
+        t = 0.0
+        dt = 0.05
+        sched.start(t)
+        while not sched.is_finished and t < 40.0:
+            ev = sched.update(t, sm)
+            if ev is not None:
+                events.append((round(t, 2), ev, sched.current_cue_name or sched.next_cue_name))
+                if ev == "heads_up" and sched.next_item is not None:
+                    speeches.append(wdc.format_heads_up_speech(sched.next_item))
+            t += dt
+
+        assert sched.is_finished is True
+        ev_names = [e[1] for e in events]
+        # 4 cues: heads_up -> cue_start -> release_start -> cue_end (x3) -> ... -> completed
+        assert ev_names == [
+            "heads_up", "cue_start", "release_start", "cue_end",
+            "heads_up", "cue_start", "release_start", "cue_end",
+            "heads_up", "cue_start", "release_start", "cue_end",
+            "heads_up", "cue_start", "release_start", "completed",
+        ]
+        # New blocks get full heads-up, same-block repeats get short "again"
+        assert speeches[0].startswith("Next: 2 ")
+        assert speeches[1].endswith("again")
+        assert speeches[2].startswith("Next: 2 ")
+        assert speeches[3].endswith("again")
+
+        # Verify intra-block rest (~1.5s) between cue 1 end and cue 2 start,
+        # and inter-block rest (~3.0s) between cue 2 end and cue 3 start.
+        cue1_end_t = events[3][0]
+        cue2_start_t = events[5][0]
+        cue2_end_t = events[7][0]
+        cue3_start_t = events[9][0]
+        assert 1.4 <= (cue2_start_t - cue1_end_t) <= 1.65
+        assert 2.9 <= (cue3_start_t - cue2_end_t) <= 3.15
+
+    def test_self_paced_holds_in_neutral_until_space_pressed(self, tmp_path):
+        out_csv = tmp_path / "blink_v2_ahmed_selfpaced.csv"
+        clock = [50.0]
+        dt = 1.0 / 30.0
+        voiced: List[str] = []
+        space_presses = [0]
+        wait_frames_before_space = [0]
+
+        def fake_clock() -> float:
+            clock[0] += dt
+            return clock[0]
+
+        collector_ref: List[wdc.DataCollector] = []
+
+        def current_phase() -> str:
+            if not collector_ref or not collector_ref[0].hybrid_blink.is_calibrated:
+                return "neutral"
+            _, ph = collector_ref[0].cue_sm.current(max(0.0, clock[0] - 50.0))
+            return ph
+
+        def fake_display(_frame, hud_info: Dict[str, object]) -> int:
+            if hud_info["schedule_finished"]:
+                return ord("q")
+            if hud_info["awaiting_user_go"]:
+                wait_frames_before_space[0] += 1
+                # Wait 10 frames (~0.33s) in neutral to prove schedule does NOT auto-trigger
+                if wait_frames_before_space[0] >= 10:
+                    wait_frames_before_space[0] = 0
+                    space_presses[0] += 1
+                    return ord(" ")
+            return 255
+
+        collector = wdc.DataCollector(
+            output_file=str(out_csv),
+            subject_id="ahmed",
+            session_id="20261215_174000",
+            guided=True,
+            timing_preset="default",
+            reps_wink=1,
+            reps_closure=0,
+            reps_neg=0,
+            reps_blink=0,
+            neutral_warmup_s=0.5,
+            self_paced=True,
+            seed=3,
+            cap_factory=lambda _idx: _FakeCapture(max_frames=1000),
+            detector_factory=lambda: _CueResponsiveDetector(current_phase),
+            clock_fn=fake_clock,
+            display_fn=fake_display,
+            voice_fn=lambda txt: voiced.append(txt),
+            enable_beep=False,
+        )
+        collector_ref.append(collector)
+        meta = collector.run()
+
+        assert meta["guided_completed_all"] is True
+        assert meta["self_paced"] is True
+        assert space_presses[0] == 2  # 1 left_wink + 1 right_wink
+        assert meta["cue_counts"]["left_wink"] == 1
+        assert meta["cue_counts"]["right_wink"] == 1
+        assert any("Press Space when ready." in s for s in voiced)
+        assert any(s == "Hold now" for s in voiced)
+        assert any(s == "Relax" for s in voiced)
+
+    def test_recalibrate_mid_cue_rewinds_in_flight_without_losing_or_double_counting(self, tmp_path):
+        out_csv = tmp_path / "blink_v2_ahmed_rewind.csv"
+        clock = [20.0]
+        dt = 1.0 / 30.0
+        recal_triggered = [False]
+
+        def fake_clock() -> float:
+            clock[0] += dt
+            return clock[0]
+
+        collector_ref: List[wdc.DataCollector] = []
+
+        def current_phase() -> str:
+            if not collector_ref or not collector_ref[0].hybrid_blink.is_calibrated:
+                return "neutral"
+            _, ph = collector_ref[0].cue_sm.current(max(0.0, clock[0] - 20.0))
+            return ph
+
+        def fake_display(_frame, hud_info: Dict[str, object]) -> int:
+            if hud_info["schedule_finished"]:
+                return ord("q")
+            # Interrupt right inside the first active cue with 'R'
+            if not recal_triggered[0] and str(hud_info["cue_phase"]).startswith("active_"):
+                recal_triggered[0] = True
+                return ord("r")
+            return 255
+
+        collector = wdc.DataCollector(
+            output_file=str(out_csv),
+            subject_id="ahmed",
+            session_id="20261215_174500",
+            guided=True,
+            timing_preset="default",
+            reps_wink=1,
+            reps_closure=1,
+            reps_neg=0,
+            reps_blink=0,
+            neutral_warmup_s=0.5,
+            block_rest_s=0.4,
+            rest_s=0.3,
+            seed=5,
+            cap_factory=lambda _idx: _FakeCapture(max_frames=1500),
+            detector_factory=lambda: _CueResponsiveDetector(current_phase),
+            clock_fn=fake_clock,
+            display_fn=fake_display,
+            enable_voice=False,
+            enable_beep=False,
+        )
+        collector_ref.append(collector)
+        meta = collector.run()
+
+        assert recal_triggered[0] is True
+        assert meta["recalibration_count"] == 1
+        assert meta["guided_completed_all"] is True
+        # Interrupted cue was retried and completed exactly once (never skipped or double-counted)
+        assert meta["cue_counts"]["left_wink"] == 1
+        assert meta["cue_counts"]["right_wink"] == 1
+        assert meta["cue_counts"]["closure"] == 1
+
+    def test_voice_cue_engine_is_non_blocking_and_closes_cleanly(self):
+        import threading
+        import time
+
+        caller_tid = threading.get_ident()
+        seen_voice: List[tuple] = []
+        seen_beep: List[tuple] = []
+
+        def slow_voice(text: str) -> None:
+            time.sleep(0.15)
+            seen_voice.append((text, threading.get_ident()))
+
+        def slow_beep(kind: str) -> None:
+            time.sleep(0.15)
+            seen_beep.append((kind, threading.get_ident()))
+
+        engine = wdc.VoiceCueEngine(
+            enable_voice=True,
+            enable_beep=True,
+            voice_fn=slow_voice,
+            beep_fn=slow_beep,
+        )
+        t0 = time.perf_counter()
+        engine.speak("Hold now")
+        engine.chime("cue_start")
+        elapsed = time.perf_counter() - t0
+        # Caller MUST return immediately without sleeping for audio I/O
+        assert elapsed < 0.05
+
+        engine.close(timeout_s=2.0)
+        assert engine.is_closed is True
+        assert len(seen_voice) == 1 and seen_voice[0][0] == "Hold now"
+        assert seen_voice[0][1] != caller_tid
+        assert len(seen_beep) == 1 and seen_beep[0][0] == "cue_start"
+        assert seen_beep[0][1] != caller_tid
+        # Idempotent second close
+        engine.close()
+
+    def test_urgent_relax_dispatches_immediately_bypassing_slow_chime_and_canceling_stale(self):
+        import threading
+        import time
+
+        relax_seen = threading.Event()
+        relax_at = [0.0]
+        voice_order: List[str] = []
+        first_started = threading.Event()
+        unblock_first = threading.Event()
+
+        def controlled_voice(text: str) -> None:
+            voice_order.append(text)
+            if text == "Blocking heads up":
+                first_started.set()
+                unblock_first.wait(timeout=1.0)
+            elif text == "Relax":
+                relax_at[0] = time.perf_counter()
+                relax_seen.set()
+
+        def slow_chime(_kind: str) -> None:
+            time.sleep(0.30)
+
+        engine = wdc.VoiceCueEngine(
+            enable_voice=True,
+            enable_beep=True,
+            voice_fn=controlled_voice,
+            beep_fn=slow_chime,
+        )
+        try:
+            # Start a slow chime AND a currently-speaking phrase
+            engine.chime("cue_start")
+            engine.speak("Blocking heads up")
+            assert first_started.wait(timeout=1.0)
+            # Queue stale phrases while speech worker is busy, then emit urgent "Relax"
+            engine.speak("Stale phrase 1")
+            engine.speak("Stale phrase 2")
+            t_relax = time.perf_counter()
+            engine.speak("Relax", urgent=True)
+            unblock_first.set()
+            # "Relax" must dispatch immediately without waiting 0.30s for slow_chime
+            assert relax_seen.wait(timeout=0.15)
+            assert (relax_at[0] - t_relax) < 0.15
+        finally:
+            engine.close(timeout_s=2.0)
+
+        assert "Stale phrase 1" not in voice_order
+        assert "Stale phrase 2" not in voice_order
+        assert voice_order[-1] == "Relax"
+
+    def test_default_session_output_path_backward_and_subject_variants(self, tmp_path):
+        legacy = wdc.default_session_output_path(str(tmp_path), "20261215_120000")
+        assert legacy.endswith("blink_v2_session_20261215_120000.csv")
+
+        with_subj = wdc.default_session_output_path(str(tmp_path), "20261215_120000", subject_id="omar")
+        assert with_subj.endswith("blink_v2_omar_20261215_120000.csv")
+
+        with_tag = wdc.default_session_output_path(
+            str(tmp_path), "20261215_120000", subject_id="omar", session_tag="s2_dim"
+        )
+        assert with_tag.endswith("blink_v2_omar_s2_dim_20261215_120000.csv")
+
+    def test_new_hard_negative_cues_emit_guard_and_zero_active_labels(self):
+        sm = wdc.CueEventStateMachine(wdc.HUMAN_GUIDED_CUE_SPECS)
+        for cue_name, expected_phase in [
+            ("natural_blink", "active_natural_blink"),
+            ("squint_smile", "active_squint_smile"),
+            ("head_tilt", "active_head_tilt"),
+        ]:
+            spec = wdc.HUMAN_GUIDED_CUE_SPECS[cue_name]
+            sm.trigger(cue_name, 10.0)
+            assert sm.current(10.05) == (-1, "prepare")
+            assert sm.current(10.0 + spec.prepare_s + 0.05) == (0, expected_phase)
+            assert sm.current(10.0 + spec.prepare_s + spec.active_s + 0.05) == (-1, "release")
+            assert sm.current(10.0 + spec.total_s + 0.05) == (0, "neutral")
+
+
+# ---------------------------------------------------------------------------
+# 3. Post-Recording QA Validator Tests (Positive + All Adverse Modes)
+# ---------------------------------------------------------------------------
+class TestValidateBlinkDataset:
+    def _make_clean_csv(self, tmp_path: Path, name: str = "blink_v2_bassel_01.csv", subject_id: str = "bassel") -> Path:
+        p = tmp_path / name
+        tbm.generate_synthetic_subject_csv(
+            str(p), subject_id=subject_id, session_id="20261215_101010",
+            base_ear_l=0.28, base_ear_r=0.29, seed=123,
+            reps_wink=8, reps_closure=5, reps_neg=4, reps_blink=6,
+        )
+        return p
+
+    def test_clean_csv_passes_cli(self, tmp_path):
+        p = self._make_clean_csv(tmp_path)
+        json_out = tmp_path / "qa.json"
+        rc = vbd.main([str(p), "--json-out", str(json_out)])
+        assert rc == 0
+        doc = json.loads(json_out.read_text(encoding="utf-8"))
+        assert doc["all_passed"] is True
+
+    def test_wildcard_glob_arg_expands_and_passes_cli(self, tmp_path, capsys):
+        self._make_clean_csv(tmp_path, name="blink_v2_bassel_s1.csv", subject_id="bassel")
+        self._make_clean_csv(tmp_path, name="blink_v2_bassel_s2.csv", subject_id="bassel")
+        wildcard_arg = str(tmp_path / "blink_v2_bassel_*.csv")
+        json_out = tmp_path / "qa_glob.json"
+        rc = vbd.main([wildcard_arg, "--json-out", str(json_out)])
+        assert rc == 0
+        out = capsys.readouterr().out
+        assert "Overall QA Result: PASS (2/2 passed)" in out
+        doc = json.loads(json_out.read_text(encoding="utf-8"))
+        assert doc["all_passed"] is True
+        assert doc["total_count"] == 2
+        assert doc["passed_count"] == 2
+
+    def test_legacy_csv_fails(self, tmp_path):
+        p = tmp_path / "blink_dataset.csv"
+        p.write_text("Timestamp,Left_EAR,Left_Min_10f,Left_Var_10f,Right_EAR,Right_Min_10f,Right_Var_10f,BoundingBox_Area,Label\n1,0.9,0.9,0,0.9,0.9,0,100,0\n", encoding="utf-8")
+        rep = vbd.validate_csv_file(str(p))
+        assert not rep.passed
+        assert any("Header mismatch" in e for e in rep.errors)
+
+    def test_placeholder_subject_01_fails(self, tmp_path):
+        p = self._make_clean_csv(tmp_path, subject_id="subject_01")
+        rep = vbd.validate_csv_file(str(p))
+        assert not rep.passed
+        assert any("subject_01" in e for e in rep.errors)
+
+    def test_nan_and_oob_blendshape_fail(self, tmp_path):
+        p = self._make_clean_csv(tmp_path)
+        rows = list(csv.reader(p.open("r", encoding="utf-8", newline="")))
+        hdr = rows[0]
+        # Corrupt row 5 with NaN raw_ear_l and row 6 with out-of-range bs_blink_l
+        rows[5][hdr.index("raw_ear_l")] = "nan"
+        rows[6][hdr.index("bs_blink_l")] = "1.25"
+        with p.open("w", encoding="utf-8", newline="") as fh:
+            csv.writer(fh).writerows(rows)
+        rep = vbd.validate_csv_file(str(p))
+        assert not rep.passed
+        assert any("non-finite" in e for e in rep.errors)
+        assert any("blendshape out of" in e for e in rep.errors)
+
+    def test_non_monotonic_timestamps_and_low_fps_fail(self, tmp_path):
+        p = self._make_clean_csv(tmp_path)
+        rows = list(csv.reader(p.open("r", encoding="utf-8", newline="")))
+        hdr = rows[0]
+        ts_i, cap_i = hdr.index("ts_ms"), hdr.index("capture_s")
+        # Duplicate timestamp + stretch capture_s to 5 FPS
+        rows[10][ts_i] = rows[9][ts_i]
+        for idx in range(1, len(rows)):
+            rows[idx][cap_i] = f"{idx * 0.20:.6f}"
+        with p.open("w", encoding="utf-8", newline="") as fh:
+            csv.writer(fh).writerows(rows)
+        rep = vbd.validate_csv_file(str(p))
+        assert not rep.passed
+        assert any("Non-monotonic ts_ms" in e for e in rep.errors)
+        assert any("Effective FPS" in e for e in rep.errors)
+
+    def test_swapped_eye_polarity_fails_with_hint(self, tmp_path):
+        p = self._make_clean_csv(tmp_path)
+        rows = list(csv.reader(p.open("r", encoding="utf-8", newline="")))
+        hdr = rows[0]
+        bl_i, br_i = hdr.index("bs_blink_l"), hdr.index("bs_blink_r")
+        for r in rows[1:]:
+            r[bl_i], r[br_i] = r[br_i], r[bl_i]
+        with p.open("w", encoding="utf-8", newline="") as fh:
+            csv.writer(fh).writerows(rows)
+        rep = vbd.validate_csv_file(str(p))
+        assert not rep.passed
+        assert any("Left wink polarity" in e for e in rep.errors)
+        assert any("Right wink polarity" in e for e in rep.errors)
+        assert any("swapped" in h.lower() for h in rep.hints)
+
+
+# ---------------------------------------------------------------------------
+# 4. LOSO Trainer, StateDebouncer & 4-Candidate Benchmark Tests
+# ---------------------------------------------------------------------------
+class TestTrainBlinkModel:
+    def test_eye_state_debouncer_matches_cpp_timing(self):
+        # 150ms natural fast blink (state 3) -> 0 actions
+        deb = tbm.EyeStateDebouncer()
+        actions = []
+        for i in range(60):
+            t = i / 30.0
+            st = 3 if (0.50 <= t <= 0.65) else 0
+            _, act = deb.update(st, t)
+            if act:
+                actions.append((t, act))
+        assert actions == []
+
+        # 500ms left wink (state 1) -> exactly 1 LeftClick
+        deb.reset()
+        actions = []
+        for i in range(60):
+            t = i / 30.0
+            st = 1 if (0.40 <= t <= 0.90) else 0
+            _, act = deb.update(st, t)
+            if act:
+                actions.append((t, act))
+        assert len(actions) == 1 and actions[0][1] == "LeftClick"
+        assert 0.64 <= actions[0][0] <= 0.72
+
+        # 1400ms sustained closure (state 3) -> exactly 1 TogglePause
+        deb.reset()
+        actions = []
+        for i in range(75):
+            t = i / 30.0
+            st = 3 if (0.30 <= t <= 1.70) else 0
+            _, act = deb.update(st, t)
+            if act:
+                actions.append((t, act))
+        assert len(actions) == 1 and actions[0][1] == "TogglePause"
+        assert 1.29 <= actions[0][0] <= 1.37
+
+    def test_self_test_cli_and_loso_invariants(self):
+        assert tbm.main(["--self-test"]) == 0
+        summary = tbm.run_self_test()
+        assert summary["num_subjects"] == 3
+        assert len(summary["loso_folds"]) == 3
+        for fold in summary["loso_folds"]:
+            assert not (set(fold["train_subjects"]) & set(fold["test_subjects"]))
+
+        # Verify all 4 candidates across both regimes have finite metrics
+        for regime in ("regime_487_bs_ear", "regime_484_ear_only"):
+            bench = summary["benchmarks"][regime]
+            assert set(bench.keys()) == {
+                "hybrid_v2_prod",
+                "hybrid_v2_2_squint",
+                "legacy_6feat_rf",
+                "rich_v2_ml_hysteresis",
+            }
+            for cname, ev in bench.items():
+                assert np.isfinite(ev["frame_macro_f1"]), cname
+                em = ev["event_metrics"]
+                assert np.isfinite(em["false_clicks_per_min"]), cname
+                assert np.isfinite(em["false_pauses_per_min"]), cname
+
+        # Prove bs_squint suppression eliminates false pauses on squint hard-negative
+        v2_fp = summary["benchmarks"]["regime_487_bs_ear"]["hybrid_v2_prod"]["event_metrics"]["false_pauses"]
+        v22_fp = summary["benchmarks"]["regime_487_bs_ear"]["hybrid_v2_2_squint"]["event_metrics"]["false_pauses"]
+        assert v2_fp > 0
+        assert v22_fp == 0
+
+    def test_loso_refuses_single_subject(self, tmp_path):
+        p = tmp_path / "blink_v2_onlyone_1.csv"
+        tbm.generate_synthetic_subject_csv(
+            str(p), subject_id="onlyone", session_id="s1", base_ear_l=0.28, base_ear_r=0.28, seed=1,
+            reps_wink=2, reps_closure=2, reps_neg=1, reps_blink=2,
+        )
+        sess = tbm.load_session_csv(str(p))
+        with pytest.raises(ValueError, match=">= 2 distinct subjects"):
+            tbm.run_loso_benchmark([sess])
+
+
+# ---------------------------------------------------------------------------
+# 5. Legacy wink_trainer.ipynb Minimal Patch Integrity
+# ---------------------------------------------------------------------------
+def test_wink_trainer_notebook_patched_cleanly():
+    nb_path = GAZE_DIR / "wink_trainer.ipynb"
+    nb = json.loads(nb_path.read_text(encoding="utf-8"))
+    cells = nb["cells"]
+    assert cells[0]["cell_type"] == "markdown"
+    top_src = "".join(cells[0]["source"])
+    assert "DEPRECATED" in top_src
+    assert "train_blink_model.py" in top_src
+    full_src = "\n".join("".join(c.get("source", [])) for c in cells)
+    assert "models/gesture_model.dll" not in full_src
+    assert "os.path.join(PROJECT_ROOT, 'models', 'gesture_model.dll')" in full_src

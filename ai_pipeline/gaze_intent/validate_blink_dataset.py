@@ -77,6 +77,8 @@ BASE_EAR_MIN = 0.13
 BASE_EAR_MAX = 0.55
 BASE_EAR_MAX_REL_ASYM = 0.30
 POLARITY_MIN_WINK_DIFF = 0.15
+POLARITY_MIN_ADJUSTED_WINK_DIFF = 0.08
+POLARITY_MIN_NEAR_WINK_ASYM = 0.15
 CLOSURE_MIN_BLINK_MEDIAN = 0.35
 
 
@@ -96,6 +98,10 @@ class ValidationReport:
     hard_negative_counts: Dict[str, int] = field(default_factory=dict)
     median_left_wink_bs_diff: Optional[float] = None
     median_right_wink_bs_diff: Optional[float] = None
+    median_left_wink_bs_diff_adj: Optional[float] = None
+    median_right_wink_bs_diff_adj: Optional[float] = None
+    median_left_wink_near_asym: Optional[float] = None
+    median_right_wink_near_asym: Optional[float] = None
     median_closure_min_bs: Optional[float] = None
     base_ear_l_median: Optional[float] = None
     base_ear_r_median: Optional[float] = None
@@ -165,8 +171,12 @@ def validate_csv_file(
 
         base_ear_ls: List[float] = []
         base_ear_rs: List[float] = []
+        neutral_bs_ls: List[float] = []
+        neutral_bs_rs: List[float] = []
         lw_diffs: List[float] = []
         rw_diffs: List[float] = []
+        lw_near_asyms: List[float] = []
+        rw_near_asyms: List[float] = []
         cl_mins: List[float] = []
 
         bad_width = 0
@@ -286,10 +296,15 @@ def validate_csv_file(
             base_ear_ls.append(fvals["base_ear_l"])
             base_ear_rs.append(fvals["base_ear_r"])
 
-            if cue_phase == "active_left_wink":
+            if cue_phase == "neutral":
+                neutral_bs_ls.append(fvals["bs_blink_l"])
+                neutral_bs_rs.append(fvals["bs_blink_r"])
+            elif cue_phase == "active_left_wink":
                 lw_diffs.append(fvals["bs_blink_l"] - fvals["bs_blink_r"])
+                lw_near_asyms.append(fvals["norm_ear_r"] - fvals["norm_ear_l"])
             elif cue_phase == "active_right_wink":
                 rw_diffs.append(fvals["bs_blink_r"] - fvals["bs_blink_l"])
+                rw_near_asyms.append(fvals["norm_ear_l"] - fvals["norm_ear_r"])
             elif cue_phase == "active_closure":
                 cl_mins.append(min(fvals["bs_blink_l"], fvals["bs_blink_r"]))
 
@@ -403,28 +418,69 @@ def validate_csv_file(
         rep.warnings.append(f"Missing hard-negative phase(s) (0 frames): {', '.join(missing_hn)}")
 
     # Eye-polarity & closure signal checks
+    rest_bs_diff = (
+        (statistics.median(neutral_bs_ls) - statistics.median(neutral_bs_rs))
+        if (neutral_bs_ls and neutral_bs_rs)
+        else 0.0
+    )
     if lw_diffs:
         med_lw = statistics.median(lw_diffs)
+        med_lw_adj = med_lw - rest_bs_diff
+        med_lw_near = statistics.median(lw_near_asyms) if lw_near_asyms else 0.0
         rep.median_left_wink_bs_diff = round(med_lw, 4)
+        rep.median_left_wink_bs_diff_adj = round(med_lw_adj, 4)
+        rep.median_left_wink_near_asym = round(med_lw_near, 4)
         if med_lw < POLARITY_MIN_WINK_DIFF:
-            rep.errors.append(
-                f"Left wink polarity/signal failed: median(bs_blink_l - bs_blink_r)={med_lw:+.4f} "
-                f"< {POLARITY_MIN_WINK_DIFF:.2f}."
-            )
-            rep.hints.append(
-                "Possible swapped left/right eye polarity, camera mirror mismatch, or wrong eye winked during LEFT WINK."
-            )
+            if (
+                med_lw > 0.0
+                and med_lw_adj >= POLARITY_MIN_ADJUSTED_WINK_DIFF
+                and med_lw_near >= POLARITY_MIN_NEAR_WINK_ASYM
+            ):
+                rep.warnings.append(
+                    f"Left wink raw bs_diff={med_lw:+.4f} < {POLARITY_MIN_WINK_DIFF:.2f}, "
+                    f"accepted via resting-baseline & EAR compensation "
+                    f"(adj_bs_diff={med_lw_adj:+.4f}, norm_ear_asym={med_lw_near:+.4f}, "
+                    f"resting_bs_offset={rest_bs_diff:+.4f})."
+                )
+            else:
+                rep.errors.append(
+                    f"Left wink polarity/signal failed: median(bs_blink_l - bs_blink_r)={med_lw:+.4f} "
+                    f"< {POLARITY_MIN_WINK_DIFF:.2f} "
+                    f"(adj={med_lw_adj:+.4f}, norm_ear_asym={med_lw_near:+.4f})."
+                )
+                rep.hints.append(
+                    "Possible swapped left/right eye polarity, camera mirror mismatch (try --no-mirror if camera "
+                    "pre-mirrors), or wrong eye winked during LEFT WINK."
+                )
     if rw_diffs:
         med_rw = statistics.median(rw_diffs)
+        med_rw_adj = med_rw + rest_bs_diff
+        med_rw_near = statistics.median(rw_near_asyms) if rw_near_asyms else 0.0
         rep.median_right_wink_bs_diff = round(med_rw, 4)
+        rep.median_right_wink_bs_diff_adj = round(med_rw_adj, 4)
+        rep.median_right_wink_near_asym = round(med_rw_near, 4)
         if med_rw < POLARITY_MIN_WINK_DIFF:
-            rep.errors.append(
-                f"Right wink polarity/signal failed: median(bs_blink_r - bs_blink_l)={med_rw:+.4f} "
-                f"< {POLARITY_MIN_WINK_DIFF:.2f}."
-            )
-            rep.hints.append(
-                "Possible swapped left/right eye polarity, camera mirror mismatch, or wrong eye winked during RIGHT WINK."
-            )
+            if (
+                med_rw > 0.0
+                and med_rw_adj >= POLARITY_MIN_ADJUSTED_WINK_DIFF
+                and med_rw_near >= POLARITY_MIN_NEAR_WINK_ASYM
+            ):
+                rep.warnings.append(
+                    f"Right wink raw bs_diff={med_rw:+.4f} < {POLARITY_MIN_WINK_DIFF:.2f}, "
+                    f"accepted via resting-baseline & EAR compensation "
+                    f"(adj_bs_diff={med_rw_adj:+.4f}, norm_ear_asym={med_rw_near:+.4f}, "
+                    f"resting_bs_offset={rest_bs_diff:+.4f})."
+                )
+            else:
+                rep.errors.append(
+                    f"Right wink polarity/signal failed: median(bs_blink_r - bs_blink_l)={med_rw:+.4f} "
+                    f"< {POLARITY_MIN_WINK_DIFF:.2f} "
+                    f"(adj={med_rw_adj:+.4f}, norm_ear_asym={med_rw_near:+.4f})."
+                )
+                rep.hints.append(
+                    "Possible swapped left/right eye polarity, camera mirror mismatch (try --no-mirror if camera "
+                    "pre-mirrors), or wrong eye winked during RIGHT WINK."
+                )
     if cl_mins:
         med_cl = statistics.median(cl_mins)
         rep.median_closure_min_bs = round(med_cl, 4)

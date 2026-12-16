@@ -91,6 +91,7 @@ class ValidationReport:
     effective_fps: float = 0.0
     max_gap_s: float = 0.0
     large_gaps_count: int = 0
+    equal_capture_s_count: int = 0
     class_counts: Dict[str, int] = field(default_factory=dict)
     hard_negative_counts: Dict[str, int] = field(default_factory=dict)
     median_left_wink_bs_diff: Optional[float] = None
@@ -154,7 +155,8 @@ def validate_csv_file(
         first_cap_s: Optional[float] = None
         last_cap_s: Optional[float] = None
         non_monotonic_ts = 0
-        non_monotonic_cap = 0
+        backward_cap = 0
+        equal_cap = 0
         max_dt = 0.0
         large_gaps = 0
 
@@ -262,8 +264,10 @@ def validate_csv_file(
                 non_monotonic_ts += 1
             if prev_cap_s is not None:
                 dt = cap_s - prev_cap_s
-                if dt <= 0.0:
-                    non_monotonic_cap += 1
+                if dt < 0.0:
+                    backward_cap += 1
+                elif dt == 0.0:
+                    equal_cap += 1
                 else:
                     if dt > max_dt:
                         max_dt = dt
@@ -324,10 +328,21 @@ def validate_csv_file(
         rep.session_id = next(iter(sessions))
 
     # Timing & FPS checks
+    rep.equal_capture_s_count = equal_cap
     if non_monotonic_ts > 0:
         rep.errors.append(f"Non-monotonic ts_ms detected on {non_monotonic_ts} transitions.")
-    if non_monotonic_cap > 0:
-        rep.errors.append(f"Non-monotonic capture_s detected on {non_monotonic_cap} transitions.")
+    if backward_cap > 0:
+        rep.errors.append(f"Backward capture_s (dt < 0.0) detected on {backward_cap} transitions.")
+    if equal_cap > 0:
+        if backward_cap == 0 and non_monotonic_ts == 0:
+            rep.warnings.append(
+                f"Equal consecutive capture_s (dt == 0.0) detected on {equal_cap} transition(s) "
+                f"while ts_ms remained strictly increasing (legacy Windows time.monotonic() tick collision)."
+            )
+        else:
+            rep.errors.append(
+                f"Non-monotonic capture_s (dt == 0.0) detected on {equal_cap} transitions alongside timestamp errors."
+            )
 
     duration_s = (
         (last_cap_s - first_cap_s)
@@ -432,6 +447,18 @@ def validate_csv_file(
                     rep.errors.append(
                         f"Metadata sidecar csv_sha256 mismatch: expected {expected_sha[:12]}..., got {actual_sha[:12]}..."
                     )
+            if meta.get("guided_mode") is True and meta.get("guided_completed_all") is False:
+                cue_counts = meta.get("cue_counts")
+                completed_cues = (
+                    sum(int(v) for v in cue_counts.values())
+                    if isinstance(cue_counts, dict)
+                    else None
+                )
+                cues_note = f", {completed_cues} cues completed" if completed_cues is not None else ""
+                rep.warnings.append(
+                    f"Guided session ended early (guided_completed_all=false{cues_note}); "
+                    f"retained as partial session since minimum class counts are checked separately."
+                )
         except Exception as exc:
             rep.warnings.append(f"Could not parse metadata sidecar {os.path.basename(mpath)}: {exc}")
     else:

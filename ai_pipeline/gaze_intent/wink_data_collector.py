@@ -1276,7 +1276,7 @@ class DataCollector:
 
         self._cap_factory = cap_factory
         self._detector_factory = detector_factory
-        self._clock_fn = clock_fn or time.monotonic
+        self._clock_fn = clock_fn or time.perf_counter
         self._display_fn = display_fn
         self._beep_fn = beep_fn
         self._voice_fn = voice_fn
@@ -1371,6 +1371,7 @@ class DataCollector:
             t0 = float(self._clock_fn())
             calib_started_s = 0.0
             last_ts_ms = 0
+            last_capture_us: Optional[int] = None
 
             try:
                 while cap.isOpened():
@@ -1378,7 +1379,14 @@ class DataCollector:
                     if not success:
                         break
 
-                    now_s = max(0.0, float(self._clock_fn()) - t0)
+                    raw_now_s = max(0.0, float(self._clock_fn()) - t0)
+                    # Enforce strict monotonicity on the microsecond (:.6f) CSV grid so
+                    # serialized capture_s values can never round back to equality.
+                    now_us = int(round(raw_now_s * 1_000_000.0))
+                    if last_capture_us is not None and now_us <= last_capture_us:
+                        now_us = last_capture_us + 1
+                    last_capture_us = now_us
+                    now_s = now_us / 1_000_000.0
                     ts_ms = max(last_ts_ms + 1, int(round(now_s * 1000.0)))
                     last_ts_ms = ts_ms
                     frame_id += 1

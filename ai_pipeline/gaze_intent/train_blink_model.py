@@ -127,6 +127,39 @@ def _clamp01(v: float) -> float:
     return _clamp(v, 0.0, 1.0)
 
 
+def safe_monotonic_time_s(
+    capture_s: np.ndarray,
+    ts_ms: Optional[np.ndarray] = None,
+    min_step_s: float = 1e-3,
+) -> np.ndarray:
+    """Return a strictly increasing timestamp array safe for EMA/hysteresis and debouncing.
+
+    Preserves ``capture_s`` verbatim when already strictly increasing. On legacy Windows
+    ``time.monotonic()`` recordings containing ``dt == 0.0`` tick collisions, repairs only
+    non-increasing entries using ``max(prev + min_step_s, ts_ms[i] / 1000.0)`` so
+    downstream EMA filters never trigger spurious ``dt <= 0`` tracking-gap resets.
+    """
+    arr = np.asarray(capture_s, dtype=np.float64)
+    if arr.size <= 1:
+        return arr.copy()
+    if np.all(np.isfinite(arr)) and np.all(np.diff(arr) > 0.0):
+        return arr.copy()
+
+    out = arr.copy()
+    ts_arr = np.asarray(ts_ms, dtype=np.float64) / 1000.0 if ts_ms is not None else None
+    if not math.isfinite(out[0]):
+        out[0] = float(ts_arr[0]) if (ts_arr is not None and math.isfinite(ts_arr[0])) else 0.0
+    for i in range(1, len(out)):
+        cur = float(out[i])
+        prev = float(out[i - 1])
+        if (not math.isfinite(cur)) or cur <= prev:
+            fallback = prev + float(min_step_s)
+            if ts_arr is not None and i < len(ts_arr) and math.isfinite(ts_arr[i]):
+                fallback = max(fallback, float(ts_arr[i]))
+            out[i] = fallback
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Exact Python mirror of Engineer 5's C++ StateDebouncer (gesture_interpreter.cpp)
 # ---------------------------------------------------------------------------
@@ -258,6 +291,7 @@ def load_session_csv(csv_path: str) -> SessionData:
     head_roll = np.array([float(r["head_roll_deg"]) for r in rows], dtype=np.float64)
 
     # Strictly causal 10-frame rolling min/var (reset on >250ms timestamp gaps, matching runtime).
+    mono_time_s = safe_monotonic_time_s(capture_s, ts_ms)
     hl: deque[float] = deque(maxlen=10)
     hr: deque[float] = deque(maxlen=10)
     min10_l = np.empty(n, dtype=np.float64)
@@ -265,7 +299,7 @@ def load_session_csv(csv_path: str) -> SessionData:
     min10_r = np.empty(n, dtype=np.float64)
     var10_r = np.empty(n, dtype=np.float64)
     for i in range(n):
-        if i > 0 and (capture_s[i] - capture_s[i - 1]) > HYBRID_MAX_GAP_S:
+        if i > 0 and (mono_time_s[i] - mono_time_s[i - 1]) > HYBRID_MAX_GAP_S:
             hl.clear()
             hr.clear()
         hl.append(float(norm_ear_l[i]))
@@ -340,7 +374,8 @@ def _make_seeded_hybrid_v2(sess: SessionData) -> HybridBlinkDetector:
 def predict_hybrid_v2_prod(sess: SessionData, *, use_blendshapes: bool) -> np.ndarray:
     """Run the EXACT production HybridBlinkDetector from gaze_intent.py over one session."""
     det = _make_seeded_hybrid_v2(sess)
-    n = len(sess.capture_s)
+    times_s = safe_monotonic_time_s(sess.capture_s, sess.ts_ms)
+    n = len(times_s)
     preds = np.zeros(n, dtype=np.int32)
     for i in range(n):
         bs = tuple(float(v) for v in sess.blendshapes[i]) if use_blendshapes else None
@@ -351,7 +386,7 @@ def predict_hybrid_v2_prod(sess: SessionData, *, use_blendshapes: bool) -> np.nd
             float(sess.sy[i]),
             int(sess.ts_ms[i]),
             bs,
-            capture_s=float(sess.capture_s[i]),
+            capture_s=float(times_s[i]),
         )
         preds[i] = int(st)
     return preds
@@ -533,7 +568,8 @@ def predict_hybrid_v22(
         squint_bs_gain=squint_bs_gain,
         squint_ear_gain=squint_ear_gain,
     )
-    n = len(sess.capture_s)
+    times_s = safe_monotonic_time_s(sess.capture_s, sess.ts_ms)
+    n = len(times_s)
     preds = np.zeros(n, dtype=np.int32)
     for i in range(n):
         bs = tuple(float(v) for v in sess.blendshapes[i])
@@ -542,22 +578,27 @@ def predict_hybrid_v22(
             float(sess.raw_ear_r[i]),
             float(sess.head_pitch_deg[i]),
             float(sess.sy[i]),
-            float(sess.capture_s[i]),
+            float(times_s[i]),
             bs,
         )
     return preds
 
 
-def apply_prob_hysteresis(probs: np.ndarray, capture_s: np.ndarray) -> np.ndarray:
+def apply_prob_hysteresis(
+    probs: np.ndarray,
+    capture_s: np.ndarray,
+    ts_ms: Optional[np.ndarray] = None,
+) -> np.ndarray:
     """Convert 4-class ML probabilities into per-eye closure scores + deterministic hysteresis."""
-    n = len(capture_s)
+    times_s = safe_monotonic_time_s(capture_s, ts_ms)
+    n = len(times_s)
     # Map 4-class probabilities -> per-eye closure scores in [0, 1]
     raw_l = np.clip(probs[:, 1] + probs[:, 3], 0.0, 1.0)
     raw_r = np.clip(probs[:, 2] + probs[:, 3], 0.0, 1.0)
     helper = OfflineHybridBlinkV22(base_ear_l=1.0, base_ear_r=1.0, base_bs_l=0.0, base_bs_r=0.0, base_sy=-0.08)
     out = np.zeros(n, dtype=np.int32)
     for i in range(n):
-        out[i] = helper._ema_and_hysteresis(float(raw_l[i]), float(raw_r[i]), float(capture_s[i]))
+        out[i] = helper._ema_and_hysteresis(float(raw_l[i]), float(raw_r[i]), float(times_s[i]))
     return out
 
 
@@ -602,7 +643,8 @@ def evaluate_predictions(
     total_eval_frames = 0
 
     for sess, preds in zip(sessions, session_preds):
-        n = len(sess.capture_s)
+        times_s = safe_monotonic_time_s(sess.capture_s, sess.ts_ms)
+        n = len(times_s)
         valid_mask = sess.cue_label != -1
         y_true_all.append(sess.cue_label[valid_mask])
         y_pred_all.append(preds[valid_mask])
@@ -618,9 +660,9 @@ def evaluate_predictions(
         deb = EyeStateDebouncer()
         actions_at: List[Tuple[int, float, str, str]] = []  # (idx, t, action, cue_phase)
         for i in range(n):
-            t = float(sess.capture_s[i])
+            t = float(times_s[i])
             if i > 0:
-                dt = max(0.0, min(0.25, t - float(sess.capture_s[i - 1])))
+                dt = max(0.0, min(0.25, t - float(times_s[i - 1])))
                 ph = sess.cue_phase[i]
                 if ph not in ("active_left_wink", "active_right_wink", "prepare", "release"):
                     non_wink_duration_s += dt
@@ -640,8 +682,8 @@ def evaluate_predictions(
         def _match_episodes(spans, wanted_action):
             hits = 0
             for s_idx, e_idx in spans:
-                t_start = float(sess.capture_s[s_idx]) - 0.15
-                t_end = float(sess.capture_s[e_idx]) + 0.30
+                t_start = float(times_s[s_idx]) - 0.15
+                t_end = float(times_s[e_idx]) + 0.30
                 hit = False
                 for a_i, (_, a_t, a_name, _) in enumerate(actions_at):
                     if a_name == wanted_action and t_start <= a_t <= t_end:
@@ -873,14 +915,14 @@ def run_loso_benchmark(sessions: Sequence[SessionData], *, seed: int = 42) -> Di
             leg_pred = clf_leg.predict(s.X_legacy6).astype(np.int32)
             preds_by_regime["regime_487_bs_ear"]["legacy_6feat_rf"][idx] = leg_pred
             p487 = _align_proba(clf_487, s.X_rich487)
-            preds_by_regime["regime_487_bs_ear"]["rich_v2_ml_hysteresis"][idx] = apply_prob_hysteresis(p487, s.capture_s)
+            preds_by_regime["regime_487_bs_ear"]["rich_v2_ml_hysteresis"][idx] = apply_prob_hysteresis(p487, s.capture_s, s.ts_ms)
 
             # 484-row regime (EAR-only fallback)
             preds_by_regime["regime_484_ear_only"]["hybrid_v2_prod"][idx] = predict_hybrid_v2_prod(s, use_blendshapes=False)
             preds_by_regime["regime_484_ear_only"]["hybrid_v2_2_squint"][idx] = predict_hybrid_v22(s, use_blendshapes=False)
             preds_by_regime["regime_484_ear_only"]["legacy_6feat_rf"][idx] = leg_pred
             p484 = _align_proba(clf_484, s.X_rich484)
-            preds_by_regime["regime_484_ear_only"]["rich_v2_ml_hysteresis"][idx] = apply_prob_hysteresis(p484, s.capture_s)
+            preds_by_regime["regime_484_ear_only"]["rich_v2_ml_hysteresis"][idx] = apply_prob_hysteresis(p484, s.capture_s, s.ts_ms)
 
     results: Dict[str, Dict[str, object]] = {}
     for regime, cand_map in preds_by_regime.items():

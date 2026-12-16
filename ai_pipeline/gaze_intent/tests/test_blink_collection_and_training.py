@@ -710,6 +710,54 @@ class TestValidateBlinkDataset:
         assert any("Right wink polarity" in e for e in rep.errors)
         assert any("swapped" in h.lower() for h in rep.hints)
 
+    def test_equal_capture_s_warns_when_ts_strict_and_backward_or_bad_ts_fails(self, tmp_path):
+        p = self._make_clean_csv(tmp_path, name="blink_v2_karim_eq0.csv", subject_id="karim")
+        rows = list(csv.reader(p.open("r", encoding="utf-8", newline="")))
+        hdr = rows[0]
+        cap_i = hdr.index("capture_s")
+        ts_i = hdr.index("ts_ms")
+        # Inject 10 legacy Windows time.monotonic() dt==0.0 collisions while ts_ms stays strictly increasing
+        for r_idx in range(20, 40, 2):
+            rows[r_idx][cap_i] = rows[r_idx - 1][cap_i]
+        with p.open("w", encoding="utf-8", newline="") as fh:
+            csv.writer(fh).writerows(rows)
+
+        # Also add a companion meta.json with guided_completed_all=False to verify transparent warning
+        mpath = Path(wdc.meta_sidecar_path(str(p)))
+        mpath.write_text(
+            json.dumps({
+                "guided_mode": True,
+                "guided_completed_all": False,
+                "cue_counts": {"left_wink": 6, "right_wink": 10},
+                "csv_sha256": hashlib.sha256(p.read_bytes()).hexdigest(),
+            }),
+            encoding="utf-8",
+        )
+        rep = vbd.validate_csv_file(str(p))
+        assert rep.passed, f"Expected PASS with WARN on legacy dt==0.0, got errors={rep.errors}"
+        assert rep.equal_capture_s_count == 10
+        assert any("dt == 0.0" in w and "time.monotonic()" in w for w in rep.warnings)
+        assert any("guided_completed_all=false" in w for w in rep.warnings)
+
+        # Now inject a single backward capture_s (dt < 0.0) -> MUST fail hard
+        rows[50][cap_i] = f"{float(rows[49][cap_i]) - 0.005:.6f}"
+        with p.open("w", encoding="utf-8", newline="") as fh:
+            csv.writer(fh).writerows(rows)
+        mpath.unlink()
+        rep_back = vbd.validate_csv_file(str(p))
+        assert not rep_back.passed
+        assert any("Backward capture_s" in e for e in rep_back.errors)
+
+        # Restore capture_s backward row, corrupt ts_ms equal -> MUST fail hard (dt==0 cannot warn with bad ts_ms)
+        rows[50][cap_i] = rows[49][cap_i]
+        rows[50][ts_i] = rows[49][ts_i]
+        with p.open("w", encoding="utf-8", newline="") as fh:
+            csv.writer(fh).writerows(rows)
+        rep_ts = vbd.validate_csv_file(str(p))
+        assert not rep_ts.passed
+        assert any("Non-monotonic ts_ms" in e for e in rep_ts.errors)
+        assert any("dt == 0.0" in e for e in rep_ts.errors)
+
 
 # ---------------------------------------------------------------------------
 # 4. LOSO Trainer, StateDebouncer & 4-Candidate Benchmark Tests
@@ -789,6 +837,99 @@ class TestTrainBlinkModel:
         sess = tbm.load_session_csv(str(p))
         with pytest.raises(ValueError, match=">= 2 distinct subjects"):
             tbm.run_loso_benchmark([sess])
+
+    def test_default_clock_perf_counter_and_constant_clock_csv_roundtrip_monotonic(self, tmp_path):
+        import time
+
+        out_csv = tmp_path / "blink_v2_karim_constclock.csv"
+        default_col = wdc.DataCollector(
+            output_file=str(out_csv),
+            subject_id="karim",
+            session_id="20261216_120000",
+            guided=False,
+            detector_factory=lambda: _CueResponsiveDetector(lambda: "neutral"),
+            display_fn=lambda _f, _h: ord("q"),
+        )
+        assert default_col._clock_fn is time.perf_counter
+
+        # Simulate worst-case OS tick collision: clock returns identical value on every frame
+        frames_seen = [0]
+
+        def stop_after_80(_frame, _hud):
+            frames_seen[0] += 1
+            return ord("q") if frames_seen[0] >= 80 else 255
+
+        const_col = wdc.DataCollector(
+            output_file=str(out_csv),
+            subject_id="karim",
+            session_id="20261216_120001",
+            guided=False,
+            cap_factory=lambda _idx: _FakeCapture(max_frames=100),
+            detector_factory=lambda: _CueResponsiveDetector(lambda: "neutral"),
+            clock_fn=lambda: 123.4567891,
+            display_fn=stop_after_80,
+            enable_voice=False,
+            enable_beep=False,
+        )
+        meta = const_col.run()
+        assert meta["written_rows"] >= 45
+
+        with out_csv.open("r", encoding="utf-8", newline="") as fh:
+            recs = list(csv.DictReader(fh))
+        assert len(recs) >= 45
+        cap_vals = [float(r["capture_s"]) for r in recs]
+        ts_vals = [int(r["ts_ms"]) for r in recs]
+        # Must remain strictly increasing AFTER :.6f CSV text serialization round-trip!
+        assert all(cap_vals[i] > cap_vals[i - 1] for i in range(1, len(cap_vals)))
+        assert all(ts_vals[i] > ts_vals[i - 1] for i in range(1, len(ts_vals)))
+
+    def test_train_blink_model_handles_dt_zero_safely_without_nan_or_ema_reset(self, tmp_path):
+        clean_csv = tmp_path / "blink_v2_haitham_clean.csv"
+        eq0_csv = tmp_path / "blink_v2_haitham_eq0.csv"
+        tbm.generate_synthetic_subject_csv(
+            str(clean_csv), subject_id="haitham", session_id="s1",
+            base_ear_l=0.28, base_ear_r=0.28, seed=77,
+            reps_wink=4, reps_closure=3, reps_neg=2, reps_blink=3,
+        )
+        rows = list(csv.reader(clean_csv.open("r", encoding="utf-8", newline="")))
+        hdr = rows[0]
+        cap_i = hdr.index("capture_s")
+        # Inject dt==0.0 collisions every 5th frame across active & neutral segments
+        for idx in range(5, len(rows), 5):
+            rows[idx][cap_i] = rows[idx - 1][cap_i]
+        with eq0_csv.open("w", encoding="utf-8", newline="") as fh:
+            csv.writer(fh).writerows(rows)
+
+        s_clean = tbm.load_session_csv(str(clean_csv))
+        s_eq0 = tbm.load_session_csv(str(eq0_csv))
+
+        # safe_monotonic_time_s must return strictly increasing finite array
+        fixed_t = tbm.safe_monotonic_time_s(s_eq0.capture_s, s_eq0.ts_ms)
+        assert np.all(np.isfinite(fixed_t))
+        assert np.all(np.diff(fixed_t) > 0.0)
+        assert np.array_equal(tbm.safe_monotonic_time_s(s_clean.capture_s, s_clean.ts_ms), s_clean.capture_s)
+
+        # Features and model predictions must have zero NaN/Inf and match clean episode recall
+        assert np.all(np.isfinite(s_eq0.X_legacy6))
+        assert np.all(np.isfinite(s_eq0.X_rich487))
+        assert np.all(np.isfinite(s_eq0.X_rich484))
+
+        p_clean = tbm.predict_hybrid_v2_prod(s_clean, use_blendshapes=True)
+        p_eq0 = tbm.predict_hybrid_v2_prod(s_eq0, use_blendshapes=True)
+        ev_clean = tbm.evaluate_predictions([s_clean], [p_clean])
+        ev_eq0 = tbm.evaluate_predictions([s_eq0], [p_eq0])
+        assert np.isfinite(ev_eq0["frame_macro_f1"])
+        assert ev_eq0["event_metrics"]["combined_wink_recall"] == ev_clean["event_metrics"]["combined_wink_recall"]
+        assert ev_eq0["event_metrics"]["closure_recall"] == ev_clean["event_metrics"]["closure_recall"]
+
+        # apply_prob_hysteresis also stays strictly finite with dt==0.0 inputs
+        dummy_probs = np.zeros((len(s_eq0.capture_s), 4), dtype=np.float64)
+        dummy_probs[:, 0] = 0.9
+        dummy_probs[s_eq0.cue_label == 1, 0] = 0.05
+        dummy_probs[s_eq0.cue_label == 1, 1] = 0.95
+        h_pred = tbm.apply_prob_hysteresis(dummy_probs, s_eq0.capture_s, s_eq0.ts_ms)
+        assert h_pred.shape == (len(s_eq0.capture_s),)
+        assert int(np.sum(h_pred == 1)) > 0
 
 
 # ---------------------------------------------------------------------------

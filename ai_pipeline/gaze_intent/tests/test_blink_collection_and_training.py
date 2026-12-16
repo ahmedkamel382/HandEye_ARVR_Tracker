@@ -248,6 +248,129 @@ class TestDataCollectorEndToEnd:
         assert qa.median_right_wink_bs_diff is not None and qa.median_right_wink_bs_diff > 0.5
         assert qa.median_closure_min_bs is not None and qa.median_closure_min_bs > 0.8
 
+    def test_extended_startup_calibration_captures_open_closed_and_dg_meta_and_passes_qa(self, tmp_path, monkeypatch):
+        # 1. Verify --skip-range-calibration CLI flag & updated taskbar/light-squint prompt wording
+        args_default = wdc.parse_cli_args(["--subject-id", "haitham", "--guided"])
+        assert args_default.skip_range_calibration is False
+        args_skip = wdc.parse_cli_args(["--subject-id", "haitham", "--guided", "--skip-range-calibration"])
+        assert args_skip.skip_range_calibration is True
+
+        captured_kwargs: Dict[str, object] = {}
+
+        class _StubCollector:
+            def __init__(self, **kwargs):
+                captured_kwargs.update(kwargs)
+
+            def run(self):
+                return {}
+
+        monkeypatch.setattr(wdc, "DataCollector", _StubCollector)
+        assert wdc.main(["--subject-id", "haitham", "--guided"]) == 0
+        assert captured_kwargs["extended_calibration"] is True
+        captured_kwargs.clear()
+        assert wdc.main(["--subject-id", "haitham", "--guided", "--skip-range-calibration"]) == 0
+        assert captured_kwargs["extended_calibration"] is False
+        monkeypatch.undo()
+
+        assert "taskbar" in wdc.CUE_DISPLAY_PROMPTS["downward_gaze"].lower()
+        assert "keyboard" not in wdc.CUE_DISPLAY_PROMPTS["downward_gaze"].lower()
+        assert "visibly open" in wdc.CUE_DISPLAY_PROMPTS["squint_smile"].lower()
+        dg_speech = wdc.format_heads_up_speech(wdc.ScheduledCueItem("downward_gaze", 0, 1, 3))
+        sq_speech = wdc.format_heads_up_speech(wdc.ScheduledCueItem("squint_smile", 1, 1, 3))
+        assert "taskbar" in dg_speech.lower() and "keyboard" not in dg_speech.lower()
+        assert "visibly open" in sq_speech.lower()
+
+        # 2. Run mocked 3-stage startup calibration end-to-end and verify all cal_open_*, cal_closed_*, cal_dg_* keys
+        out_csv = tmp_path / "blink_v2_haitham_extcal.csv"
+        clock = [200.0]
+        dt = 1.0 / 30.0
+        seen_stages: List[str] = []
+        voiced: List[str] = []
+
+        def fake_clock() -> float:
+            clock[0] += dt
+            return clock[0]
+
+        stage_ref = ["open"]
+        collector_ref: List[wdc.DataCollector] = []
+
+        def current_phase() -> str:
+            if stage_ref[0] == "closure":
+                return "active_closure"
+            if stage_ref[0] == "downward_gaze":
+                return "active_downward_gaze"
+            if not collector_ref or stage_ref[0] != "done":
+                return "neutral"
+            _, ph = collector_ref[0].cue_sm.current(max(0.0, clock[0] - 200.0))
+            return ph
+
+        def fake_display(_frame, hud_info: Dict[str, object]) -> int:
+            st = str(hud_info.get("calibration_stage", ""))
+            stage_ref[0] = st
+            if not seen_stages or seen_stages[-1] != st:
+                seen_stages.append(st)
+            if hud_info["schedule_finished"]:
+                return ord("q")
+            return 255
+
+        collector = wdc.DataCollector(
+            output_file=str(out_csv),
+            subject_id="haitham",
+            session_id="20261217_010000",
+            session_tag="s3_extcal",
+            glasses="none",
+            lighting="normal",
+            guided=True,
+            timing_preset="default",
+            reps_wink=2,
+            reps_closure=1,
+            reps_neg=1,
+            reps_blink=1,
+            neutral_warmup_s=1.0,
+            rest_s=0.3,
+            seed=19,
+            extended_calibration=True,
+            cap_factory=lambda _idx: _FakeCapture(max_frames=3500),
+            detector_factory=lambda: _CueResponsiveDetector(current_phase),
+            clock_fn=fake_clock,
+            display_fn=fake_display,
+            voice_fn=lambda txt: voiced.append(txt),
+            enable_beep=False,
+        )
+        collector_ref.append(collector)
+        meta = collector.run()
+
+        assert seen_stages == ["open", "closure", "downward_gaze", "done"]
+        assert meta["calibration_extended"] is True
+        assert wdc.VOICE_CALIBRATION_CLOSURE in voiced
+        assert wdc.VOICE_CALIBRATION_DOWNWARD_GAZE in voiced
+
+        # Verify all requested calibration metadata keys are present & physically realistic
+        for k in (
+            "cal_open_ear_l", "cal_open_ear_r", "cal_open_bs_blink_l", "cal_open_bs_blink_r",
+            "cal_open_sy", "cal_open_head_pitch_deg",
+            "cal_closed_ear_l", "cal_closed_ear_r", "cal_closed_norm_ear_l", "cal_closed_norm_ear_r",
+            "cal_closed_bs_blink_l", "cal_closed_bs_blink_r",
+            "cal_dg_bs_lookdown_l", "cal_dg_bs_lookdown_r", "cal_dg_bs_blink_l", "cal_dg_bs_blink_r",
+            "cal_dg_norm_ear_l", "cal_dg_norm_ear_r", "cal_dg_sy", "cal_dg_head_pitch_deg",
+        ):
+            assert meta[k] is not None and np.isfinite(float(meta[k])), f"Missing or non-finite {k}"
+
+        assert float(meta["cal_closed_bs_blink_l"]) > 0.80
+        assert float(meta["cal_closed_ear_l"]) < float(meta["cal_open_ear_l"]) * 0.5
+        assert float(meta["cal_dg_bs_lookdown_l"]) > 0.55
+        assert float(meta["cal_dg_norm_ear_l"]) > 0.60
+
+        # Sidecar JSON + CSV must pass post-recording QA validator cleanly
+        qa = vbd.validate_csv_file(
+            str(out_csv),
+            min_wink_frames=20,
+            min_closure_frames=20,
+            min_neutral_frames=50,
+            min_fps=15.0,
+        )
+        assert qa.passed, f"Extended-calibration session failed QA: {qa.errors}"
+
 
 # ---------------------------------------------------------------------------
 # 2. CLI & Backward Compatibility Tests
@@ -851,6 +974,60 @@ class TestValidateBlinkDataset:
         assert not rep_ts.passed
         assert any("Non-monotonic ts_ms" in e for e in rep_ts.errors)
         assert any("dt == 0.0" in e for e in rep_ts.errors)
+
+    def test_baseline_and_ear_compensated_wink_warns_while_inverted_or_weak_fails(self, tmp_path):
+        # Case 1: Resting right-eye offset (-0.11) drags raw LW diff down to +0.06 (<0.15),
+        # while baseline-adjusted diff is +0.17 (>=0.08) and norm_ear_asym is +0.56 (>=0.15) -> PASS with [WARN].
+        p_ok = self._make_clean_csv(tmp_path, name="blink_v2_bassel_asym.csv", subject_id="bassel")
+        rows = list(csv.reader(p_ok.open("r", encoding="utf-8", newline="")))
+        hdr = rows[0]
+        ph_i = hdr.index("cue_phase")
+        bl_i, br_i = hdr.index("bs_blink_l"), hdr.index("bs_blink_r")
+        nl_i, nr_i = hdr.index("norm_ear_l"), hdr.index("norm_ear_r")
+        for r in rows[1:]:
+            if r[ph_i] == "neutral":
+                r[bl_i] = "0.180000"
+                r[br_i] = "0.290000"  # rest_bs_diff = -0.11
+            elif r[ph_i] == "active_left_wink":
+                r[bl_i] = "0.460000"
+                r[br_i] = "0.400000"  # raw = +0.06 (<0.15), adj = +0.17 (>=0.08)
+                r[nl_i] = "0.420000"
+                r[nr_i] = "0.850000"  # norm_ear_asym = +0.43 (>=0.15)
+        with p_ok.open("w", encoding="utf-8", newline="") as fh:
+            csv.writer(fh).writerows(rows)
+        rep_ok = vbd.validate_csv_file(str(p_ok))
+        assert rep_ok.passed, f"Expected compensated PASS with WARN, got errors={rep_ok.errors}"
+        assert rep_ok.median_left_wink_bs_diff == pytest.approx(0.06, abs=1e-3)
+        assert rep_ok.median_left_wink_bs_diff_adj == pytest.approx(0.17, abs=1e-3)
+        assert rep_ok.median_left_wink_near_asym == pytest.approx(0.43, abs=1e-3)
+        assert any("accepted via resting-baseline & EAR compensation" in w for w in rep_ok.warnings)
+
+        # Case 2: Weak norm_ear_asym (+0.08 < 0.15) and weak adj (+0.03) -> MUST FAIL hard!
+        for r in rows[1:]:
+            if r[ph_i] == "active_left_wink":
+                r[bl_i] = "0.460000"
+                r[br_i] = "0.400000"
+                r[nl_i] = "0.750000"
+                r[nr_i] = "0.830000"  # norm_ear_asym = +0.08 (<0.15)
+        with p_ok.open("w", encoding="utf-8", newline="") as fh:
+            csv.writer(fh).writerows(rows)
+        rep_weak = vbd.validate_csv_file(str(p_ok))
+        assert not rep_weak.passed
+        assert any("Left wink polarity/signal failed" in e for e in rep_weak.errors)
+
+        # Case 3: Negative raw polarity (-0.02 <= 0.0) even with strong EAR/adj -> MUST STILL FAIL hard!
+        for r in rows[1:]:
+            if r[ph_i] == "active_left_wink":
+                r[bl_i] = "0.400000"
+                r[br_i] = "0.420000"  # raw = -0.02 <= 0 -> never pass compensated!
+                r[nl_i] = "0.350000"
+                r[nr_i] = "0.850000"
+        with p_ok.open("w", encoding="utf-8", newline="") as fh:
+            csv.writer(fh).writerows(rows)
+        rep_neg = vbd.validate_csv_file(str(p_ok))
+        assert not rep_neg.passed
+        assert any("Left wink polarity/signal failed" in e for e in rep_neg.errors)
+        assert any("--no-mirror" in h for h in rep_neg.hints)
 
 
 # ---------------------------------------------------------------------------

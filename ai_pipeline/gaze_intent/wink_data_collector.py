@@ -28,6 +28,7 @@ import platform
 import queue
 import random
 import re
+import statistics
 import subprocess
 import sys
 import threading
@@ -157,9 +158,9 @@ CUE_DISPLAY_PROMPTS: Dict[str, str] = {
     "left_wink": "LEFT WINK (hold ~1s)",
     "right_wink": "RIGHT WINK (hold ~1s)",
     "closure": "CLOSE BOTH EYES (hold ~1.6s)",
-    "downward_gaze": "LOOK DOWN AT KEYBOARD (eyes open)",
+    "downward_gaze": "LOOK AT BOTTOM OF SCREEN / TASKBAR (eyes open)",
     "natural_blink": "NATURAL FAST BLINK (normal speed)",
-    "squint_smile": "SQUINT / SMILE (eyes open)",
+    "squint_smile": "RELAXED SMILE / LIGHT SQUINT (eyes visibly open)",
     "head_tilt": "TILT / TURN HEAD +-20 deg (eyes open)",
 }
 
@@ -167,7 +168,7 @@ CUE_SHORT_LABELS: Dict[str, str] = {
     "left_wink": "LEFT WINK",
     "right_wink": "RIGHT WINK",
     "closure": "CLOSE EYES",
-    "downward_gaze": "LOOK DOWN",
+    "downward_gaze": "LOOK AT TASKBAR",
     "natural_blink": "NATURAL BLINK",
     "squint_smile": "SQUINT / SMILE",
     "head_tilt": "TILT HEAD",
@@ -177,9 +178,9 @@ CUE_ACTIVE_LABELS: Dict[str, str] = {
     "left_wink": "HOLD: LEFT WINK",
     "right_wink": "HOLD: RIGHT WINK",
     "closure": "HOLD: CLOSE EYES",
-    "downward_gaze": "LOOK DOWN",
+    "downward_gaze": "LOOK AT TASKBAR (EYES OPEN)",
     "natural_blink": "BLINK NORMALLY",
-    "squint_smile": "SQUINT / SMILE",
+    "squint_smile": "LIGHT SQUINT / SMILE (OPEN)",
     "head_tilt": "TILT HEAD",
 }
 
@@ -188,8 +189,8 @@ CUE_START_SPEECH: Dict[str, str] = {
     "right_wink": "Hold now",
     "closure": "Hold now",
     "natural_blink": "Blink now",
-    "downward_gaze": "Look down now",
-    "squint_smile": "Squint now",
+    "downward_gaze": "Look at taskbar now",
+    "squint_smile": "Light squint now",
     "head_tilt": "Tilt now",
 }
 
@@ -197,14 +198,27 @@ CUE_REPEAT_SPEECH: Dict[str, str] = {
     "left_wink": "Left wink again",
     "right_wink": "Right wink again",
     "closure": "Close eyes again",
-    "downward_gaze": "Look down again",
+    "downward_gaze": "Look at taskbar again",
     "natural_blink": "Blink again",
-    "squint_smile": "Squint again",
+    "squint_smile": "Light squint again",
     "head_tilt": "Tilt again",
 }
 
-VOICE_CALIBRATION_START = "Look at the center dot with eyes open to calibrate."
-VOICE_CALIBRATION_DONE = "Calibration complete. Keep looking at the center dot and blink normally."
+EXTENDED_CAL_CLOSURE_S = 2.5
+EXTENDED_CAL_CLOSURE_SETTLE_S = 1.0
+EXTENDED_CAL_DOWNWARD_S = 2.5
+EXTENDED_CAL_DOWNWARD_SETTLE_S = 0.8
+
+VOICE_CALIBRATION_START = (
+    "Sit in your normal relaxed posture and look at the center dot with relaxed eyes."
+)
+VOICE_CALIBRATION_CLOSURE = "Now close both eyes firmly for two seconds."
+VOICE_CALIBRATION_DOWNWARD_GAZE = (
+    "Now open your eyes and look at the bottom edge of your screen or taskbar."
+)
+VOICE_CALIBRATION_DONE = (
+    "Calibration complete. Keep looking at the center dot in your normal relaxed posture."
+)
 VOICE_RELEASE = "Relax"
 VOICE_SESSION_COMPLETE = "Session complete. Press Q to save and exit."
 
@@ -329,11 +343,17 @@ def format_heads_up_speech(item: ScheduledCueItem, *, self_paced: bool = False) 
         elif item.cue_name == "closure":
             base = f"Next: {n} eye {'closure' if n == 1 else 'closures'}. Keep both eyes closed until relax."
         elif item.cue_name == "downward_gaze":
-            base = f"Next: {n} downward {'gaze' if n == 1 else 'gazes'}. Look down at the keyboard, eyes open."
+            base = (
+                f"Next: {n} downward {'gaze' if n == 1 else 'gazes'}. "
+                f"Look at the bottom edge of your screen or taskbar, eyes open."
+            )
         elif item.cue_name == "natural_blink":
             base = f"Next: {n} natural {'blink' if n == 1 else 'blinks'}. Blink quickly and normally."
         elif item.cue_name == "squint_smile":
-            base = f"Next: {n} {'squint or smile' if n == 1 else 'squints or smiles'}. Keep eyes open."
+            base = (
+                f"Next: {n} {'light squint or smile' if n == 1 else 'light squints or smiles'}. "
+                f"Keep your eyes visibly open."
+            )
         elif item.cue_name == "head_tilt":
             base = f"Next: {n} head {'tilt' if n == 1 else 'tilts'}. Tilt your head gently, eyes open."
         else:
@@ -1228,6 +1248,7 @@ class DataCollector:
         seed: int = 42,
         enable_voice: Optional[bool] = None,
         enable_beep: bool = True,
+        extended_calibration: Optional[bool] = None,
         show_debug_hud: Optional[bool] = None,
         flush_every: int = 30,
         cap_factory: Optional[Callable[[int], object]] = None,
@@ -1261,6 +1282,13 @@ class DataCollector:
         # Default TTS on for live interactive runs, off for headless/mocked display_fn runs unless requested.
         self.enable_voice = (display_fn is None or voice_fn is not None) if enable_voice is None else bool(enable_voice)
         self.enable_beep = bool(enable_beep)
+        # Default 3-stage personal range calibration (open + closure + taskbar gaze) on for live guided runs,
+        # off for headless/mocked display_fn runs or manual mode unless explicitly requested.
+        self.extended_calibration = (
+            (self.guided and display_fn is None)
+            if extended_calibration is None
+            else bool(extended_calibration)
+        )
         self.show_debug_hud = (not self.guided) if show_debug_hud is None else bool(show_debug_hud)
         self.flush_every = max(1, int(flush_every))
 
@@ -1352,6 +1380,49 @@ class DataCollector:
         completed_cleanly = False
         recalibration_count = 0
 
+        def _med_round(vals: Sequence[float]) -> Optional[float]:
+            return round(float(statistics.median(vals)), 6) if vals else None
+
+        def _new_sample_bag(keys: Sequence[str]) -> Dict[str, List[float]]:
+            return {k: [] for k in keys}
+
+        open_keys = ("raw_ear_l", "raw_ear_r", "bs_blink_l", "bs_blink_r", "sy", "head_pitch_deg")
+        closed_keys = ("raw_ear_l", "raw_ear_r", "norm_ear_l", "norm_ear_r", "bs_blink_l", "bs_blink_r")
+        dg_keys = (
+            "bs_lookdown_l", "bs_lookdown_r", "bs_blink_l", "bs_blink_r",
+            "norm_ear_l", "norm_ear_r", "sy", "head_pitch_deg",
+        )
+        open_samples = _new_sample_bag(open_keys)
+        closure_all = _new_sample_bag(closed_keys)
+        closure_steady = _new_sample_bag(closed_keys)
+        dg_all = _new_sample_bag(dg_keys)
+        dg_steady = _new_sample_bag(dg_keys)
+        cal_stage = "open"
+        extended_cal_completed = False
+        ext_stage_start_s = 0.0
+        cal_stats: Dict[str, Optional[float]] = {
+            "cal_open_ear_l": None,
+            "cal_open_ear_r": None,
+            "cal_open_bs_blink_l": None,
+            "cal_open_bs_blink_r": None,
+            "cal_open_sy": None,
+            "cal_open_head_pitch_deg": None,
+            "cal_closed_ear_l": None,
+            "cal_closed_ear_r": None,
+            "cal_closed_norm_ear_l": None,
+            "cal_closed_norm_ear_r": None,
+            "cal_closed_bs_blink_l": None,
+            "cal_closed_bs_blink_r": None,
+            "cal_dg_bs_lookdown_l": None,
+            "cal_dg_bs_lookdown_r": None,
+            "cal_dg_bs_blink_l": None,
+            "cal_dg_bs_blink_r": None,
+            "cal_dg_norm_ear_l": None,
+            "cal_dg_norm_ear_r": None,
+            "cal_dg_sy": None,
+            "cal_dg_head_pitch_deg": None,
+        }
+
         with BlinkCollectorCsvWriter(self.output_file, flush_every=self.flush_every) as csv_writer:
             cap = self._cap_factory(self.camera_index) if self._cap_factory is not None else cv2.VideoCapture(self.camera_index)
             self._audio = VoiceCueEngine(
@@ -1367,10 +1438,12 @@ class DataCollector:
             )
             print(
                 f"Mode       : {mode_tag} ({self.timing_preset} timings | "
-                f"voice={'ON' if self.enable_voice else 'OFF'} | mirror={'ON' if self.mirror_frame else 'OFF'})"
+                f"voice={'ON' if self.enable_voice else 'OFF'} | mirror={'ON' if self.mirror_frame else 'OFF'} | "
+                f"range_cal={'ON' if self.extended_calibration else 'OFF'})"
             )
             print(f"Session CSV: {self.output_file}")
-            print("Look at the center dot with eyes open for robust calibration...")
+            print("Sit in your normal relaxed posture and look at the center dot with relaxed eyes for calibration...")
+            print("Mirror check: wink your LEFT eye -> confirm L side moves (if R moves, re-run with --no-mirror).")
             self._speak(VOICE_CALIBRATION_START)
 
             t0 = float(self._clock_fn())
@@ -1404,9 +1477,9 @@ class DataCollector:
                     mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_frame)
                     results = self.detector.detect_for_video(mp_image, ts_ms)
 
-                    # Advance automated guided schedule only after calibration completes.
+                    # Advance automated guided schedule only after all startup calibration stages complete.
                     sched_event = None
-                    if self.schedule is not None and self.hybrid_blink.is_calibrated:
+                    if self.schedule is not None and self.hybrid_blink.is_calibrated and cal_stage == "done":
                         sched_event = self.schedule.update(now_s, self.cue_sm)
                         if sched_event == "heads_up":
                             nxt_item = self.schedule.next_item
@@ -1431,7 +1504,8 @@ class DataCollector:
                     hud_info: Dict[str, object] = {
                         "frame_id": frame_id,
                         "now_s": now_s,
-                        "calibrated": self.hybrid_blink.is_calibrated,
+                        "calibrated": bool(self.hybrid_blink.is_calibrated and cal_stage == "done"),
+                        "calibration_stage": cal_stage,
                         "cue_label": cue_label,
                         "cue_phase": cue_phase,
                         "schedule_event": sched_event,
@@ -1470,37 +1544,165 @@ class DataCollector:
                             )
                         elif not self.hybrid_blink.is_calibrated:
                             was_calibrated = self.hybrid_blink.is_calibrated
+                            open_samples["raw_ear_l"].append(float(raw_left_ear))
+                            open_samples["raw_ear_r"].append(float(raw_right_ear))
+                            open_samples["bs_blink_l"].append(float(blendshapes[0]))
+                            open_samples["bs_blink_r"].append(float(blendshapes[1]))
+                            open_samples["sy"].append(float(sy))
+                            open_samples["head_pitch_deg"].append(float(head_pitch))
                             self.hybrid_blink.update_calibration(
                                 raw_left_ear, raw_right_ear, head_pitch, sy, blendshapes
                             )
                             cur_c = self.hybrid_blink.current_calibration_frames
                             tot_c = max(1, self.hybrid_blink.calibration_frame_count)
                             sub_hint = (
-                                "Look at center dot, eyes open"
+                                "Normal relaxed posture & relaxed eyes"
                                 if (now_s - calib_started_s) <= 5.0
-                                else "Eyes open & centered, improve lighting"
+                                else "Relaxed eyes & centered, improve lighting"
+                            )
+                            cal_title = (
+                                f"CAL 1/3: RELAXED OPEN ({cur_c}/{tot_c})"
+                                if (self.extended_calibration and not extended_cal_completed)
+                                else f"CALIBRATING ({cur_c}/{tot_c})"
                             )
                             _draw_centered_fixation_hud(
                                 frame,
                                 frame_w=frame_w,
                                 frame_h=frame_h,
                                 ring_color=(0, 165, 255),
-                                label=f"CALIBRATING ({cur_c}/{tot_c})",
+                                label=cal_title,
                                 progress_frac=cur_c / float(tot_c),
                                 sub_label=sub_hint,
                                 bottom_bar="R:Recal | Q:Quit",
                             )
                             if not was_calibrated and self.hybrid_blink.is_calibrated:
+                                cal_stats["cal_open_ear_l"] = _med_round(open_samples["raw_ear_l"])
+                                cal_stats["cal_open_ear_r"] = _med_round(open_samples["raw_ear_r"])
+                                cal_stats["cal_open_bs_blink_l"] = _med_round(open_samples["bs_blink_l"])
+                                cal_stats["cal_open_bs_blink_r"] = _med_round(open_samples["bs_blink_r"])
+                                cal_stats["cal_open_sy"] = _med_round(open_samples["sy"])
+                                cal_stats["cal_open_head_pitch_deg"] = _med_round(open_samples["head_pitch_deg"])
+                                if self.extended_calibration and not extended_cal_completed:
+                                    cal_stage = "closure"
+                                    ext_stage_start_s = now_s
+                                    closure_all = _new_sample_bag(closed_keys)
+                                    closure_steady = _new_sample_bag(closed_keys)
+                                    hud_info["calibration_stage"] = cal_stage
+                                    self._speak(VOICE_CALIBRATION_CLOSURE, urgent=True)
+                                    self._play_beep("cue_start")
+                                    print("\nCalibration 1/3 (Relaxed Open) done! Step 2/3: Close both eyes firmly for 2s...")
+                                else:
+                                    cal_stage = "done"
+                                    hud_info["calibrated"] = True
+                                    hud_info["calibration_stage"] = cal_stage
+                                    if self.schedule is not None and not self.schedule.is_finished:
+                                        if not self.schedule.is_started:
+                                            self.schedule.start(now_s)
+                                            self._speak(VOICE_CALIBRATION_DONE)
+                                        else:
+                                            self.schedule.resume_after_recalibration(now_s)
+                                            self._speak("Recalibration complete.")
+                                    else:
+                                        self._speak(VOICE_CALIBRATION_DONE)
+                                    print("\nCalibration Complete!")
+                                    if self.guided:
+                                        print("Guided schedule active! Keep eyes on center dot and follow voice prompts.")
+                                        print("Keys: 'P' pause/resume | 'R' recalibrate | 'D' debug overlay | 'SPACE' go/neutral | 'Q' quit")
+                                    else:
+                                        print("Keys: '1' L-Wink | '2' R-Wink | '3' Closure | '4' DownGaze | "
+                                              "'5' NatBlink | '6' Squint | '7' HeadTilt | 'SPACE' Neutral | 'R' Recal | 'D' Debug | 'Q' Quit")
+                        elif cal_stage == "closure":
+                            base_l = self.hybrid_blink.baseline_left_ear
+                            base_r = self.hybrid_blink.baseline_right_ear
+                            c_norm_l = (raw_left_ear / base_l) if base_l > 0.0 else 0.0
+                            c_norm_r = (raw_right_ear / base_r) if base_r > 0.0 else 0.0
+                            elapsed = max(0.0, now_s - ext_stage_start_s)
+                            for bag in (
+                                (closure_all, closure_steady)
+                                if elapsed >= EXTENDED_CAL_CLOSURE_SETTLE_S
+                                else (closure_all,)
+                            ):
+                                bag["raw_ear_l"].append(float(raw_left_ear))
+                                bag["raw_ear_r"].append(float(raw_right_ear))
+                                bag["norm_ear_l"].append(float(c_norm_l))
+                                bag["norm_ear_r"].append(float(c_norm_r))
+                                bag["bs_blink_l"].append(float(blendshapes[0]))
+                                bag["bs_blink_r"].append(float(blendshapes[1]))
+                            _draw_centered_fixation_hud(
+                                frame,
+                                frame_w=frame_w,
+                                frame_h=frame_h,
+                                ring_color=(0, 200, 255),
+                                label="CAL 2/3: CLOSE BOTH EYES",
+                                progress_frac=min(1.0, elapsed / max(1e-6, EXTENDED_CAL_CLOSURE_S)),
+                                sub_label="Keep both eyes firmly closed",
+                                bottom_bar="R:Recal | Q:Quit",
+                            )
+                            if elapsed >= EXTENDED_CAL_CLOSURE_S:
+                                src = closure_steady if len(closure_steady["raw_ear_l"]) >= 8 else closure_all
+                                cal_stats["cal_closed_ear_l"] = _med_round(src["raw_ear_l"])
+                                cal_stats["cal_closed_ear_r"] = _med_round(src["raw_ear_r"])
+                                cal_stats["cal_closed_norm_ear_l"] = _med_round(src["norm_ear_l"])
+                                cal_stats["cal_closed_norm_ear_r"] = _med_round(src["norm_ear_r"])
+                                cal_stats["cal_closed_bs_blink_l"] = _med_round(src["bs_blink_l"])
+                                cal_stats["cal_closed_bs_blink_r"] = _med_round(src["bs_blink_r"])
+                                cal_stage = "downward_gaze"
+                                ext_stage_start_s = now_s
+                                dg_all = _new_sample_bag(dg_keys)
+                                dg_steady = _new_sample_bag(dg_keys)
+                                hud_info["calibration_stage"] = cal_stage
+                                self._speak(VOICE_CALIBRATION_DOWNWARD_GAZE, urgent=True)
+                                self._play_beep("cue_start")
+                                print("Calibration 2/3 (Full Closure) done! Step 3/3: Look at bottom of screen / taskbar (eyes open)...")
+                        elif cal_stage == "downward_gaze":
+                            base_l = self.hybrid_blink.baseline_left_ear
+                            base_r = self.hybrid_blink.baseline_right_ear
+                            d_norm_l = (raw_left_ear / base_l) if base_l > 0.0 else 0.0
+                            d_norm_r = (raw_right_ear / base_r) if base_r > 0.0 else 0.0
+                            elapsed = max(0.0, now_s - ext_stage_start_s)
+                            for bag in (
+                                (dg_all, dg_steady)
+                                if elapsed >= EXTENDED_CAL_DOWNWARD_SETTLE_S
+                                else (dg_all,)
+                            ):
+                                bag["bs_lookdown_l"].append(float(blendshapes[2]))
+                                bag["bs_lookdown_r"].append(float(blendshapes[3]))
+                                bag["bs_blink_l"].append(float(blendshapes[0]))
+                                bag["bs_blink_r"].append(float(blendshapes[1]))
+                                bag["norm_ear_l"].append(float(d_norm_l))
+                                bag["norm_ear_r"].append(float(d_norm_r))
+                                bag["sy"].append(float(sy))
+                                bag["head_pitch_deg"].append(float(head_pitch))
+                            _draw_centered_fixation_hud(
+                                frame,
+                                frame_w=frame_w,
+                                frame_h=frame_h,
+                                ring_color=(255, 200, 0),
+                                label="CAL 3/3: LOOK AT TASKBAR",
+                                progress_frac=min(1.0, elapsed / max(1e-6, EXTENDED_CAL_DOWNWARD_S)),
+                                sub_label="Bottom edge of screen, eyes open",
+                                bottom_bar="R:Recal | Q:Quit",
+                            )
+                            if elapsed >= EXTENDED_CAL_DOWNWARD_S:
+                                src = dg_steady if len(dg_steady["sy"]) >= 8 else dg_all
+                                cal_stats["cal_dg_bs_lookdown_l"] = _med_round(src["bs_lookdown_l"])
+                                cal_stats["cal_dg_bs_lookdown_r"] = _med_round(src["bs_lookdown_r"])
+                                cal_stats["cal_dg_bs_blink_l"] = _med_round(src["bs_blink_l"])
+                                cal_stats["cal_dg_bs_blink_r"] = _med_round(src["bs_blink_r"])
+                                cal_stats["cal_dg_norm_ear_l"] = _med_round(src["norm_ear_l"])
+                                cal_stats["cal_dg_norm_ear_r"] = _med_round(src["norm_ear_r"])
+                                cal_stats["cal_dg_sy"] = _med_round(src["sy"])
+                                cal_stats["cal_dg_head_pitch_deg"] = _med_round(src["head_pitch_deg"])
+                                extended_cal_completed = True
+                                cal_stage = "done"
+                                self.hybrid_blink.reset_tracking_state()
+                                hud_info["calibrated"] = True
+                                hud_info["calibration_stage"] = cal_stage
                                 if self.schedule is not None and not self.schedule.is_finished:
                                     if not self.schedule.is_started:
                                         self.schedule.start(now_s)
-                                        self._speak(VOICE_CALIBRATION_DONE)
-                                    else:
-                                        self.schedule.resume_after_recalibration(now_s)
-                                        self._speak("Recalibration complete.")
-                                else:
-                                    self._speak(VOICE_CALIBRATION_DONE)
-                                print("\nCalibration Complete!")
+                                self._speak(VOICE_CALIBRATION_DONE, urgent=True)
+                                print("\nCalibration Complete (3/3 stages)!")
                                 if self.guided:
                                     print("Guided schedule active! Keep eyes on center dot and follow voice prompts.")
                                     print("Keys: 'P' pause/resume | 'R' recalibrate | 'D' debug overlay | 'SPACE' go/neutral | 'Q' quit")
@@ -1699,6 +1901,7 @@ class DataCollector:
                             and self.schedule.self_paced
                             and self.schedule.awaiting_user_go
                             and self.hybrid_blink.is_calibrated
+                            and cal_stage == "done"
                         ):
                             ev = self.schedule.trigger_next_self_paced(now_s, self.cue_sm)
                             if ev == "cue_start":
@@ -1714,6 +1917,8 @@ class DataCollector:
                                 self.cue_sm.reset_neutral()
                     elif key in (ord("r"), ord("R")):
                         self.hybrid_blink.recalibrate()
+                        cal_stage = "open"
+                        open_samples = _new_sample_bag(open_keys)
                         if self.schedule is not None:
                             self.schedule.rewind_in_flight(now_s, self.cue_sm)
                         else:
@@ -1778,6 +1983,8 @@ class DataCollector:
             "beep_enabled": self.enable_beep,
             "base_ear_l": round(self.hybrid_blink.baseline_left_ear, 6),
             "base_ear_r": round(self.hybrid_blink.baseline_right_ear, 6),
+            "calibration_extended": bool(extended_cal_completed),
+            **cal_stats,
             "python_version": platform.python_version(),
             "mediapipe_version": mp_ver,
             "csv_path": self.output_file,
@@ -1856,6 +2063,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-voice", action="store_true", help="Disable spoken Windows TTS prompts (keep visual HUD & chimes).")
     parser.add_argument("--no-beep", action="store_true", help="Disable background chime sounds.")
     parser.add_argument("--no-audio", action="store_true", help="Disable both spoken TTS prompts and chime sounds.")
+    parser.add_argument(
+        "--skip-range-calibration",
+        action="store_true",
+        help="Skip the 5-second personal closure & taskbar downward-gaze startup range calibration steps.",
+    )
     return parser
 
 
@@ -1923,6 +2135,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         seed=args.seed,
         enable_voice=not (args.no_voice or args.no_audio),
         enable_beep=not (args.no_beep or args.no_audio),
+        extended_calibration=(args.guided and not args.skip_range_calibration),
     )
     collector.run()
     return 0

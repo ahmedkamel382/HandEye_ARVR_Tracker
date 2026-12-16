@@ -1213,6 +1213,7 @@ class DataCollector:
         glasses: str = "none",
         lighting: str = "normal",
         camera_index: int = 0,
+        mirror_frame: bool = True,
         guided: bool = False,
         timing_preset: Optional[str] = None,
         reps_wink: int = 10,
@@ -1248,6 +1249,7 @@ class DataCollector:
         self.glasses = glasses_norm
         self.lighting = lighting
         self.camera_index = int(camera_index)
+        self.mirror_frame = bool(mirror_frame)
         self.guided = bool(guided)
         resolved_preset = timing_preset or ("guided" if self.guided else "default")
         if resolved_preset not in TIMING_PRESET_CHOICES:
@@ -1363,7 +1365,10 @@ class DataCollector:
             mode_tag = "GUIDED (SELF-PACED)" if (self.guided and self.schedule and self.schedule.self_paced) else (
                 "GUIDED" if self.guided else "MANUAL"
             )
-            print(f"Mode       : {mode_tag} ({self.timing_preset} timings | voice={'ON' if self.enable_voice else 'OFF'})")
+            print(
+                f"Mode       : {mode_tag} ({self.timing_preset} timings | "
+                f"voice={'ON' if self.enable_voice else 'OFF'} | mirror={'ON' if self.mirror_frame else 'OFF'})"
+            )
             print(f"Session CSV: {self.output_file}")
             print("Look at the center dot with eyes open for robust calibration...")
             self._speak(VOICE_CALIBRATION_START)
@@ -1391,7 +1396,8 @@ class DataCollector:
                     last_ts_ms = ts_ms
                     frame_id += 1
 
-                    frame = cv2.flip(frame, 1)
+                    if self.mirror_frame:
+                        frame = cv2.flip(frame, 1)
                     frame_h, frame_w, _ = frame.shape
 
                     rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
@@ -1751,6 +1757,7 @@ class DataCollector:
             "glasses": self.glasses,
             "lighting": self.lighting,
             "camera_index": self.camera_index,
+            "mirror_frame": self.mirror_frame,
             "frame_width": frame_w,
             "frame_height": frame_h,
             "measured_fps": round(measured_fps, 3),
@@ -1811,6 +1818,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--lighting", choices=LIGHTING_CHOICES, default="normal", help="Room lighting condition.")
     parser.add_argument("--camera", type=int, default=0, help="OpenCV camera index (default: 0).")
+    parser.add_argument(
+        "--no-mirror",
+        action="store_true",
+        help="Disable horizontal cv2.flip(frame, 1) mirroring (use only if your camera/driver pre-mirrors the feed).",
+    )
     parser.add_argument("--output", default=None, help="Optional explicit output CSV path.")
     parser.add_argument(
         "--guided",
@@ -1896,6 +1908,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         glasses=args.glasses,
         lighting=args.lighting,
         camera_index=args.camera,
+        mirror_frame=not args.no_mirror,
         guided=args.guided,
         timing_preset=args.timing_preset,
         reps_wink=args.reps_wink,

@@ -321,6 +321,100 @@ class TestCollectorCliAndBackwardCompat:
         assert args_sp.no_voice is True
         assert args_sp.no_beep is True
 
+    def test_no_mirror_cli_flag_and_frame_orientation(self, tmp_path, monkeypatch):
+        # 1. CLI default preserves mirroring (no_mirror=False); --no-mirror disables it.
+        args_default = wdc.parse_cli_args(["--subject-id", "omar"])
+        assert args_default.no_mirror is False
+
+        args_nomirror = wdc.parse_cli_args(["--subject-id", "omar", "--no-mirror"])
+        assert args_nomirror.no_mirror is True
+
+        # 2. Verify main() forwards mirror_frame=False when --no-mirror is passed.
+        captured_kwargs: Dict[str, object] = {}
+
+        class _StubCollector:
+            def __init__(self, **kwargs):
+                captured_kwargs.update(kwargs)
+
+            def run(self):
+                return {}
+
+        monkeypatch.setattr(wdc, "DataCollector", _StubCollector)
+        rc = wdc.main(["--subject-id", "omar", "--no-mirror"])
+        assert rc == 0
+        assert captured_kwargs["mirror_frame"] is False
+
+        # Restore real DataCollector for end-to-end pixel orientation check.
+        monkeypatch.undo()
+
+        # Build an asymmetric BGR frame: left half = blue-heavy (200, 10, 20), right half = red-heavy (10, 20, 220)
+        asym_frame = np.zeros((120, 160, 3), dtype=np.uint8)
+        asym_frame[:, :80] = (200, 10, 20)
+        asym_frame[:, 80:] = (10, 20, 220)
+
+        class _AsymCapture:
+            def __init__(self) -> None:
+                self.count = 0
+                self.opened = True
+
+            def isOpened(self) -> bool:
+                return self.opened and self.count < 5
+
+            def read(self):
+                if self.count >= 5:
+                    return False, None
+                self.count += 1
+                return True, asym_frame.copy()
+
+            def release(self) -> None:
+                self.opened = False
+
+        def _run_with_mirror(mirror_flag: bool, tag: str):
+            seen_rgb_left_red: List[int] = []
+            seen_rgb_right_red: List[int] = []
+            seen_disp_left_bgr: List[Tuple[int, int, int]] = []
+
+            class _SpyDetector(_CueResponsiveDetector):
+                def detect_for_video(self, mp_image, ts_ms: int):
+                    arr = mp_image.numpy_view()
+                    # Sample top-left & top-right corners (unobscured by centered fixation HUD)
+                    seen_rgb_left_red.append(int(arr[0, 0, 0]))
+                    seen_rgb_right_red.append(int(arr[0, -1, 0]))
+                    return super().detect_for_video(mp_image, ts_ms)
+
+            def _disp(frame, _hud):
+                seen_disp_left_bgr.append(tuple(int(v) for v in frame[0, 0]))
+                return ord("q")
+
+            out_csv = tmp_path / f"blink_v2_omar_{tag}.csv"
+            col = wdc.DataCollector(
+                output_file=str(out_csv),
+                subject_id="omar",
+                session_id=f"20261216_{tag}",
+                mirror_frame=mirror_flag,
+                guided=False,
+                cap_factory=lambda _idx: _AsymCapture(),
+                detector_factory=lambda: _SpyDetector(lambda: "neutral"),
+                clock_fn=lambda: 10.0,
+                display_fn=_disp,
+                enable_voice=False,
+                enable_beep=False,
+            )
+            meta = col.run()
+            return meta, seen_rgb_left_red[0], seen_rgb_right_red[0], seen_disp_left_bgr[0]
+
+        # Default mirror_frame=True flips horizontally: right half (BGR 10,20,220 -> RGB 220,20,10) moves to x=0
+        meta_m, l_r_m, r_r_m, disp_m = _run_with_mirror(True, "mirrored")
+        assert meta_m["mirror_frame"] is True
+        assert (l_r_m, r_r_m) == (220, 20)
+        assert disp_m == (10, 20, 220)
+
+        # --no-mirror (mirror_frame=False) preserves raw frame: left half (BGR 200,10,20 -> RGB 20,10,200) stays at x=0
+        meta_nm, l_r_nm, r_r_nm, disp_nm = _run_with_mirror(False, "nomirror")
+        assert meta_nm["mirror_frame"] is False
+        assert (l_r_nm, r_r_nm) == (20, 220)
+        assert disp_nm == (200, 10, 20)
+
 
 # ---------------------------------------------------------------------------
 # 2b. VoiceCueEngine (Non-Blocking), Calm Mini-Block Pacing, Self-Paced & R-Rewind

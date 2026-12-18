@@ -1577,3 +1577,35 @@ def test_run_gaze_skip_calib_inverts_pitch_and_benchmark_md_header_shows_adaptiv
         "benchmarks": {"regime_487_bs_ear": {}, "regime_484_ear_only": {}},
     })
     assert "**L/R Augment:** `False` (Adaptive: `True`)" in md
+
+
+def test_gaze_intent_loads_standalone_via_spec_from_file_location():
+    """Exact mirror of core_engine/tests/parity/run_parity.py standalone module loading."""
+    import importlib.util
+
+    gaze_py = str(GAZE_DIR / "gaze_intent.py")
+    gaze_dir_norm = os.path.normcase(os.path.abspath(str(GAZE_DIR)))
+    orig_sys_path = list(sys.path)
+    saved_baf = sys.modules.pop("blink_adaptive_features", None)
+    saved_mod = sys.modules.pop("standalone_gaze_intent_test", None)
+    try:
+        sys.path[:] = [
+            p for p in sys.path
+            if os.path.normcase(os.path.abspath(p or ".")) != gaze_dir_norm
+        ]
+        spec = importlib.util.spec_from_file_location("standalone_gaze_intent_test", gaze_py)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        assert hasattr(mod, "GazeIntent")
+        assert hasattr(mod, "HybridBlinkDetector")
+        assert hasattr(mod, "AdaptiveBlinkDetector")
+    finally:
+        sys.path[:] = orig_sys_path
+        sys.modules.pop("standalone_gaze_intent_test", None)
+        if saved_mod is not None:
+            sys.modules["standalone_gaze_intent_test"] = saved_mod
+        if saved_baf is not None:
+            sys.modules["blink_adaptive_features"] = saved_baf
+        else:
+            sys.modules.pop("blink_adaptive_features", None)

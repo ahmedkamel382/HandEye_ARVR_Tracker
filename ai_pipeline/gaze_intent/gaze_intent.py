@@ -1,6 +1,7 @@
 import csv
 import math
 import os
+import sys
 import warnings
 from collections import deque
 from dataclasses import dataclass, fields
@@ -26,18 +27,35 @@ try:
         load_adaptive_blink_spec,
     )
 except ImportError:
-    from .blink_adaptive_features import (  # type: ignore[no-redef]
-        ADAPTIVE_EMA_TAU_S,
-        ADAPTIVE_HYST_CL_ENTER,
-        ADAPTIVE_HYST_EMA_TAU_S,
-        ADAPTIVE_HYST_EXIT_THRESH,
-        ADAPTIVE_HYST_WINK_ENTER,
-        ADAPTIVE_STARTUP_S,
-        Adaptive51StreamExtractor,
-        MulticlassProbHysteresis,
-        NativeTreeliteClassifier,
-        load_adaptive_blink_spec,
-    )
+    if __package__:
+        from .blink_adaptive_features import (  # type: ignore[no-redef]
+            ADAPTIVE_EMA_TAU_S,
+            ADAPTIVE_HYST_CL_ENTER,
+            ADAPTIVE_HYST_EMA_TAU_S,
+            ADAPTIVE_HYST_EXIT_THRESH,
+            ADAPTIVE_HYST_WINK_ENTER,
+            ADAPTIVE_STARTUP_S,
+            Adaptive51StreamExtractor,
+            MulticlassProbHysteresis,
+            NativeTreeliteClassifier,
+            load_adaptive_blink_spec,
+        )
+    else:
+        _gaze_dir = os.path.dirname(os.path.abspath(__file__))
+        if _gaze_dir not in sys.path:
+            sys.path.insert(0, _gaze_dir)
+        from blink_adaptive_features import (  # type: ignore[no-redef]
+            ADAPTIVE_EMA_TAU_S,
+            ADAPTIVE_HYST_CL_ENTER,
+            ADAPTIVE_HYST_EMA_TAU_S,
+            ADAPTIVE_HYST_EXIT_THRESH,
+            ADAPTIVE_HYST_WINK_ENTER,
+            ADAPTIVE_STARTUP_S,
+            Adaptive51StreamExtractor,
+            MulticlassProbHysteresis,
+            NativeTreeliteClassifier,
+            load_adaptive_blink_spec,
+        )
 
 warnings.filterwarnings("ignore", category=UserWarning)
 

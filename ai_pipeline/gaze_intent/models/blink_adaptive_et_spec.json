@@ -1,0 +1,214 @@
+{
+  "schema_version": "blink_adaptive_et_v1",
+  "model_kind": "adaptive_et_51",
+  "dll_filename": "blink_adaptive_et.dll",
+  "bytes": 44171776,
+  "sha256": "a34be97918c4c40478b4771b6089e1143574ab0f62e8dd3c7b41c53b3d7f572d",
+  "num_feature": 51,
+  "num_classes": 4,
+  "classes": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "feature_names": [
+    "norm_ear_l",
+    "norm_ear_r",
+    "rel_ear_l",
+    "rel_ear_r",
+    "rel_ear_diff_rl",
+    "rel_ear_min",
+    "rel_ear_max",
+    "norm_ear_diff_rl",
+    "bs_blink_l",
+    "bs_blink_r",
+    "dbl_l",
+    "dbl_r",
+    "dbl_diff_lr",
+    "dbl_min",
+    "dbl_max",
+    "dld_l",
+    "dld_r",
+    "dsq_l",
+    "dsq_r",
+    "dwd_l",
+    "dwd_r",
+    "dbl_minus_dld_mean",
+    "dbl_minus_dsq_mean",
+    "dbl_max_over_dsq_max",
+    "dbl_min_over_dld_mean",
+    "dsy",
+    "dhead_pitch_deg",
+    "head_yaw_deg",
+    "rel_ear_l_m12",
+    "rel_ear_r_m12",
+    "rel_ear_l_min12",
+    "rel_ear_r_min12",
+    "rel_ear_l_vel12",
+    "rel_ear_r_vel12",
+    "dbl_l_m12",
+    "dbl_r_m12",
+    "dbl_l_max12",
+    "dbl_r_max12",
+    "dbl_l_vel12",
+    "dbl_r_vel12",
+    "rel_ear_l_m28",
+    "rel_ear_r_m28",
+    "rel_ear_l_min28",
+    "rel_ear_r_min28",
+    "dbl_l_m28",
+    "dbl_r_m28",
+    "dbl_l_min28",
+    "dbl_r_min28",
+    "dbl_m28_diff_lr",
+    "rel_ear_m28_diff_rl",
+    "dbl_min28_bilateral"
+  ],
+  "seed": 42,
+  "lr_augment": true,
+  "train_rows": 213704,
+  "max_py_dll_diff": 8.570921750106208e-14,
+  "model_params": {
+    "estimator": "ExtraTreesClassifier",
+    "n_estimators": 100,
+    "max_depth": 14,
+    "min_samples_leaf": 5,
+    "class_weight": "balanced_subsample"
+  },
+  "feature_extractor": {
+    "adaptive": true,
+    "gate_startup": true,
+    "startup_s": 2.5,
+    "ema_tau_s": 12.0,
+    "max_gap_s": 0.25
+  },
+  "hysteresis": {
+    "wink_enter": 0.6,
+    "cl_enter": 0.58,
+    "exit_thresh": 0.38,
+    "ema_tau_s": 0.06,
+    "max_gap_s": 0.25
+  },
+  "state_debouncer_cpp_parity": {
+    "wink_onset_s": 0.25,
+    "closure_onset_s": 1.0,
+    "release_s": 0.0,
+    "glitch_tolerance_s": 0.05,
+    "max_gap_s": 0.25
+  },
+  "training_sessions": [
+    {
+      "subject_id": "ahmed",
+      "session_id": "20261215_191348",
+      "filename": "blink_v2_ahmed_s1_normal_20261215_191348.csv",
+      "rows": 10737,
+      "csv_sha256": "f0233628da15a7825a9a0d2ed925eb009a998e7e435e230acdb471139de21fa3"
+    },
+    {
+      "subject_id": "ahmed",
+      "session_id": "20261215_232753",
+      "filename": "blink_v2_ahmed_s2_dim_20261215_232753.csv",
+      "rows": 10696,
+      "csv_sha256": "3d9701100d1cd622fe9a45251c30fa9362e94b6ab7685eb1810a0ebafed82f60"
+    },
+    {
+      "subject_id": "bassel",
+      "session_id": "20261216_210502",
+      "filename": "blink_v2_bassel_s1_normal_20261216_210502.csv",
+      "rows": 14324,
+      "csv_sha256": "41b43ca064c030b6e053156654f7dff24887d6f8ff48e5374053ab9814a3144f"
+    },
+    {
+      "subject_id": "bassel",
+      "session_id": "20261216_212123",
+      "filename": "blink_v2_bassel_s1_normal_20261216_212123.csv",
+      "rows": 12701,
+      "csv_sha256": "537fdbcb98f206286a612940545adffaacc1462591b691be6f457541dae0e1ad"
+    },
+    {
+      "subject_id": "bassel",
+      "session_id": "20261216_220823",
+      "filename": "blink_v2_bassel_s2_glasses_normal_20261216_220823.csv",
+      "rows": 12534,
+      "csv_sha256": "a110f14dad020316ef4cd495e24f3ecac65dbbea349f067cd96cdfd1ca8f940b"
+    },
+    {
+      "subject_id": "haitham",
+      "session_id": "20261216_024653",
+      "filename": "blink_v2_haitham_s1_normal_20261216_024653.csv",
+      "rows": 9495,
+      "csv_sha256": "3c0a1e48c4d13526331a0c7b060e4c1e0df48636896adce46a5d1957efc1edbd"
+    },
+    {
+      "subject_id": "haitham",
+      "session_id": "20261216_025245",
+      "filename": "blink_v2_haitham_s2_dim_20261216_025245.csv",
+      "rows": 10903,
+      "csv_sha256": "439c03cc3653e6cbddc43fc3d9b5654fe993716d423cad4f2bf2686461c899a7"
+    },
+    {
+      "subject_id": "karim",
+      "session_id": "20261216_021755",
+      "filename": "blink_v2_karim_s1_normal_20261216_021755.csv",
+      "rows": 10803,
+      "csv_sha256": "55b2a4225f7039692a39d90d90dc9ca2383526d76fda0562e758d4e9e3afef96"
+    },
+    {
+      "subject_id": "karim",
+      "session_id": "20261216_024632",
+      "filename": "blink_v2_karim_s1_normal_20261216_024632.csv",
+      "rows": 10794,
+      "csv_sha256": "3621e3a11870ec60998edb9400695c068eb0724cd8e6675a0519f7a608528686"
+    },
+    {
+      "subject_id": "karim",
+      "session_id": "20261216_025544",
+      "filename": "blink_v2_karim_s1_normal_20261216_025544.csv",
+      "rows": 10790,
+      "csv_sha256": "c9cd1e0f4d5606beeb194af2dccce87e9083cd9f1a1a9961b6ca31c86e03d062"
+    },
+    {
+      "subject_id": "karim",
+      "session_id": "20261216_022611",
+      "filename": "blink_v2_karim_s2_dim_20261216_022611.csv",
+      "rows": 10822,
+      "csv_sha256": "ceb79318802d6b73fc5ac0c6333f35108302ae3afc6af102b14c3fb7952aa5d7"
+    },
+    {
+      "subject_id": "karim",
+      "session_id": "20261217_223807",
+      "filename": "blink_v2_karim_s3_normal_20261217_223807.csv",
+      "rows": 10816,
+      "csv_sha256": "24d3d4df12e9180936de17dbc51caa0cf71689868bd00e8022178e3953ebaf15"
+    },
+    {
+      "subject_id": "karim",
+      "session_id": "20261217_224759",
+      "filename": "blink_v2_karim_s4_glasses_normal_20261217_224759.csv",
+      "rows": 10806,
+      "csv_sha256": "d547803739c30e566f547cd697df65cc2ba650ee0cf3dac4480cdf74691d01c8"
+    },
+    {
+      "subject_id": "omar",
+      "session_id": "20261215_205814",
+      "filename": "blink_v2_omar_s1_normal_20261215_205814.csv",
+      "rows": 10863,
+      "csv_sha256": "38d7b0a3a61809936f5b7acab3f417f07ea30249637c944f856f0e89b780a752"
+    },
+    {
+      "subject_id": "omar",
+      "session_id": "20261215_212522",
+      "filename": "blink_v2_omar_s2_bright_20261215_212522.csv",
+      "rows": 10819,
+      "csv_sha256": "b251b052d41bd3b29a54044145b43b8e463c71dcacb9efad87b4aa3b80d63c6e"
+    },
+    {
+      "subject_id": "omar",
+      "session_id": "20261217_164338",
+      "filename": "blink_v2_omar_s7_normal_20261217_164338.csv",
+      "rows": 9352,
+      "csv_sha256": "f225453cf57699d2c25866d5de1253d60ccb4deb4fe34a010f361bedff363c25"
+    }
+  ]
+}

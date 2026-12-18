@@ -14,12 +14,13 @@ to prevent "better offline numbers, worse human feel":
        - Sustained Closure Event Recall (target >= 95%)
        - False-Click Rate / min across neutral + natural blink + downward gaze + squint + tilt (target < 0.2/min)
        - False-Pause Rate / min across all non-closure intervals (target == 0.0/min)
-  4. Benchmarks 4 candidates head-to-head on identical LOSO folds across BOTH 487-row
-     (blendshapes + EAR) and 484-row (EAR-only) regimes:
+  4. Benchmarks 5 candidates head-to-head on identical LOSO folds across 487-row
+     (blendshapes + EAR) and 4 candidates across 484-row (EAR-only) regimes:
        (1) ``hybrid_v2_prod``            — exact production HybridBlinkDetector (untouched)
        (2) ``hybrid_v2_2_squint``        — offline candidate adding open-gated bs_squint suppression
        (3) ``legacy_6feat_rf``           — causal 6-feature RF (drop-in kGazeFeatures=6 ABI)
-       (4) ``rich_v2_ml_hysteresis``     — ExtraTrees + asymmetric EMA + deterministic hysteresis
+       (4) ``rich_v2_ml_hysteresis``     — 19-feature ExtraTrees + asymmetric EMA + hysteresis
+       (5) ``adaptive_et_hysteresis``    — causal 51-feature adaptive-baseline ExtraTrees + multiclass hysteresis (Treelite-compatible)
   5. Any runtime/DLL promotion remains gated on live/playback real-person verification
      with a one-step revert path.
 
@@ -52,6 +53,22 @@ _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 if _THIS_DIR not in sys.path:
     sys.path.insert(0, _THIS_DIR)
 
+from blink_adaptive_features import (  # noqa: E402
+    ADAPTIVE_51_FEAT_NAMES,
+    ADAPTIVE_51_LR_NEGATE_COLS,
+    ADAPTIVE_51_LR_SWAP_PAIRS,
+    ADAPTIVE_EMA_TAU_S,
+    ADAPTIVE_HYST_CL_ENTER,
+    ADAPTIVE_HYST_EMA_TAU_S,
+    ADAPTIVE_HYST_EXIT_THRESH,
+    ADAPTIVE_HYST_WINK_ENTER,
+    ADAPTIVE_STARTUP_S,
+    Adaptive51StreamExtractor,
+    MulticlassProbHysteresis,
+    apply_multiclass_prob_hysteresis_batch,
+    extract_adaptive51_batch,
+    validate_extended_calibration_meta,
+)
 from gaze_intent import (  # noqa: E402
     HYBRID_BS_DENOM_MIN,
     HYBRID_BS_LOOKDOWN_DEADZONE,
@@ -115,6 +132,17 @@ RICH_484_FEAT_NAMES: Tuple[str, ...] = (
     "min10_l", "var10_l", "min10_r", "var10_r",
     "sy", "head_pitch_deg", "head_yaw_deg",
 )
+
+LEGACY_6_LR_SWAP_PAIRS: Tuple[Tuple[int, int], ...] = ((0, 3), (1, 4), (2, 5))
+LEGACY_6_LR_NEGATE_COLS: Tuple[int, ...] = ()
+
+RICH_487_LR_SWAP_PAIRS: Tuple[Tuple[int, int], ...] = (
+    (0, 1), (3, 5), (4, 6), (7, 8), (10, 11), (12, 13), (14, 15),
+)
+RICH_487_LR_NEGATE_COLS: Tuple[int, ...] = (2, 9, 18)
+
+RICH_484_LR_SWAP_PAIRS: Tuple[Tuple[int, int], ...] = ((0, 1), (3, 5), (4, 6))
+RICH_484_LR_NEGATE_COLS: Tuple[int, ...] = (2, 9)
 
 
 def _clamp(v: float, lo: float, hi: float) -> float:
@@ -245,9 +273,55 @@ class SessionData:
     head_pitch_deg: np.ndarray
     head_yaw_deg: np.ndarray
     head_roll_deg: np.ndarray
-    X_legacy6: np.ndarray    # shape (N, 6), float32
-    X_rich487: np.ndarray    # shape (N, 19), float32
-    X_rich484: np.ndarray    # shape (N, 10), float32
+    X_legacy6: np.ndarray     # shape (N, 6), float32
+    X_rich487: np.ndarray     # shape (N, 19), float32
+    X_rich484: np.ndarray     # shape (N, 10), float32
+    X_adaptive51: np.ndarray  # shape (N, 51), float32
+
+
+def build_adaptive51_features(
+    times_s: np.ndarray,
+    norm_ear_l: np.ndarray,
+    norm_ear_r: np.ndarray,
+    blendshapes: np.ndarray,
+    sy: np.ndarray,
+    head_pitch_deg: np.ndarray,
+    head_yaw_deg: np.ndarray,
+    *,
+    adaptive: bool = True,
+    gate_startup: bool = True,
+) -> np.ndarray:
+    """Delegate to the single-source-of-truth streaming extractor in ``blink_adaptive_features``."""
+    return extract_adaptive51_batch(
+        times_s,
+        norm_ear_l,
+        norm_ear_r,
+        blendshapes,
+        sy,
+        head_pitch_deg,
+        head_yaw_deg,
+        adaptive=adaptive,
+        gate_startup=gate_startup,
+    )
+
+
+def augment_lr_symmetry(
+    X: np.ndarray,
+    y: np.ndarray,
+    swap_pairs: Sequence[Tuple[int, int]],
+    negate_cols: Sequence[int],
+) -> Tuple[np.ndarray, np.ndarray]:
+    """Training-fold-only L/R horizontal-symmetry augmentation (swaps L/R features & class 1<->2)."""
+    Xm = X.copy()
+    for a, b in swap_pairs:
+        Xm[:, a] = X[:, b]
+        Xm[:, b] = X[:, a]
+    for c in negate_cols:
+        Xm[:, c] = -X[:, c]
+    ym = y.copy()
+    ym[y == 1] = 2
+    ym[y == 2] = 1
+    return np.vstack([X, Xm]), np.concatenate([y, ym])
 
 
 def load_session_csv(csv_path: str) -> SessionData:
@@ -328,6 +402,17 @@ def load_session_csv(csv_path: str) -> SessionData:
         sy, head_pitch, head_yaw,
     ]).astype(np.float32)
 
+    X_adaptive51 = build_adaptive51_features(
+        mono_time_s,
+        norm_ear_l,
+        norm_ear_r,
+        blendshapes,
+        sy,
+        head_pitch,
+        head_yaw,
+        adaptive=True,
+    )
+
     return SessionData(
         subject_id=subject_id,
         session_id=session_id,
@@ -351,6 +436,7 @@ def load_session_csv(csv_path: str) -> SessionData:
         X_legacy6=X_legacy6,
         X_rich487=X_rich487,
         X_rich484=X_rich484,
+        X_adaptive51=X_adaptive51,
     )
 
 
@@ -602,6 +688,28 @@ def apply_prob_hysteresis(
     return out
 
 
+def apply_multiclass_prob_hysteresis(
+    probs: np.ndarray,
+    capture_s: np.ndarray,
+    ts_ms: Optional[np.ndarray] = None,
+    *,
+    wink_enter: float = ADAPTIVE_HYST_WINK_ENTER,
+    cl_enter: float = ADAPTIVE_HYST_CL_ENTER,
+    exit_thresh: float = ADAPTIVE_HYST_EXIT_THRESH,
+    ema_tau_s: float = ADAPTIVE_HYST_EMA_TAU_S,
+) -> np.ndarray:
+    """Delegate to the single-source-of-truth causal hysteresis in ``blink_adaptive_features``."""
+    times_s = safe_monotonic_time_s(capture_s, ts_ms)
+    return apply_multiclass_prob_hysteresis_batch(
+        probs,
+        times_s,
+        wink_enter=wink_enter,
+        cl_enter=cl_enter,
+        exit_thresh=exit_thresh,
+        ema_tau_s=ema_tau_s,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Event-level & Frame-level Evaluation (Human-Usability First)
 # ---------------------------------------------------------------------------
@@ -623,17 +731,30 @@ def _contiguous_spans(phases: Sequence[str], target_phase: str) -> List[Tuple[in
 def evaluate_predictions(
     sessions: Sequence[SessionData],
     session_preds: Sequence[np.ndarray],
+    *,
+    prepare_anticipation_s: float = 0.80,
 ) -> Dict[str, object]:
-    """Compute both frame-level and continuous StateDebouncer event-level metrics."""
+    """Compute both frame-level and continuous StateDebouncer event-level metrics.
+
+    Preserves strict episode matching (``[-0.15s, +0.30s]``) and legacy ``false_clicks`` /
+    ``false_pauses`` keys while also reporting separated ``prepare``-anticipation,
+    ``release``-tail, and ``true_false_*`` (strictly neutral + hard-negative) metrics.
+    """
     y_true_all: List[np.ndarray] = []
     y_pred_all: List[np.ndarray] = []
 
-    lw_total = lw_hit = 0
-    rw_total = rw_hit = 0
-    cl_total = cl_hit = 0
+    lw_total = lw_hit = lw_hit_prep = 0
+    rw_total = rw_hit = rw_hit_prep = 0
+    cl_total = cl_hit = cl_hit_prep = 0
 
     false_clicks = 0
     false_pauses = 0
+    prepare_anticipated_clicks = 0
+    prepare_anticipated_pauses = 0
+    release_tail_clicks = 0
+    release_tail_pauses = 0
+    true_false_clicks = 0
+    true_false_pauses = 0
     non_wink_duration_s = 0.0
     non_closure_duration_s = 0.0
     hn_false_actions: Dict[str, Dict[str, int]] = {
@@ -672,42 +793,61 @@ def evaluate_predictions(
             if act is not None:
                 actions_at.append((i, t, act, sess.cue_phase[i]))
 
-        # Check deliberate cue episode recall (allow firing inside active span OR up to 0.25s into release)
+        # Check deliberate cue episode recall (strict [-0.15s, +0.30s] AND with <=0.80s prepare anticipation)
         lw_spans = _contiguous_spans(sess.cue_phase, "active_left_wink")
         rw_spans = _contiguous_spans(sess.cue_phase, "active_right_wink")
         cl_spans = _contiguous_spans(sess.cue_phase, "active_closure")
+        spans_by_action = {
+            "LeftClick": lw_spans,
+            "RightClick": rw_spans,
+            "TogglePause": cl_spans,
+        }
 
         matched_action_indices = set()
 
         def _match_episodes(spans, wanted_action):
             hits = 0
+            hits_prep = 0
             for s_idx, e_idx in spans:
                 t_start = float(times_s[s_idx]) - 0.15
                 t_end = float(times_s[e_idx]) + 0.30
+                t_prep_start = float(times_s[s_idx]) - prepare_anticipation_s
                 hit = False
-                for a_i, (_, a_t, a_name, _) in enumerate(actions_at):
-                    if a_name == wanted_action and t_start <= a_t <= t_end:
+                hit_prep = False
+                for a_i, (_, a_t, a_name, a_ph) in enumerate(actions_at):
+                    if a_name != wanted_action:
+                        continue
+                    if t_start <= a_t <= t_end:
                         hit = True
+                        hit_prep = True
                         matched_action_indices.add(a_i)
+                    elif a_ph == "prepare" and t_prep_start <= a_t < t_start:
+                        hit_prep = True
                 if hit:
                     hits += 1
-            return len(spans), hits
+                if hit_prep:
+                    hits_prep += 1
+            return len(spans), hits, hits_prep
 
-        t_lw, h_lw = _match_episodes(lw_spans, "LeftClick")
-        t_rw, h_rw = _match_episodes(rw_spans, "RightClick")
-        t_cl, h_cl = _match_episodes(cl_spans, "TogglePause")
+        t_lw, h_lw, hp_lw = _match_episodes(lw_spans, "LeftClick")
+        t_rw, h_rw, hp_rw = _match_episodes(rw_spans, "RightClick")
+        t_cl, h_cl, hp_cl = _match_episodes(cl_spans, "TogglePause")
         lw_total += t_lw
         lw_hit += h_lw
+        lw_hit_prep += hp_lw
         rw_total += t_rw
         rw_hit += h_rw
+        rw_hit_prep += hp_rw
         cl_total += t_cl
         cl_hit += h_cl
+        cl_hit_prep += hp_cl
 
-        # Count unmatched (false) OS actions
-        for a_i, (_, _, a_name, ph) in enumerate(actions_at):
+        # Count unmatched (false) OS actions, separating prepare-anticipation, release-tail, and true FPs
+        for a_i, (_, a_t, a_name, ph) in enumerate(actions_at):
             if a_i in matched_action_indices:
                 continue
-            if a_name in ("LeftClick", "RightClick"):
+            is_click = a_name in ("LeftClick", "RightClick")
+            if is_click:
                 false_clicks += 1
                 if ph in hn_false_actions:
                     hn_false_actions[ph]["clicks"] += 1
@@ -715,6 +855,30 @@ def evaluate_predictions(
                 false_pauses += 1
                 if ph in hn_false_actions:
                     hn_false_actions[ph]["pauses"] += 1
+
+            # Categorize unmatched action cleanly
+            if ph == "prepare":
+                has_upcoming_match = any(
+                    0.0 <= (float(times_s[s_idx]) - a_t) <= 2.5
+                    for s_idx, _ in spans_by_action.get(a_name, ())
+                )
+                if has_upcoming_match:
+                    if is_click:
+                        prepare_anticipated_clicks += 1
+                    elif a_name == "TogglePause":
+                        prepare_anticipated_pauses += 1
+                    continue
+            if ph == "release":
+                if is_click:
+                    release_tail_clicks += 1
+                elif a_name == "TogglePause":
+                    release_tail_pauses += 1
+                continue
+
+            if is_click:
+                true_false_clicks += 1
+            elif a_name == "TogglePause":
+                true_false_pauses += 1
 
     y_true = np.concatenate(y_true_all)
     y_pred = np.concatenate(y_pred_all)
@@ -725,15 +889,20 @@ def evaluate_predictions(
 
     wink_total = lw_total + rw_total
     wink_hit = lw_hit + rw_hit
+    wink_hit_prep = lw_hit_prep + rw_hit_prep
     wink_recall = (wink_hit / wink_total) if wink_total > 0 else 0.0
+    wink_recall_prep = (wink_hit_prep / wink_total) if wink_total > 0 else 0.0
     lw_recall = (lw_hit / lw_total) if lw_total > 0 else 0.0
     rw_recall = (rw_hit / rw_total) if rw_total > 0 else 0.0
     cl_recall = (cl_hit / cl_total) if cl_total > 0 else 0.0
+    cl_recall_prep = (cl_hit_prep / cl_total) if cl_total > 0 else 0.0
 
     non_wink_min = max(non_wink_duration_s / 60.0, 1e-6)
     non_closure_min = max(non_closure_duration_s / 60.0, 1e-6)
     false_clicks_per_min = false_clicks / non_wink_min
     false_pauses_per_min = false_pauses / non_closure_min
+    true_false_clicks_per_min = true_false_clicks / non_wink_min
+    true_false_pauses_per_min = true_false_pauses / non_closure_min
     flips_per_100f = (100.0 * total_flips / total_eval_frames) if total_eval_frames > 0 else 0.0
 
     kpis_passed = (
@@ -759,20 +928,33 @@ def evaluate_predictions(
         "event_metrics": {
             "left_wink_episodes": lw_total,
             "left_wink_hits": lw_hit,
+            "left_wink_hits_with_prepare": lw_hit_prep,
             "left_wink_recall": round(lw_recall, 4),
             "right_wink_episodes": rw_total,
             "right_wink_hits": rw_hit,
+            "right_wink_hits_with_prepare": rw_hit_prep,
             "right_wink_recall": round(rw_recall, 4),
             "combined_wink_recall": round(wink_recall, 4),
+            "wink_recall_with_prepare_anticipation": round(wink_recall_prep, 4),
             "closure_episodes": cl_total,
             "closure_hits": cl_hit,
+            "closure_hits_with_prepare": cl_hit_prep,
             "closure_recall": round(cl_recall, 4),
+            "closure_recall_with_prepare_anticipation": round(cl_recall_prep, 4),
             "false_clicks": false_clicks,
             "non_wink_minutes": round(non_wink_min, 4),
             "false_clicks_per_min": round(false_clicks_per_min, 4),
             "false_pauses": false_pauses,
             "non_closure_minutes": round(non_closure_min, 4),
             "false_pauses_per_min": round(false_pauses_per_min, 4),
+            "prepare_anticipated_clicks": prepare_anticipated_clicks,
+            "prepare_anticipated_pauses": prepare_anticipated_pauses,
+            "release_tail_clicks": release_tail_clicks,
+            "release_tail_pauses": release_tail_pauses,
+            "true_false_clicks": true_false_clicks,
+            "true_false_clicks_per_min": round(true_false_clicks_per_min, 4),
+            "true_false_pauses": true_false_pauses,
+            "true_false_pauses_per_min": round(true_false_pauses_per_min, 4),
             "hard_negative_false_actions": hn_false_actions,
         },
         "kpis_passed": bool(kpis_passed),
@@ -829,6 +1011,53 @@ def _make_rich_clf(seed: int) -> ExtraTreesClassifier:
     )
 
 
+def _make_adaptive_et_clf(seed: int) -> ExtraTreesClassifier:
+    """Locked Treelite-compatible ExtraTrees classifier for causal 51-dim adaptive features."""
+    return ExtraTreesClassifier(
+        n_estimators=100,
+        max_depth=14,
+        min_samples_leaf=5,
+        class_weight="balanced_subsample",
+        random_state=seed,
+        n_jobs=-1,
+    )
+
+
+def rank_benchmark_candidates(regime_results: Dict[str, Dict[str, object]]) -> List[str]:
+    """Rank candidates by full KPI pass first, then recall-guarded usability Pareto score.
+
+    Enforces a balanced usability recall floor (``wink+prep >= 0.80`` and ``closure >= 0.70``)
+    so recall-collapsed models (e.g., 57%–61% closure recall) can never outrank a balanced
+    high-recall / low-FP leader solely by emitting fewer triggers.
+    """
+    def _rank_key(cname: str):
+        ev = regime_results[cname]
+        em = ev["event_metrics"]  # type: ignore[index]
+        w_rec = float(em.get("wink_recall_with_prepare_anticipation", em["combined_wink_recall"]))
+        cl_rec = float(em["closure_recall"])
+        tfc_pm = float(em.get("true_false_clicks_per_min", em["false_clicks_per_min"]))
+        tfp_pm = float(em.get("true_false_pauses_per_min", em["false_pauses_per_min"]))
+        chatter = float(ev["chatter_flips_per_100f"])  # type: ignore[index]
+        f1 = float(ev["frame_macro_f1"])  # type: ignore[index]
+        meets_recall_floor = 1 if (w_rec >= 0.80 and cl_rec >= 0.70) else 0
+        pareto_score = (
+            f1
+            + 0.25 * w_rec
+            + 0.25 * cl_rec
+            - 0.06 * tfp_pm
+            - 0.04 * tfc_pm
+            - 0.01 * chatter
+        )
+        return (
+            1 if ev["kpis_passed"] else 0,  # type: ignore[index]
+            meets_recall_floor,
+            round(pareto_score, 6),
+            f1,
+        )
+
+    return sorted(regime_results.keys(), key=_rank_key, reverse=True)
+
+
 def _stack_train(sessions: Sequence[SessionData], attr: str) -> Tuple[np.ndarray, np.ndarray]:
     Xs, ys = [], []
     for s in sessions:
@@ -847,8 +1076,20 @@ def _align_proba(clf, X: np.ndarray) -> np.ndarray:
     return out
 
 
-def run_loso_benchmark(sessions: Sequence[SessionData], *, seed: int = 42) -> Dict[str, object]:
-    """Run strict Leave-One-Subject-Out benchmark for all 4 candidates across 487 and 484 regimes."""
+def run_loso_benchmark(
+    sessions: Sequence[SessionData],
+    *,
+    seed: int = 42,
+    lr_augment: bool = False,
+    adaptive_lr_augment: bool = True,
+    return_details: bool = False,
+) -> Dict[str, object]:
+    """Run strict Leave-One-Subject-Out benchmark across 487-row and 484-row regimes.
+
+    By default, ``adaptive_et_hysteresis`` uses training-fold-only L/R symmetry augmentation
+    (locked Phase 2 winner: ``adaptive_lr_augment=True``), while ``lr_augment=True`` also
+    enables L/R augmentation on the legacy/rich baseline ML models.
+    """
     subjects = sorted({s.subject_id for s in sessions})
     if len(subjects) < 2:
         raise ValueError(
@@ -860,12 +1101,14 @@ def run_loso_benchmark(sessions: Sequence[SessionData], *, seed: int = 42) -> Di
     gkf = GroupKFold(n_splits=len(subjects))
 
     fold_audit: List[Dict[str, object]] = []
+    fold_adaptive_clfs: Dict[str, ExtraTreesClassifier] = {}
     preds_by_regime: Dict[str, Dict[str, List[Optional[np.ndarray]]]] = {
         "regime_487_bs_ear": {
             "hybrid_v2_prod": [None] * len(sessions),
             "hybrid_v2_2_squint": [None] * len(sessions),
             "legacy_6feat_rf": [None] * len(sessions),
             "rich_v2_ml_hysteresis": [None] * len(sessions),
+            "adaptive_et_hysteresis": [None] * len(sessions),
         },
         "regime_484_ear_only": {
             "hybrid_v2_prod": [None] * len(sessions),
@@ -886,17 +1129,42 @@ def run_loso_benchmark(sessions: Sequence[SessionData], *, seed: int = 42) -> Di
         # Train fold models (strictly on tr_sessions!)
         v22_bs_g, v22_ear_g = _fit_hybrid_v22_on_train(tr_sessions)
 
-        X_tr_leg, y_tr = _stack_train(tr_sessions, "X_legacy6")
+        X_tr_leg, y_tr_leg = _stack_train(tr_sessions, "X_legacy6")
+        if lr_augment:
+            X_tr_leg, y_tr_leg = augment_lr_symmetry(
+                X_tr_leg, y_tr_leg, LEGACY_6_LR_SWAP_PAIRS, LEGACY_6_LR_NEGATE_COLS
+            )
         clf_leg = _make_legacy6_clf(seed + fold_idx)
-        clf_leg.fit(X_tr_leg, y_tr)
+        clf_leg.fit(X_tr_leg, y_tr_leg)
 
-        X_tr_487, _ = _stack_train(tr_sessions, "X_rich487")
+        X_tr_487, y_tr_487 = _stack_train(tr_sessions, "X_rich487")
+        if lr_augment:
+            X_tr_487, y_tr_487 = augment_lr_symmetry(
+                X_tr_487, y_tr_487, RICH_487_LR_SWAP_PAIRS, RICH_487_LR_NEGATE_COLS
+            )
         clf_487 = _make_rich_clf(seed + fold_idx)
-        clf_487.fit(X_tr_487, y_tr)
+        clf_487.fit(X_tr_487, y_tr_487)
 
-        X_tr_484, _ = _stack_train(tr_sessions, "X_rich484")
+        X_tr_484, y_tr_484 = _stack_train(tr_sessions, "X_rich484")
+        if lr_augment:
+            X_tr_484, y_tr_484 = augment_lr_symmetry(
+                X_tr_484, y_tr_484, RICH_484_LR_SWAP_PAIRS, RICH_484_LR_NEGATE_COLS
+            )
         clf_484 = _make_rich_clf(seed + fold_idx)
-        clf_484.fit(X_tr_484, y_tr)
+        clf_484.fit(X_tr_484, y_tr_484)
+
+        X_tr_ad51, y_tr_ad51 = _stack_train(tr_sessions, "X_adaptive51")
+        if adaptive_lr_augment or lr_augment:
+            X_tr_ad51, y_tr_ad51 = augment_lr_symmetry(
+                X_tr_ad51, y_tr_ad51, ADAPTIVE_51_LR_SWAP_PAIRS, ADAPTIVE_51_LR_NEGATE_COLS
+            )
+        clf_ad51 = _make_adaptive_et_clf(seed + fold_idx)
+        clf_ad51.fit(X_tr_ad51, y_tr_ad51)
+        # Switch fitted forest to n_jobs=1 to avoid joblib thread-pool overhead during inference.
+        clf_ad51.n_jobs = 1
+        if return_details:
+            for tsj in te_subjs:
+                fold_adaptive_clfs[tsj] = clf_ad51
 
         fold_audit.append({
             "fold": fold_idx,
@@ -916,6 +1184,10 @@ def run_loso_benchmark(sessions: Sequence[SessionData], *, seed: int = 42) -> Di
             preds_by_regime["regime_487_bs_ear"]["legacy_6feat_rf"][idx] = leg_pred
             p487 = _align_proba(clf_487, s.X_rich487)
             preds_by_regime["regime_487_bs_ear"]["rich_v2_ml_hysteresis"][idx] = apply_prob_hysteresis(p487, s.capture_s, s.ts_ms)
+            pad51 = _align_proba(clf_ad51, s.X_adaptive51)
+            preds_by_regime["regime_487_bs_ear"]["adaptive_et_hysteresis"][idx] = apply_multiclass_prob_hysteresis(
+                pad51, s.capture_s, s.ts_ms
+            )
 
             # 484-row regime (EAR-only fallback)
             preds_by_regime["regime_484_ear_only"]["hybrid_v2_prod"][idx] = predict_hybrid_v2_prod(s, use_blendshapes=False)
@@ -931,24 +1203,15 @@ def run_loso_benchmark(sessions: Sequence[SessionData], *, seed: int = 42) -> Di
             assert all(p is not None for p in plist)
             results[regime][cname] = evaluate_predictions(sessions, plist)  # type: ignore[arg-type]
 
-    # Rank primary 487-row candidates strictly by human usability KPIs first
-    def _rank_key(cname: str):
-        ev = results["regime_487_bs_ear"][cname]
-        em = ev["event_metrics"]  # type: ignore[index]
-        return (
-            1 if ev["kpis_passed"] else 0,  # type: ignore[index]
-            -(em["false_clicks_per_min"] + 5.0 * em["false_pauses_per_min"]),
-            em["combined_wink_recall"] + em["closure_recall"],
-            ev["frame_macro_f1"],  # type: ignore[index]
-        )
-
-    ranked = sorted(results["regime_487_bs_ear"].keys(), key=_rank_key, reverse=True)
+    ranked = rank_benchmark_candidates(results["regime_487_bs_ear"])
     winner = ranked[0]
 
-    return {
+    summary: Dict[str, object] = {
         "subjects": subjects,
         "num_subjects": len(subjects),
         "num_sessions": len(sessions),
+        "lr_augment": bool(lr_augment),
+        "adaptive_lr_augment": bool(adaptive_lr_augment or lr_augment),
         "loso_folds": fold_audit,
         "kpis": {
             "max_false_clicks_per_min": KPI_MAX_FALSE_CLICKS_PER_MIN,
@@ -968,6 +1231,12 @@ def run_loso_benchmark(sessions: Sequence[SessionData], *, seed: int = 42) -> Di
             ),
         },
     }
+    if return_details:
+        summary["details"] = {
+            "preds_by_regime": preds_by_regime,
+            "fold_adaptive_clfs": fold_adaptive_clfs,
+        }
+    return summary
 
 
 def format_benchmark_markdown(summary: Dict[str, object]) -> str:
@@ -975,7 +1244,7 @@ def format_benchmark_markdown(summary: Dict[str, object]) -> str:
         "# Blink / Wink LOSO Benchmark Report",
         "",
         f"- **Subjects ({summary['num_subjects']}):** {', '.join(summary['subjects'])}",
-        f"- **Sessions:** {summary['num_sessions']} | **Validation:** Strict Leave-One-Subject-Out (`GroupKFold`)",
+        f"- **Sessions:** {summary['num_sessions']} | **Validation:** Strict Leave-One-Subject-Out (`GroupKFold`) | **L/R Augment:** `{summary.get('lr_augment', False)}` (Adaptive: `{summary.get('adaptive_lr_augment', True)}`)",
         f"- **Recommended 487-Row Candidate (Offline LOSO):** `{summary['recommended_candidate_487']}`",
         "- **Human Gate:** Mandatory live/playback verification required before changing production default (one-step revert preserved).",
         "",
@@ -987,18 +1256,20 @@ def format_benchmark_markdown(summary: Dict[str, object]) -> str:
         lines.append(f"## {title}")
         lines.append("")
         lines.append(
-            "| Candidate | KPIs | Macro-F1 | Wink Recall | Closure Recall | False Clicks/min | False Pauses/min | Chatter (/100f) |"
+            "| Candidate | KPIs | Macro-F1 | Wink Recall (+Prep) | Closure Recall | True FC/m (Total) | True FP/m (Total) | Prep/Rel | Chatter (/100f) |"
         )
-        lines.append("|---|---|---:|---:|---:|---:|---:|---:|")
+        lines.append("|---|---|---:|---:|---:|---:|---:|---:|---:|")
         for cname, ev in summary["benchmarks"][regime].items():
             em = ev["event_metrics"]
             kpi = "PASS" if ev["kpis_passed"] else "FAIL"
             lines.append(
                 f"| `{cname}` | **{kpi}** | {ev['frame_macro_f1']:.4f} | "
-                f"{em['combined_wink_recall']*100:.1f}% ({em['left_wink_hits']+em['right_wink_hits']}/{em['left_wink_episodes']+em['right_wink_episodes']}) | "
+                f"{em['combined_wink_recall']*100:.1f}% ({em['wink_recall_with_prepare_anticipation']*100:.1f}%) | "
                 f"{em['closure_recall']*100:.1f}% ({em['closure_hits']}/{em['closure_episodes']}) | "
-                f"{em['false_clicks_per_min']:.3f} ({em['false_clicks']}) | "
-                f"{em['false_pauses_per_min']:.3f} ({em['false_pauses']}) | "
+                f"{em['true_false_clicks_per_min']:.3f} ({em['true_false_clicks']}/{em['false_clicks']}) | "
+                f"{em['true_false_pauses_per_min']:.3f} ({em['true_false_pauses']}/{em['false_pauses']}) | "
+                f"{em['prepare_anticipated_clicks']}c/{em['prepare_anticipated_pauses']}p "
+                f"{em['release_tail_clicks']}c/{em['release_tail_pauses']}p | "
                 f"{ev['chatter_flips_per_100f']:.2f} |"
             )
         lines.append("")
@@ -1011,8 +1282,10 @@ def export_candidate_dll(
     model_kind: str,
     dll_path: str,
     seed: int = 42,
+    lr_augment: Optional[bool] = None,
+    spec_path: Optional[str] = None,
 ) -> Dict[str, object]:
-    """Train on all provided sessions and export a verified TL2cgen DLL to an explicit path."""
+    """Train on all provided sessions and export a verified TL2cgen DLL + optional provenance spec."""
     import treelite.sklearn
     import tl2cgen
 
@@ -1024,16 +1297,30 @@ def export_candidate_dll(
             "Export to a candidate path first, complete live human verification, then promote explicitly."
         )
 
+    use_lr_aug = (model_kind == "adaptive_et_51") if lr_augment is None else bool(lr_augment)
     if model_kind == "legacy_6feat_rf":
         X, y = _stack_train(sessions, "X_legacy6")
+        if use_lr_aug:
+            X, y = augment_lr_symmetry(X, y, LEGACY_6_LR_SWAP_PAIRS, LEGACY_6_LR_NEGATE_COLS)
         clf = _make_legacy6_clf(seed)
+        feat_names = list(LEGACY_6FEAT_NAMES)
     elif model_kind == "rich_v2_ml_487":
         X, y = _stack_train(sessions, "X_rich487")
+        if use_lr_aug:
+            X, y = augment_lr_symmetry(X, y, RICH_487_LR_SWAP_PAIRS, RICH_487_LR_NEGATE_COLS)
         clf = _make_rich_clf(seed)
+        feat_names = list(RICH_487_FEAT_NAMES)
+    elif model_kind == "adaptive_et_51":
+        X, y = _stack_train(sessions, "X_adaptive51")
+        if use_lr_aug:
+            X, y = augment_lr_symmetry(X, y, ADAPTIVE_51_LR_SWAP_PAIRS, ADAPTIVE_51_LR_NEGATE_COLS)
+        clf = _make_adaptive_et_clf(seed)
+        feat_names = list(ADAPTIVE_51_FEAT_NAMES)
     else:
         raise ValueError(f"Unsupported export model_kind={model_kind!r}")
 
     clf.fit(X, y)
+    clf.n_jobs = 1
     os.makedirs(os.path.dirname(abs_dll), exist_ok=True)
     tl_model = treelite.sklearn.import_model(clf)
     tl2cgen.export_lib(tl_model, toolchain="msvc", libpath=abs_dll, params={"parallel_comp": 4}, verbose=False)
@@ -1047,18 +1334,80 @@ def export_candidate_dll(
     if max_diff > 1e-5:
         raise RuntimeError(f"Exported DLL parity mismatch: max_diff={max_diff:.3e} > 1e-5")
 
-    h = hashlib.sha256()
-    with open(abs_dll, "rb") as fh:
-        for chunk in iter(lambda: fh.read(65536), b""):
-            h.update(chunk)
-    return {
+    def _file_sha256(fpath: str) -> str:
+        hf = hashlib.sha256()
+        with open(fpath, "rb") as fh:
+            for chunk in iter(lambda: fh.read(65536), b""):
+                hf.update(chunk)
+        return hf.hexdigest()
+
+    dll_sha = _file_sha256(abs_dll)
+    info: Dict[str, object] = {
+        "schema_version": "blink_adaptive_et_v1",
         "model_kind": model_kind,
+        "dll_filename": os.path.basename(abs_dll),
         "dll_path": abs_dll,
         "bytes": os.path.getsize(abs_dll),
-        "sha256": h.hexdigest(),
+        "sha256": dll_sha,
         "num_feature": int(X.shape[1]),
+        "num_classes": 4,
+        "classes": [int(c) for c in clf.classes_],
+        "feature_names": feat_names,
+        "seed": int(seed),
+        "lr_augment": bool(use_lr_aug),
+        "train_rows": int(X.shape[0]),
         "max_py_dll_diff": max_diff,
+        "model_params": {
+            "estimator": type(clf).__name__,
+            "n_estimators": int(clf.n_estimators),
+            "max_depth": int(clf.max_depth) if clf.max_depth is not None else None,
+            "min_samples_leaf": int(clf.min_samples_leaf),
+            "class_weight": clf.class_weight,
+        },
+        "feature_extractor": {
+            "adaptive": True,
+            "gate_startup": True,
+            "startup_s": ADAPTIVE_STARTUP_S,
+            "ema_tau_s": ADAPTIVE_EMA_TAU_S,
+            "max_gap_s": HYBRID_MAX_GAP_S,
+        },
+        "hysteresis": {
+            "wink_enter": ADAPTIVE_HYST_WINK_ENTER,
+            "cl_enter": ADAPTIVE_HYST_CL_ENTER,
+            "exit_thresh": ADAPTIVE_HYST_EXIT_THRESH,
+            "ema_tau_s": ADAPTIVE_HYST_EMA_TAU_S,
+            "max_gap_s": HYBRID_MAX_GAP_S,
+        },
+        "state_debouncer_cpp_parity": {
+            "wink_onset_s": 0.25,
+            "closure_onset_s": 1.0,
+            "release_s": 0.0,
+            "glitch_tolerance_s": 0.05,
+            "max_gap_s": 0.25,
+        },
+        "training_sessions": [
+            {
+                "subject_id": s.subject_id,
+                "session_id": s.session_id,
+                "filename": os.path.basename(s.path),
+                "rows": int(len(s.capture_s)),
+                "csv_sha256": _file_sha256(s.path) if os.path.isfile(s.path) else "",
+            }
+            for s in sessions
+        ],
     }
+
+    if spec_path:
+        abs_spec = os.path.abspath(spec_path)
+        os.makedirs(os.path.dirname(abs_spec), exist_ok=True)
+        # Store portable relative dll_filename inside spec (never hardcoding machine-specific path)
+        spec_doc = {k: v for k, v in info.items() if k != "dll_path"}
+        with open(abs_spec, "w", encoding="utf-8") as sf:
+            json.dump(spec_doc, sf, indent=2)
+            sf.write("\n")
+        info["spec_path"] = abs_spec
+
+    return info
 
 
 # ---------------------------------------------------------------------------
@@ -1222,11 +1571,16 @@ def run_self_test() -> Dict[str, object]:
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(description="LOSO Blink/Wink Trainer & 4-Candidate Event-Level Benchmark.")
+    ap = argparse.ArgumentParser(description="LOSO Blink/Wink Trainer & Multi-Candidate Event-Level Benchmark.")
     ap.add_argument("--inputs", nargs="*", default=[], help="One or more blink_v2 CSV paths.")
     ap.add_argument("--dir", dest="directory", default=None, help="Directory containing blink_v2_*.csv files.")
     ap.add_argument("--report-dir", default=None, help="Directory to write JSON & Markdown benchmark reports.")
     ap.add_argument("--seed", type=int, default=42, help="Random seed.")
+    ap.add_argument(
+        "--lr-augment",
+        action="store_true",
+        help="Enable training-fold-only L/R horizontal symmetry augmentation.",
+    )
     ap.add_argument(
         "--export-dll",
         default=None,
@@ -1234,9 +1588,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     ap.add_argument(
         "--export-kind",
-        choices=("legacy_6feat_rf", "rich_v2_ml_487"),
-        default="legacy_6feat_rf",
+        choices=("legacy_6feat_rf", "rich_v2_ml_487", "adaptive_et_51"),
+        default="adaptive_et_51",
         help="Model type to export when --export-dll is supplied.",
+    )
+    ap.add_argument(
+        "--export-spec",
+        default=None,
+        help="Optional companion spec JSON path when --export-dll is supplied (defaults to <dll_stem>_spec.json).",
     )
     ap.add_argument("--self-test", action="store_true", help="Run built-in 3-subject synthetic LOSO self-test.")
     return ap
@@ -1260,7 +1619,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 1
 
     sessions = [load_session_csv(p) for p in paths]
-    summary = run_loso_benchmark(sessions, seed=args.seed)
+    summary = run_loso_benchmark(sessions, seed=args.seed, lr_augment=args.lr_augment)
     md = format_benchmark_markdown(summary)
     print(md)
 
@@ -1274,8 +1633,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             mf.write(md + "\n")
 
     if args.export_dll:
+        spec_out = args.export_spec or (os.path.splitext(args.export_dll)[0] + "_spec.json")
         export_info = export_candidate_dll(
-            sessions, model_kind=args.export_kind, dll_path=args.export_dll, seed=args.seed
+            sessions,
+            model_kind=args.export_kind,
+            dll_path=args.export_dll,
+            seed=args.seed,
+            lr_augment=(True if args.lr_augment else None),
+            spec_path=spec_out,
         )
         print(f"\n[EXPORTED CANDIDATE DLL] {json.dumps(export_info, indent=2)}")
 

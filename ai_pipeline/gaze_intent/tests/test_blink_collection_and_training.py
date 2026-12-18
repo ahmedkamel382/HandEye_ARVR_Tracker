@@ -30,6 +30,8 @@ GAZE_DIR = Path(__file__).resolve().parents[1]
 if str(GAZE_DIR) not in sys.path:
     sys.path.insert(0, str(GAZE_DIR))
 
+import blink_adaptive_features as baf  # noqa: E402
+import gaze_intent as gi  # noqa: E402
 import train_blink_model as tbm  # noqa: E402
 import validate_blink_dataset as vbd  # noqa: E402
 import wink_data_collector as wdc  # noqa: E402
@@ -1078,20 +1080,33 @@ class TestTrainBlinkModel:
         for fold in summary["loso_folds"]:
             assert not (set(fold["train_subjects"]) & set(fold["test_subjects"]))
 
-        # Verify all 4 candidates across both regimes have finite metrics
-        for regime in ("regime_487_bs_ear", "regime_484_ear_only"):
-            bench = summary["benchmarks"][regime]
-            assert set(bench.keys()) == {
+        # Verify all candidates across both regimes have finite metrics
+        expected_by_regime = {
+            "regime_487_bs_ear": {
                 "hybrid_v2_prod",
                 "hybrid_v2_2_squint",
                 "legacy_6feat_rf",
                 "rich_v2_ml_hysteresis",
-            }
+                "adaptive_et_hysteresis",
+            },
+            "regime_484_ear_only": {
+                "hybrid_v2_prod",
+                "hybrid_v2_2_squint",
+                "legacy_6feat_rf",
+                "rich_v2_ml_hysteresis",
+            },
+        }
+        for regime, expected_keys in expected_by_regime.items():
+            bench = summary["benchmarks"][regime]
+            assert set(bench.keys()) == expected_keys
             for cname, ev in bench.items():
                 assert np.isfinite(ev["frame_macro_f1"]), cname
                 em = ev["event_metrics"]
                 assert np.isfinite(em["false_clicks_per_min"]), cname
                 assert np.isfinite(em["false_pauses_per_min"]), cname
+                assert np.isfinite(em["true_false_clicks_per_min"]), cname
+                assert np.isfinite(em["true_false_pauses_per_min"]), cname
+                assert np.isfinite(em["wink_recall_with_prepare_anticipation"]), cname
 
         # Prove bs_squint suppression eliminates false pauses on squint hard-negative
         v2_fp = summary["benchmarks"]["regime_487_bs_ear"]["hybrid_v2_prod"]["event_metrics"]["false_pauses"]
@@ -1202,6 +1217,312 @@ class TestTrainBlinkModel:
         assert h_pred.shape == (len(s_eq0.capture_s),)
         assert int(np.sum(h_pred == 1)) > 0
 
+    def test_adaptive51_features_are_strictly_causal_and_lr_augmentation_swaps_cleanly(self, tmp_path):
+        csv_p = tmp_path / "blink_v2_causal_01.csv"
+        tbm.generate_synthetic_subject_csv(
+            str(csv_p), subject_id="causal_a", session_id="s1",
+            base_ear_l=0.27, base_ear_r=0.29, seed=91,
+            reps_wink=3, reps_closure=2, reps_neg=2, reps_blink=2,
+        )
+        s = tbm.load_session_csv(str(csv_p))
+        assert s.X_adaptive51.shape == (len(s.capture_s), len(tbm.ADAPTIVE_51_FEAT_NAMES))
+        assert s.X_adaptive51.shape[1] == 51
+        assert np.all(np.isfinite(s.X_adaptive51))
+
+        # Strict causality check at BOTH early startup frame (k=20 < 2.5s) and mid-session frame (k=250 > 2.5s):
+        # Perturbing all frames strictly after k MUST leave X_adaptive51[:k+1] bit-for-bit identical!
+        times_s = tbm.safe_monotonic_time_s(s.capture_s, s.ts_ms)
+        for k in (20, 250):
+            nl2 = s.norm_ear_l.copy()
+            nr2 = s.norm_ear_r.copy()
+            bs2 = s.blendshapes.copy()
+            sy2 = s.sy.copy()
+            hp2 = s.head_pitch_deg.copy()
+            hy2 = s.head_yaw_deg.copy()
+            nl2[k + 1 :] = 0.25
+            nr2[k + 1 :] = 0.95
+            bs2[k + 1 :, :] = 0.99
+            sy2[k + 1 :] = 0.40
+            hp2[k + 1 :] = 25.0
+            hy2[k + 1 :] = -30.0
+            X_pert = tbm.build_adaptive51_features(times_s, nl2, nr2, bs2, sy2, hp2, hy2, adaptive=True)
+            assert np.array_equal(s.X_adaptive51[: k + 1], X_pert[: k + 1]), f"Future leakage detected at k={k}"
+
+        # L/R symmetry augmentation check: doubles rows, swaps class 1<->2, swaps L/R cols & negates antisymmetric cols
+        mask = s.cue_label != -1
+        X0 = s.X_adaptive51[mask][:20]
+        y0 = np.array([0, 1, 2, 3] * 5, dtype=np.int32)
+        X_aug, y_aug = tbm.augment_lr_symmetry(
+            X0, y0, tbm.ADAPTIVE_51_LR_SWAP_PAIRS, tbm.ADAPTIVE_51_LR_NEGATE_COLS
+        )
+        assert X_aug.shape == (40, 51)
+        assert np.array_equal(y_aug[:20], y0)
+        assert np.array_equal(y_aug[20:], np.array([0, 2, 1, 3] * 5, dtype=np.int32))
+        for a, b in tbm.ADAPTIVE_51_LR_SWAP_PAIRS:
+            assert np.array_equal(X_aug[20:, a], X0[:, b])
+            assert np.array_equal(X_aug[20:, b], X0[:, a])
+        for c in tbm.ADAPTIVE_51_LR_NEGATE_COLS:
+            assert np.allclose(X_aug[20:, c], -X0[:, c])
+
+    def test_evaluate_predictions_separates_prepare_anticipation_from_true_false_clicks(self, tmp_path):
+        # Build a controlled session with 1 left wink preceded by a 1.0s prepare window and a neutral span.
+        # Fire 1 LeftClick 0.40s early during prepare (anticipation!) and 1 LeftClick during neutral (true FP!).
+        fps = 30.0
+        dt = 1.0 / fps
+        # Segments: 2.0s neutral -> 1.0s prepare -> 1.0s active_left_wink -> 1.0s release -> 3.0s neutral
+        segs = [
+            ("neutral", 0, 60),
+            ("prepare", -1, 30),
+            ("active_left_wink", 1, 30),
+            ("release", -1, 30),
+            ("neutral", 0, 90),
+        ]
+        n = sum(c for _, _, c in segs)
+        phases: List[str] = []
+        labels = np.empty(n, dtype=np.int32)
+        idx = 0
+        for ph, lb, cnt in segs:
+            for _ in range(cnt):
+                phases.append(ph)
+                labels[idx] = lb
+                idx += 1
+
+        cap = np.arange(1, n + 1, dtype=np.float64) * dt
+        ts = np.round(cap * 1000.0).astype(np.int64)
+        zeros = np.zeros(n, dtype=np.float64)
+        ones = np.ones(n, dtype=np.float64)
+        sess = tbm.SessionData(
+            subject_id="synth_eval",
+            session_id="s1",
+            path=str(tmp_path / "dummy.csv"),
+            capture_s=cap,
+            ts_ms=ts,
+            cue_label=labels,
+            cue_phase=phases,
+            raw_ear_l=ones * 0.28,
+            raw_ear_r=ones * 0.28,
+            base_ear_l=ones * 0.28,
+            base_ear_r=ones * 0.28,
+            norm_ear_l=ones,
+            norm_ear_r=ones,
+            blendshapes=np.zeros((n, 8), dtype=np.float64),
+            sx=ones * 0.5,
+            sy=zeros,
+            head_pitch_deg=zeros,
+            head_yaw_deg=zeros,
+            head_roll_deg=zeros,
+            X_legacy6=np.zeros((n, 6), dtype=np.float32),
+            X_rich487=np.zeros((n, 19), dtype=np.float32),
+            X_rich484=np.zeros((n, 10), dtype=np.float32),
+            X_adaptive51=np.zeros((n, 51), dtype=np.float32),
+        )
+
+        # Predictions:
+        # 1) Early wink starting at frame 66 (0.20s into prepare, confirms at ~frame 74 -> 0.53s before active_left_wink at frame 90!)
+        # 2) True false wink in final neutral at frames 180..195
+        preds = np.zeros(n, dtype=np.int32)
+        preds[66:80] = 1   # prepare anticipation (~0.47s held, fires at frame 74 inside prepare)
+        preds[180:195] = 1  # true false click in neutral
+
+        ev = tbm.evaluate_predictions([sess], [preds])
+        em = ev["event_metrics"]
+        assert em["left_wink_episodes"] == 1
+        assert em["left_wink_hits"] == 0  # strict [-0.15s, +0.30s] missed because it fired 0.53s early
+        assert em["wink_recall_with_prepare_anticipation"] == pytest.approx(1.0)
+        assert em["false_clicks"] == 2  # legacy total unmatched
+        assert em["prepare_anticipated_clicks"] == 1
+        assert em["true_false_clicks"] == 1
+        assert em["release_tail_clicks"] == 0
+
+    def test_loso_benchmark_with_lr_augment_and_adaptive_et(self, tmp_path):
+        sessions = []
+        for subj, bl, br, sd in [("aug_a", 0.26, 0.27, 11), ("aug_b", 0.30, 0.29, 22)]:
+            p = tmp_path / f"blink_v2_{subj}_s1.csv"
+            tbm.generate_synthetic_subject_csv(
+                str(p), subject_id=subj, session_id="s1", base_ear_l=bl, base_ear_r=br, seed=sd,
+                reps_wink=4, reps_closure=3, reps_neg=2, reps_blink=3,
+            )
+            sessions.append(tbm.load_session_csv(str(p)))
+        summary = tbm.run_loso_benchmark(sessions, seed=42, lr_augment=True)
+        assert summary["lr_augment"] is True
+        ad = summary["benchmarks"]["regime_487_bs_ear"]["adaptive_et_hysteresis"]
+        assert ad["frame_macro_f1"] > 0.90
+        assert ad["event_metrics"]["true_false_pauses"] == 0
+
+    def test_streaming_vs_batch_feature_parity_and_cal_meta_sanity_guard(self, tmp_path):
+        csv_p = tmp_path / "blink_v2_stream_01.csv"
+        tbm.generate_synthetic_subject_csv(
+            str(csv_p), subject_id="stream_a", session_id="s1",
+            base_ear_l=0.28, base_ear_r=0.29, seed=55,
+            reps_wink=3, reps_closure=2, reps_neg=2, reps_blink=2,
+        )
+        s = tbm.load_session_csv(str(csv_p))
+        times_s = tbm.safe_monotonic_time_s(s.capture_s, s.ts_ms)
+
+        # Frame-by-frame streaming extraction MUST match batch session extraction bit-for-bit (< 1e-12)
+        ext = baf.Adaptive51StreamExtractor(adaptive=True, gate_startup=True)
+        stream_rows = np.vstack([
+            ext.step(
+                float(times_s[i]),
+                float(s.norm_ear_l[i]),
+                float(s.norm_ear_r[i]),
+                s.blendshapes[i],
+                float(s.sy[i]),
+                float(s.head_pitch_deg[i]),
+                float(s.head_yaw_deg[i]),
+            )
+            for i in range(len(times_s))
+        ])
+        max_abs_err = float(np.max(np.abs(stream_rows - s.X_adaptive51)))
+        assert max_abs_err < 1e-12
+
+        # Calibration metadata sanity guard: reject open-eyes Stage 2 (like omar s7_normal)
+        bad_meta = {
+            "cal_open_ear_l": 0.28, "cal_open_ear_r": 0.28,
+            "cal_open_bs_blink_l": 0.089, "cal_open_bs_blink_r": 0.145,
+            "cal_closed_norm_ear_l": 0.985, "cal_closed_norm_ear_r": 0.988,
+            "cal_closed_bs_blink_l": 0.098, "cal_closed_bs_blink_r": 0.161,
+            "cal_dg_bs_lookdown_l": 0.05, "cal_dg_bs_lookdown_r": 0.06,
+            "cal_dg_norm_ear_l": 0.98, "cal_dg_norm_ear_r": 0.98,
+        }
+        chk_bad = baf.validate_extended_calibration_meta(bad_meta)
+        assert chk_bad["cal_open_valid"] is True
+        assert chk_bad["cal_closed_valid"] is False
+        assert chk_bad["cal_dg_valid"] is False
+
+        good_meta = {
+            "cal_open_ear_l": 0.28, "cal_open_ear_r": 0.29,
+            "cal_open_bs_blink_l": 0.08, "cal_open_bs_blink_r": 0.09,
+            "cal_closed_norm_ear_l": 0.28, "cal_closed_norm_ear_r": 0.29,
+            "cal_closed_bs_blink_l": 0.78, "cal_closed_bs_blink_r": 0.79,
+            "cal_dg_bs_lookdown_l": 0.55, "cal_dg_bs_lookdown_r": 0.52,
+            "cal_dg_norm_ear_l": 0.65, "cal_dg_norm_ear_r": 0.64,
+        }
+        chk_good = baf.validate_extended_calibration_meta(good_meta)
+        assert chk_good == {"cal_open_valid": True, "cal_closed_valid": True, "cal_dg_valid": True}
+
+    def test_rank_benchmark_candidates_rejects_recall_collapsed_models(self):
+        # Simulate the exact 16-session failure mode where a recall-collapsed legacy model
+        # had slightly lower FP/m solely because it missed 39% of closures.
+        mock_regime = {
+            "legacy_6feat_rf": {
+                "kpis_passed": False,
+                "frame_macro_f1": 0.7438,
+                "chatter_flips_per_100f": 2.57,
+                "event_metrics": {
+                    "combined_wink_recall": 0.719,
+                    "wink_recall_with_prepare_anticipation": 0.861,
+                    "closure_recall": 0.609,  # recall-collapsed (< 0.70 floor!)
+                    "true_false_clicks_per_min": 1.08,
+                    "true_false_pauses_per_min": 0.78,
+                    "false_clicks_per_min": 1.60,
+                    "false_pauses_per_min": 0.90,
+                },
+            },
+            "adaptive_et_hysteresis": {
+                "kpis_passed": False,
+                "frame_macro_f1": 0.8304,
+                "chatter_flips_per_100f": 0.49,
+                "event_metrics": {
+                    "combined_wink_recall": 0.751,
+                    "wink_recall_with_prepare_anticipation": 0.912,
+                    "closure_recall": 0.805,
+                    "true_false_clicks_per_min": 0.82,
+                    "true_false_pauses_per_min": 0.83,
+                    "false_clicks_per_min": 1.10,
+                    "false_pauses_per_min": 0.95,
+                },
+            },
+        }
+        ranked = tbm.rank_benchmark_candidates(mock_regime)
+        assert ranked[0] == "adaptive_et_hysteresis"
+        assert ranked[-1] == "legacy_6feat_rf"
+
+    def test_adaptive_blink_detector_fallback_and_end_to_end_dll_replay_parity(self, tmp_path):
+        # 1. Missing or SHA-corrupted DLL MUST gracefully fall back to HybridBlinkDetector v2 (zero crash)
+        with pytest.warns(RuntimeWarning, match="falling back gracefully"):
+            fb_det = gi.AdaptiveBlinkDetector(
+                dll_path=str(tmp_path / "missing.dll"),
+                spec_path=str(tmp_path / "missing_spec.json"),
+            )
+        assert fb_det.ml_active is False
+        fb_det.is_calibrated = True
+        fb_det.baseline_left_ear = 0.28
+        fb_det.baseline_right_ear = 0.28
+        st_fb, *_ , mode_fb = fb_det.step(0.28, 0.28, 0.0, -0.08, 33, (0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05), capture_s=0.033)
+        assert st_fb == 0
+        assert mode_fb.startswith("adaptive_fallback_")
+
+        # 2. If running on Windows and compiled blink_adaptive_et.dll + spec exist on disk, prove 100% exact frame & event
+        # replay parity between gaze_intent.AdaptiveBlinkDetector + EyeStateDebouncer vs offline train_blink_model pipeline!
+        if sys.platform != "win32":
+            pytest.skip("Windows-only TL2cgen .dll ctypes replay test")
+        dll_path = GAZE_DIR / "models" / "blink_adaptive_et.dll"
+        spec_path = GAZE_DIR / "models" / "blink_adaptive_et_spec.json"
+        if not (dll_path.is_file() and spec_path.is_file()):
+            pytest.skip("Compiled blink_adaptive_et.dll not present in environment")
+
+        # Test against real recorded session if present, else synthetic session
+        real_csv = GAZE_DIR / "datasets" / "blink_v2_ahmed_s1_normal_20261215_191348.csv"
+        if real_csv.is_file():
+            sess = tbm.load_session_csv(str(real_csv))
+            n_replay = min(1500, len(sess.capture_s))
+        else:
+            syn_csv = tmp_path / "blink_v2_replay_syn.csv"
+            tbm.generate_synthetic_subject_csv(
+                str(syn_csv), subject_id="replay_a", session_id="s1",
+                base_ear_l=0.28, base_ear_r=0.29, seed=17,
+                reps_wink=3, reps_closure=2, reps_neg=2, reps_blink=2,
+            )
+            sess = tbm.load_session_csv(str(syn_csv))
+            n_replay = len(sess.capture_s)
+
+        det = gi.AdaptiveBlinkDetector(dll_path=str(dll_path), spec_path=str(spec_path))
+        assert det.ml_active is True
+        det.is_calibrated = True
+        det.baseline_left_ear = float(sess.base_ear_l[0])
+        det.baseline_right_ear = float(sess.base_ear_r[0])
+
+        times_s = tbm.safe_monotonic_time_s(sess.capture_s, sess.ts_ms)
+        rt_states = np.zeros(n_replay, dtype=np.int32)
+        rt_deb = tbm.EyeStateDebouncer()
+        rt_events = []
+        for i in range(n_replay):
+            # Feed raw_ear consistent with sess.norm_ear * sess.base_ear[0] so calibration baseline matches CSV verbatim
+            raw_l = float(sess.norm_ear_l[i]) * det.baseline_left_ear
+            raw_r = float(sess.norm_ear_r[i]) * det.baseline_right_ear
+            st, _, _, _, _, mode = det.step(
+                raw_l, raw_r,
+                float(sess.head_pitch_deg[i]),
+                float(sess.sy[i]),
+                int(sess.ts_ms[i]),
+                tuple(float(v) for v in sess.blendshapes[i]),
+                capture_s=float(times_s[i]),
+                head_yaw_deg=float(sess.head_yaw_deg[i]),
+            )
+            assert mode == "adaptive_ml_dll"
+            rt_states[i] = st
+            _, act = rt_deb.update(st, float(times_s[i]))
+            if act is not None:
+                rt_events.append((i, act))
+
+        # Offline reference path using batch feature matrix + NativeTreeliteClassifier + batch hysteresis
+        spec = baf.load_adaptive_blink_spec(str(spec_path))
+        native_clf = baf.NativeTreeliteClassifier(str(dll_path), expected_sha256=str(spec["sha256"]))
+        off_probs = np.vstack([native_clf.predict_proba_one(sess.X_adaptive51[i]) for i in range(n_replay)])
+        off_states = tbm.apply_multiclass_prob_hysteresis(
+            off_probs, times_s[:n_replay], sess.ts_ms[:n_replay]
+        )
+        off_deb = tbm.EyeStateDebouncer()
+        off_events = []
+        for i in range(n_replay):
+            _, act = off_deb.update(int(off_states[i]), float(times_s[i]))
+            if act is not None:
+                off_events.append((i, act))
+
+        assert np.array_equal(rt_states, off_states), "Runtime vs offline frame states diverged!"
+        assert rt_events == off_events, "Runtime vs offline debounced OS actions diverged!"
+
 
 # ---------------------------------------------------------------------------
 # 5. Legacy wink_trainer.ipynb Minimal Patch Integrity
@@ -1217,3 +1538,42 @@ def test_wink_trainer_notebook_patched_cleanly():
     full_src = "\n".join("".join(c.get("source", [])) for c in cells)
     assert "models/gesture_model.dll" not in full_src
     assert "os.path.join(PROJECT_ROOT, 'models', 'gesture_model.dll')" in full_src
+
+
+def test_blink_loso_report_notebook_valid_and_imports_shared_modules():
+    nb_path = GAZE_DIR / "blink_loso_report.ipynb"
+    assert nb_path.is_file()
+    nb = json.loads(nb_path.read_text(encoding="utf-8"))
+    cells = nb["cells"]
+    assert len(cells) >= 10
+    full_src = "\n".join("".join(c.get("source", [])) for c in cells)
+    assert "import train_blink_model as tbm" in full_src
+    assert "import validate_blink_dataset as vbd" in full_src
+    assert "import blink_adaptive_features as baf" in full_src
+    for fig_stem in (
+        "fig7_pareto_and_latency",
+        "fig8_action_success_rates",
+        "fig9_condition_robustness",
+        "fig10_false_trigger_anatomy_and_feature_importance",
+        "fig11_realtime_trigger_timeline",
+    ):
+        assert fig_stem in full_src
+    assert "subprocess" not in full_src
+    assert "\x08" not in full_src
+
+
+def test_run_gaze_skip_calib_inverts_pitch_and_benchmark_md_header_shows_adaptive_lr():
+    run_gaze_src = (GAZE_DIR / "run_gaze.py").read_text(encoding="utf-8")
+    assert "angle_to_norm_coord(smooth_pitch, invert=True) * CROP_SIZE" in run_gaze_src
+    assert "angle_to_norm_coord(smooth_pitch) * CROP_SIZE" not in run_gaze_src
+
+    md = tbm.format_benchmark_markdown({
+        "subjects": ["a", "b"],
+        "num_subjects": 2,
+        "num_sessions": 2,
+        "lr_augment": False,
+        "adaptive_lr_augment": True,
+        "recommended_candidate_487": "adaptive_et_hysteresis",
+        "benchmarks": {"regime_487_bs_ear": {}, "regime_484_ear_only": {}},
+    })
+    assert "**L/R Augment:** `False` (Adaptive: `True`)" in md

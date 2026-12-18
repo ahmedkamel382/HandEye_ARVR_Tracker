@@ -34,7 +34,7 @@ This document provides the complete, source-verified technical handoff for **all
 | `ai_pipeline/gaze_intent/hybrid_blink_spec.json` | `4,595` | `7e7756d6063e3f5d258f3d1901d482195b09f2011da40b1a9c0fc5db5752e0ce` | **Yes** (constants mirrored 1:1 in `gaze_math.hpp`) | Production default `HybridBlinkDetector v2` specification & thresholds |
 | `ai_pipeline/gaze_intent/models/blink_adaptive_et.dll` | `44,171,776` | `a34be97918c4c40478b4771b6089e1143574ab0f62e8dd3c7b41c53b3d7f572d` | **Optional (Python-gated now; Option B blueprint below)** | New 51-feature causal ExtraTrees classifier (`--blink-mode adaptive_ml`, 4 classes) |
 | `ai_pipeline/gaze_intent/models/blink_adaptive_et_spec.json` | `6,398` | `513d406fb2a8d151ff13c3198553eb048e6970896cd5ce5e9045e78a77d809e5` | **Optional** (Python `AdaptiveBlinkDetector`) | Exact SHA-256, 51-feature order, hysteresis params, and 16-session training provenance |
-| `ai_pipeline/gaze_intent/gaze_intent.py` | `64,932` | `1de543ae5099bf3eaf8cd42617673974ca7649fd0f7229a20d5b49bbc4738701` | Reference Python mirror of `gaze_math.hpp` | Gaze + all 3 blink modes (`hybrid`, `adaptive_ml`, `legacy`) + opt-in CSV telemetry |
+| `ai_pipeline/gaze_intent/gaze_intent.py` | `65,631` | `f3336a54da4b478c08cdf7fdd8b5fbb770a15e984a490ba97b12b8bc01b3a5ad` | Reference Python mirror of `gaze_math.hpp` | Gaze + all 3 blink modes (`hybrid`, `adaptive_ml`, `legacy`) + opt-in CSV telemetry |
 | `ai_pipeline/gaze_intent/blink_adaptive_features.py` | `25,107` | `f975714db51f5a87adff16bd4f64cc4ae1558d8018b5a223c97fb7f9b223c361` | Reference for Option B C++ port | Single-source-of-truth causal 51-feature extractor, hysteresis & zero-copy `ctypes` loader |
 | `ai_pipeline/gaze_intent/run_gaze.py` | `15,298` | `c08d76a75485142db7dee299b838f749e9e9b3eba8122e9055bd1f005f8c5554` | Standalone Python tester/visualizer | Interactive 9-point Ridge gaze demo + `--skip-calib` (`invert=True` fixed) + `--blink-mode` |
 | `ai_pipeline/gaze_intent/train_blink_model.py` | `68,146` | `bb14bdc37b83910204c0be4715e528c76420a4136167a2eab7afc53c80bac103` | Offline training/LOSO CLI | Strict LOSO benchmark, `StateDebouncer` C++ parity eval, TL2cgen DLL + spec exporter |
@@ -263,7 +263,7 @@ If the team decides (post-`E4_FB01_R3B` / in a follow-up PR approved by E1 & E5)
   - Default mode stays `hybrid` with instant one-step revert; `adaptive_ml` falls back cleanly on missing/tampered DLL.
 - **Verification Commands (Run in Isolated `TEMP`/`APPDATA`):**
   ```powershell
-  # 1. Python syntax + full Engineer 3 test suite (156 tests: 122 gaze_intent + 34 collector/LOSO/DLL parity)
+  # 1. Python syntax + full Engineer 3 test suite (157 tests: 122 gaze_intent + 35 collector/LOSO/DLL parity)
   .\.venv\Scripts\python.exe -m compileall -q ai_pipeline\gaze_intent
   .\.venv\Scripts\python.exe -m pytest ai_pipeline\gaze_intent\tests -v
   .\.venv\Scripts\python.exe ai_pipeline\gaze_intent\train_blink_model.py --self-test

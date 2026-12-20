@@ -1609,3 +1609,62 @@ def test_gaze_intent_loads_standalone_via_spec_from_file_location():
             sys.modules["blink_adaptive_features"] = saved_baf
         else:
             sys.modules.pop("blink_adaptive_features", None)
+
+
+def test_run_gaze_recalibrate_mode_label_and_runtime_guards():
+    """Verify run_gaze.py helpers, monotonic perf_counter/capture_s wiring, 'r' hotkey, and camera guard."""
+    import warnings
+    import run_gaze
+
+    # 1. HybridBlinkDetector recalibration + mode label
+    hyb = gi.HybridBlinkDetector(calibration_frames=3)
+    bs_open = (0.04, 0.04, 0.05, 0.05, 0.02, 0.02, 0.02, 0.02)
+    for _ in range(3):
+        hyb.update_calibration(0.30, 0.30, 0.0, 0.45, bs_open)
+    assert hyb.is_calibrated
+    hyb.step(0.30, 0.30, 0.0, 0.45, 33, bs_open, capture_s=0.033)
+    hyb_tracker = types.SimpleNamespace(ear_state=hyb)
+    assert run_gaze.get_detector_mode_label(hyb_tracker, "hybrid") == "hybrid_bs_ear"
+    run_gaze.recalibrate_eye_baseline(hyb_tracker)
+    assert not hyb.is_calibrated
+    assert hyb.current_calibration_frames == 0
+
+    # 2. AdaptiveBlinkDetector recalibration + mode label (no DLL needed if mocked/fallback-safe)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        adap = gi.AdaptiveBlinkDetector(
+            dll_path=str(GAZE_DIR / "models" / "missing_for_unit_test.dll"),
+            calibration_frames=3,
+        )
+    for _ in range(3):
+        adap.update_calibration(0.30, 0.30, 0.0, 0.45, bs_open)
+    assert adap.is_calibrated
+    adap.last_detector_mode = "adaptive_ml_dll"
+    adap_tracker = types.SimpleNamespace(ear_state=adap)
+    assert run_gaze.get_detector_mode_label(adap_tracker, "adaptive_ml") == "adaptive_ml_dll"
+    run_gaze.recalibrate_eye_baseline(adap_tracker)
+    assert not adap.is_calibrated
+    assert adap.current_calibration_frames == 0
+
+    # 3. Legacy EarFeatureState recalibration + mode label fallback
+    leg = gi.EarFeatureState(calibration_frames=3)
+    for _ in range(3):
+        leg.update(0.30, 0.30)
+    assert leg.is_calibrated
+    leg_tracker = types.SimpleNamespace(ear_state=leg)
+    assert run_gaze.get_detector_mode_label(leg_tracker, "legacy") == "legacy_rf"
+    run_gaze.recalibrate_eye_baseline(leg_tracker)
+    assert not leg.is_calibrated
+    assert leg.current_calibration_frames == 0
+    assert leg.baseline_left_ear == 1.0 and leg.baseline_right_ear == 1.0
+
+    # 4. Source-level guards in run_gaze.py
+    run_gaze_src = (GAZE_DIR / "run_gaze.py").read_text(encoding="utf-8")
+    assert "time.perf_counter()" in run_gaze_src
+    assert "time.time()" not in run_gaze_src
+    assert "capture_s=elapsed_s" in run_gaze_src
+    assert "ord('r')" in run_gaze_src
+    assert "if not cap.isOpened():" in run_gaze_src
+    assert "max(1, int(smooth_size))" in run_gaze_src
+    assert "angle_to_norm_coord(smooth_pitch, invert=True) * CROP_SIZE" in run_gaze_src
+

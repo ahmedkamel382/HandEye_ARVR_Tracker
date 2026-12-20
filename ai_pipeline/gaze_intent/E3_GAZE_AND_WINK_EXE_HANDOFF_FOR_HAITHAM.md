@@ -199,7 +199,7 @@ Uses the already-verified, already-merged R1 C++ `core_engine.exe` (`b12e9184`) 
 3. Optionally include `ai_pipeline/gaze_intent/models/blink_adaptive_et.dll` + `blink_adaptive_et_spec.json` in `<bundle>/ai_pipeline/gaze_intent/models/` so Python tools (`run_gaze.py --blink-mode adaptive_ml`) work out-of-the-box from the same packaged tree.
 
 #### Option B — Optional C++ Integration of `blink_adaptive_et.dll` Behind `--blink-mode adaptive_ml`
-If the team decides (post-`E4_FB01_R3B` / in a follow-up PR approved by E1 & E5) to wire `blink_adaptive_et.dll` directly into C++ `core_engine.exe` behind `--blink-mode adaptive_ml` (still keeping `hybrid` as default):
+If the team decides (in a future post-graduation follow-up PR approved by E1 & E5) to wire `blink_adaptive_et.dll` directly into C++ `core_engine.exe` behind `--blink-mode adaptive_ml` (still keeping `hybrid` as default):
 1. **`core_engine/include/tl_model.hpp` (ABI ALREADY 100% COMPATIBLE!):**
    - `core::TlModel` ALREADY supports `expected_features = 51`, `classifier = true`, `thr64_ = true` (`float64`), `leaf64_ = true` (`float64`), and `get_num_class(int32_t*)`!
    - Add one 10-line method `bool predictProba(const float* f, double* out_probs, int max_classes)` to `core::TlModel` (exposing `value(0..n_class_-1)` after `run(f)` with the same `!std::isfinite` guard returning `[1, 0, 0, 0]`).
@@ -281,7 +281,7 @@ If the team decides (post-`E4_FB01_R3B` / in a follow-up PR approved by E1 & E5)
   - `No Trial 10`
   - Locked Engineer 4 1-Euro DSP parameters: Hand `(1.2, 4.0, 1.0)`, Gaze `(0.8, 6.0, 1.5)`
   - Formal gaze responsiveness: **`NOT ESTABLISHED — documented project-scope limitation`**
-  - Active `E4_FB01_R3B` (`b12e9184`, `H_SUP_ZIP = 4ec93409…`, `H_GATE_A = b1c76fd5…`) remains completely untouched and isolated.
+  - `E4_FB01_R3B` closed pre-SWAP (`exit 64`, `B1_STOP_CHECK_FAILED`, both `2026-12-16` R6 grants consumed, `F-1` clean recovery verified by Ahmed & Haitham, `F-2`/`F-3` open for any future attempt, Milestones 18–21 formally deferred out of current graduation scope); the frozen R1 baseline (`b12e9184`, tree `965dc0ee…`, `H_SUP_ZIP = 4ec93409…`, `H_GATE_A = b1c76fd5…`) remains completely untouched and isolated.
 
 ### 4.4 One-Command Refresh When New Recordings Arrive (e.g., Haitham `s3`/`s4`)
 If Haitham records clean normal-lighting `s3`/`s4` sessions later, place the QA-passing CSVs in `ai_pipeline/gaze_intent/datasets/` (gitignored) and run:

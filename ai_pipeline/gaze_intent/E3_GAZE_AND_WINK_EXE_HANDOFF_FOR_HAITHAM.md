@@ -3,9 +3,9 @@
 - **From:** Ahmed Khalid (`@ahmedkamel382`) — Project Owner, Engineer 3 (Gaze Tracking & Blink/Wink Intent), Temporary Acting Core Engine Implementer
 - **To:** Haitham (`@Heithamreal`) — Engineer 5 (OS Integration, Tray/Tester & Final `.exe` Packaging / Safety)
 - **CC:** Karim Hossam (`@Karim-killer14`, Engineer 1 — Core Engine), Omar (`@AmoryCR`, Engineer 2 — Hand Kinematics), Bassel Adel (`@Basselad`, Engineer 4 — DSP & Evaluation)
-- **Date:** `2026-12-20` *(updated post-PR #20 merge with independent Option A vs. Option B head-to-head benchmark, full-project `.exe` impact assessment, and Haitham A/B test guide)*
-- **Source Branch:** `docs/e3-handoff-blink-ab-evaluation` (docs-only update atop merged PR #20 `11467fbf626c1ea5fa77527a6fdb9024a9ae7fc6` on `first-full-working-demo`)
-- **Official Frozen R1 `core_engine` Baseline:** Merge commit `b12e9184ca2b8c0d7e28d171e697dee3ff6c8c7b` (tree `965dc0ee8faec107bf5ae46654e3a5264eaa9f16`) — **ZERO C++, DSP, OS-Integration, or `evaluation/engineer4/` files were modified by PR #20 or this handoff update.**
+- **Date:** `2026-12-20` *(updated post-PR #20 merge with independent Option A vs. Option B head-to-head benchmark, full-project `.exe` impact assessment, `run_gaze.py` A/B visualizer fixes, and Haitham A/B test guide)*
+- **Source Branch:** `docs/e3-handoff-blink-ab-evaluation` (PR #22 atop merged PR #20 `11467fbf626c1ea5fa77527a6fdb9024a9ae7fc6` on `first-full-working-demo`)
+- **Official Frozen R1 `core_engine` Baseline:** Merge commit `b12e9184ca2b8c0d7e28d171e697dee3ff6c8c7b` (tree `965dc0ee8faec107bf5ae46654e3a5264eaa9f16`) — **ZERO C++, DSP, OS-Integration, or `evaluation/engineer4/` files were modified by PR #20 or PR #22.**
 
 ---
 
@@ -41,7 +41,7 @@ This document provides the complete, source-verified technical handoff for **all
 | `ai_pipeline/gaze_intent/models/blink_adaptive_et_spec.json` | `6,398` | `513d406fb2a8d151ff13c3198553eb048e6970896cd5ce5e9045e78a77d809e5` | **Optional** (Python `AdaptiveBlinkDetector`) | Exact SHA-256, 51-feature order, hysteresis params, and 16-session training provenance |
 | `ai_pipeline/gaze_intent/gaze_intent.py` | `65,631` | `f3336a54da4b478c08cdf7fdd8b5fbb770a15e984a490ba97b12b8bc01b3a5ad` | Reference Python mirror of `gaze_math.hpp` | Gaze + all 3 blink modes (`hybrid`, `adaptive_ml`, `legacy`) + opt-in CSV telemetry |
 | `ai_pipeline/gaze_intent/blink_adaptive_features.py` | `25,107` | `f975714db51f5a87adff16bd4f64cc4ae1558d8018b5a223c97fb7f9b223c361` | Reference for Option B C++ port | Single-source-of-truth causal 51-feature extractor, hysteresis & zero-copy `ctypes` loader |
-| `ai_pipeline/gaze_intent/run_gaze.py` | `15,298` | `c08d76a75485142db7dee299b838f749e9e9b3eba8122e9055bd1f005f8c5554` | Standalone Python tester/visualizer | Interactive 9-point Ridge gaze demo + `--skip-calib` (`invert=True` fixed) + `--blink-mode` |
+| `ai_pipeline/gaze_intent/run_gaze.py` | `17,354` | `e0c8f926fd9bfc18e746ab4e9ee8ce6eb1519c63162bdfc32b3fa9e2641c0897` | Standalone Python tester/visualizer | Interactive 9-point Ridge demo + `--skip-calib` (`invert=True`) + `--blink-mode` + monotonic `perf_counter`/`capture_s` + `'r'` recalib & live `MODE:` HUD |
 | `ai_pipeline/gaze_intent/train_blink_model.py` | `68,146` | `bb14bdc37b83910204c0be4715e528c76420a4136167a2eab7afc53c80bac103` | Offline training/LOSO CLI | Strict LOSO benchmark, `StateDebouncer` C++ parity eval, TL2cgen DLL + spec exporter |
 | `ai_pipeline/gaze_intent/validate_blink_dataset.py` | `26,097` | `5a9b3e6c02f92d2598c7a02f74a9e133b79e4ada8cf0704f82a18dbc54fbf7fd` | Offline QA CLI | Automated post-recording CSV/meta integrity, FPS, polarity & timestamp validator |
 | `ai_pipeline/gaze_intent/wink_data_collector.py` | `96,305` | `078e0f62f553b82fc14b22970032227313affca671c2fea99959a16887cf9c8f` | Offline data-collection CLI | Voice-guided `blink_collector_v2` recorder (3-stage calibration, `perf_counter`, `--no-mirror`) |

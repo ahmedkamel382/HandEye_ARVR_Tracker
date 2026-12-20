@@ -58,12 +58,34 @@ def parse_args():
         default=0,
         help="Webcam device index (default: 0)."
     )
+    parser.add_argument(
+        "--blink-mode",
+        choices=("hybrid", "adaptive_ml", "legacy"),
+        default="hybrid",
+        help="Blink/wink intent detector mode: 'hybrid' (default production v2), 'adaptive_ml' (gated 51-feature C DLL), or 'legacy'."
+    )
+    parser.add_argument(
+        "--blink-diag-log",
+        type=str,
+        default=None,
+        help="Optional CSV file path to record per-frame BlinkDiagnosticPayload telemetry."
+    )
     return parser.parse_args()
 
 
 def main():
     args = parse_args()
-    tracker = GazeIntent(diag_log_path=args.diag_log)
+    tracker = GazeIntent(
+        diag_log_path=args.diag_log,
+        blink_diag_log_path=args.blink_diag_log,
+        blink_mode=args.blink_mode,
+    )
+    print(f"[BLINK-MODE] Active blink_mode={args.blink_mode!r}")
+    if args.blink_mode == "adaptive_ml" and tracker.adaptive_blink is not None:
+        if tracker.adaptive_blink.ml_active:
+            print(f"[BLINK-MODE] Loaded native C DLL: {tracker.adaptive_blink.dll_path}")
+        else:
+            print(f"[BLINK-MODE] WARNING: adaptive_ml fell back to HybridBlinkDetector v2 ({tracker.adaptive_blink.fallback_reason})")
     cap = cv2.VideoCapture(args.camera)
 
     if args.diag_log:
@@ -255,7 +277,7 @@ def main():
                 else:
                     # Direct normalized mapping matching GazeNative::setPointer when --skip-calib is used
                     scaled_cx = angle_to_norm_coord(smooth_yaw) * CROP_SIZE
-                    scaled_cy = angle_to_norm_coord(smooth_pitch) * CROP_SIZE
+                    scaled_cy = angle_to_norm_coord(smooth_pitch, invert=True) * CROP_SIZE
 
                 if cursor_smooth_x is None:
                     cursor_smooth_x, cursor_smooth_y = scaled_cx, scaled_cy

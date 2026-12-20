@@ -1,6 +1,7 @@
 import csv
 import math
 import os
+import sys
 import warnings
 from collections import deque
 from dataclasses import dataclass, fields
@@ -11,6 +12,50 @@ import numpy as np
 import tl2cgen
 from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
+
+try:
+    from blink_adaptive_features import (
+        ADAPTIVE_EMA_TAU_S,
+        ADAPTIVE_HYST_CL_ENTER,
+        ADAPTIVE_HYST_EMA_TAU_S,
+        ADAPTIVE_HYST_EXIT_THRESH,
+        ADAPTIVE_HYST_WINK_ENTER,
+        ADAPTIVE_STARTUP_S,
+        Adaptive51StreamExtractor,
+        MulticlassProbHysteresis,
+        NativeTreeliteClassifier,
+        load_adaptive_blink_spec,
+    )
+except ImportError:
+    if __package__:
+        from .blink_adaptive_features import (  # type: ignore[no-redef]
+            ADAPTIVE_EMA_TAU_S,
+            ADAPTIVE_HYST_CL_ENTER,
+            ADAPTIVE_HYST_EMA_TAU_S,
+            ADAPTIVE_HYST_EXIT_THRESH,
+            ADAPTIVE_HYST_WINK_ENTER,
+            ADAPTIVE_STARTUP_S,
+            Adaptive51StreamExtractor,
+            MulticlassProbHysteresis,
+            NativeTreeliteClassifier,
+            load_adaptive_blink_spec,
+        )
+    else:
+        _gaze_dir = os.path.dirname(os.path.abspath(__file__))
+        if _gaze_dir not in sys.path:
+            sys.path.insert(0, _gaze_dir)
+        from blink_adaptive_features import (  # type: ignore[no-redef]
+            ADAPTIVE_EMA_TAU_S,
+            ADAPTIVE_HYST_CL_ENTER,
+            ADAPTIVE_HYST_EMA_TAU_S,
+            ADAPTIVE_HYST_EXIT_THRESH,
+            ADAPTIVE_HYST_WINK_ENTER,
+            ADAPTIVE_STARTUP_S,
+            Adaptive51StreamExtractor,
+            MulticlassProbHysteresis,
+            NativeTreeliteClassifier,
+            load_adaptive_blink_spec,
+        )
 
 warnings.filterwarnings("ignore", category=UserWarning)
 
@@ -793,15 +838,239 @@ class HybridBlinkDetector:
         return state, self.score_l, self.score_r, norm_l, norm_r, mode
 
 
+class AdaptiveBlinkDetector:
+    """Gated ``--blink-mode adaptive_ml`` detector backed by the compiled 51-feature TL2cgen C DLL.
+
+    Uses the exact shared ``Adaptive51StreamExtractor`` + ``MulticlassProbHysteresis`` from
+    ``blink_adaptive_features.py`` (zero train/serve skew) and loads ``blink_adaptive_et.dll``
+    via zero-copy ``ctypes`` with SHA-256 and feature-schema verification. If the DLL/spec is
+    missing, corrupted, or blendshapes are unavailable on a frame, falls back gracefully to
+    ``HybridBlinkDetector`` v2 with a warning.
+    """
+
+    def __init__(
+        self,
+        dll_path: Optional[str] = None,
+        spec_path: Optional[str] = None,
+        calibration_frames: int = CALIBRATION_FRAMES,
+        window_size: int = EAR_WINDOW_SIZE,
+    ) -> None:
+        this_dir = os.path.dirname(os.path.abspath(__file__))
+        self.dll_path = os.path.abspath(
+            dll_path or os.path.join(this_dir, "models", "blink_adaptive_et.dll")
+        )
+        self.spec_path = os.path.abspath(
+            spec_path or os.path.join(this_dir, "models", "blink_adaptive_et_spec.json")
+        )
+        self._hybrid_fallback = HybridBlinkDetector(
+            calibration_frames=calibration_frames, window_size=window_size
+        )
+
+        self.ml_active = False
+        self.fallback_reason: Optional[str] = None
+        self.spec: Optional[dict] = None
+        self._native_clf: Optional[NativeTreeliteClassifier] = None
+
+        startup_s = ADAPTIVE_STARTUP_S
+        ema_tau_s = ADAPTIVE_EMA_TAU_S
+        wink_enter = ADAPTIVE_HYST_WINK_ENTER
+        cl_enter = ADAPTIVE_HYST_CL_ENTER
+        exit_thresh = ADAPTIVE_HYST_EXIT_THRESH
+        hyst_tau_s = ADAPTIVE_HYST_EMA_TAU_S
+        max_gap_s = HYBRID_MAX_GAP_S
+
+        try:
+            spec = load_adaptive_blink_spec(self.spec_path)
+            fe = spec.get("feature_extractor", {}) if isinstance(spec.get("feature_extractor"), dict) else {}
+            hy = spec.get("hysteresis", {}) if isinstance(spec.get("hysteresis"), dict) else {}
+            startup_s = float(fe.get("startup_s", startup_s))
+            ema_tau_s = float(fe.get("ema_tau_s", ema_tau_s))
+            max_gap_s = float(fe.get("max_gap_s", max_gap_s))
+            wink_enter = float(hy.get("wink_enter", wink_enter))
+            cl_enter = float(hy.get("cl_enter", cl_enter))
+            exit_thresh = float(hy.get("exit_thresh", exit_thresh))
+            hyst_tau_s = float(hy.get("ema_tau_s", hyst_tau_s))
+
+            self._native_clf = NativeTreeliteClassifier(
+                self.dll_path,
+                expected_features=int(spec["num_feature"]),
+                expected_classes=int(spec.get("num_classes", 4)),
+                expected_sha256=str(spec.get("sha256", "")) or None,
+            )
+            self.spec = spec
+            self.ml_active = True
+        except Exception as exc:
+            self.fallback_reason = str(exc)
+            warnings.warn(
+                f"AdaptiveBlinkDetector failed to load '{os.path.basename(self.dll_path)}' ({exc}); "
+                f"falling back gracefully to HybridBlinkDetector v2.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+
+        self._extractor = Adaptive51StreamExtractor(
+            adaptive=True,
+            gate_startup=True,
+            startup_s=startup_s,
+            tau_s=ema_tau_s,
+            max_gap_s=max_gap_s,
+        )
+        self._hysteresis = MulticlassProbHysteresis(
+            wink_enter=wink_enter,
+            cl_enter=cl_enter,
+            exit_thresh=exit_thresh,
+            ema_tau_s=hyst_tau_s,
+            max_gap_s=max_gap_s,
+        )
+        self._last_time_s = -1.0
+        self.score_l = 0.0
+        self.score_r = 0.0
+        self.prev_state = 0
+        self.last_detector_mode = "calibrating"
+        self.last_norm_l = INVALID_ANGLE
+        self.last_norm_r = INVALID_ANGLE
+
+    @property
+    def is_calibrated(self) -> bool:
+        return self._hybrid_fallback.is_calibrated
+
+    @is_calibrated.setter
+    def is_calibrated(self, value: bool) -> None:
+        self._hybrid_fallback.is_calibrated = bool(value)
+
+    @property
+    def current_calibration_frames(self) -> int:
+        return self._hybrid_fallback.current_calibration_frames
+
+    @property
+    def calibration_frame_count(self) -> int:
+        return self._hybrid_fallback.calibration_frame_count
+
+    @property
+    def baseline_left_ear(self) -> float:
+        return self._hybrid_fallback.baseline_left_ear
+
+    @baseline_left_ear.setter
+    def baseline_left_ear(self, value: float) -> None:
+        self._hybrid_fallback.baseline_left_ear = float(value)
+
+    @property
+    def baseline_right_ear(self) -> float:
+        return self._hybrid_fallback.baseline_right_ear
+
+    @baseline_right_ear.setter
+    def baseline_right_ear(self, value: float) -> None:
+        self._hybrid_fallback.baseline_right_ear = float(value)
+
+    @property
+    def left_ear_history(self):
+        return self._hybrid_fallback.left_ear_history
+
+    @property
+    def right_ear_history(self):
+        return self._hybrid_fallback.right_ear_history
+
+    def recalibrate(self) -> None:
+        self._hybrid_fallback.recalibrate()
+        self._extractor.reset()
+        self._hysteresis.reset()
+        self._last_time_s = -1.0
+        self.score_l = 0.0
+        self.score_r = 0.0
+        self.prev_state = 0
+        self.last_detector_mode = "calibrating"
+        self.last_norm_l = INVALID_ANGLE
+        self.last_norm_r = INVALID_ANGLE
+
+    def reset_tracking_state(self) -> None:
+        self._hybrid_fallback.reset_tracking_state()
+        self._extractor.reset_temporal_windows()
+        self._hysteresis.reset()
+        self._last_time_s = -1.0
+        self.score_l = 0.0
+        self.score_r = 0.0
+        self.prev_state = 0
+        self.last_norm_l = INVALID_ANGLE
+        self.last_norm_r = INVALID_ANGLE
+        self.last_detector_mode = "calibrating" if not self.is_calibrated else "invalid"
+
+    def update_calibration(
+        self,
+        raw_l: float,
+        raw_r: float,
+        head_pitch_deg: float,
+        sy: float,
+        blendshapes: Optional[Tuple[float, ...]] = None,
+    ) -> bool:
+        self.last_detector_mode = "calibrating"
+        done = self._hybrid_fallback.update_calibration(raw_l, raw_r, head_pitch_deg, sy, blendshapes)
+        if done:
+            self._extractor.reset()
+            self._hysteresis.reset()
+        return done
+
+    def step(
+        self,
+        raw_l: float,
+        raw_r: float,
+        head_pitch_deg: float,
+        sy: float,
+        ts_ms: int = -1,
+        blendshapes: Optional[Tuple[float, ...]] = None,
+        capture_s: Optional[float] = None,
+        head_yaw_deg: float = 0.0,
+    ) -> Tuple[int, float, float, float, float, str]:
+        if not self.ml_active or self._native_clf is None or blendshapes is None:
+            st, sl, sr, nl, nr, fb_mode = self._hybrid_fallback.step(
+                raw_l, raw_r, head_pitch_deg, sy, ts_ms, blendshapes, capture_s=capture_s
+            )
+            mode = f"adaptive_fallback_{fb_mode}"
+            self.score_l, self.score_r = sl, sr
+            self.last_norm_l, self.last_norm_r = nl, nr
+            self.prev_state = st
+            self.last_detector_mode = mode
+            return st, sl, sr, nl, nr, mode
+
+        norm_l = raw_l / self.baseline_left_ear if self.baseline_left_ear > 0.0 else 0.0
+        norm_r = raw_r / self.baseline_right_ear if self.baseline_right_ear > 0.0 else 0.0
+        self.last_norm_l = norm_l
+        self.last_norm_r = norm_r
+        self._hybrid_fallback.left_ear_history.append(norm_l)
+        self._hybrid_fallback.right_ear_history.append(norm_r)
+
+        if capture_s is not None and math.isfinite(capture_s) and capture_s >= 0.0:
+            now_s = float(capture_s)
+        elif ts_ms is not None and ts_ms >= 0:
+            now_s = float(ts_ms) / 1000.0
+        else:
+            now_s = (self._last_time_s + HYBRID_DEFAULT_DT_S) if self._last_time_s >= 0.0 else 0.0
+        self._last_time_s = now_s
+
+        feat51 = self._extractor.step(
+            now_s, norm_l, norm_r, blendshapes, sy, head_pitch_deg, head_yaw_deg
+        )
+        probs = self._native_clf.predict_proba_one(feat51)
+        state, ema = self._hysteresis.step(probs, now_s)
+        self.score_l = _clamp01(float(ema[1] + ema[3]))
+        self.score_r = _clamp01(float(ema[2] + ema[3]))
+        self.prev_state = state
+        self.last_detector_mode = "adaptive_ml_dll"
+        return state, self.score_l, self.score_r, norm_l, norm_r, self.last_detector_mode
+
+
 class GazeIntent:
     def __init__(
         self,
         diag_log_path: Optional[str] = None,
         blink_diag_log_path: Optional[str] = None,
         blink_mode: str = "hybrid",
+        adaptive_dll_path: Optional[str] = None,
+        adaptive_spec_path: Optional[str] = None,
     ):
-        if blink_mode not in ("hybrid", "legacy"):
-            raise ValueError(f"Unsupported blink_mode: {blink_mode!r} (expected 'hybrid' or 'legacy')")
+        if blink_mode not in ("hybrid", "adaptive_ml", "legacy"):
+            raise ValueError(
+                f"Unsupported blink_mode: {blink_mode!r} (expected 'hybrid', 'adaptive_ml', or 'legacy')"
+            )
         self.blink_mode = blink_mode
         self.script_dir = os.path.dirname(os.path.abspath(__file__))
         project_root = os.environ.get(
@@ -842,8 +1111,19 @@ class GazeIntent:
         # --- 3. TEMPORAL STATE & CALIBRATION ---
         self.hybrid_blink = HybridBlinkDetector()
         self._legacy_ear_state = EarFeatureState()
+        self.adaptive_blink: Optional[AdaptiveBlinkDetector] = (
+            AdaptiveBlinkDetector(dll_path=adaptive_dll_path, spec_path=adaptive_spec_path)
+            if self.blink_mode == "adaptive_ml"
+            else None
+        )
         # Keep ear_state pointing at the active detector for backward-compatible test introspection
-        self.ear_state = self.hybrid_blink if self.blink_mode == "hybrid" else self._legacy_ear_state
+        if self.blink_mode == "hybrid":
+            self.ear_state = self.hybrid_blink
+        elif self.blink_mode == "adaptive_ml":
+            assert self.adaptive_blink is not None
+            self.ear_state = self.adaptive_blink
+        else:
+            self.ear_state = self._legacy_ear_state
 
         # --- 4. OPT-IN DIAGNOSTIC TELEMETRY LOGGERS (ZERO OVERHEAD WHEN DISABLED) ---
         self._frame_id = 0
@@ -874,6 +1154,8 @@ class GazeIntent:
     def reset_tracking_state(self) -> None:
         self.hybrid_blink.reset_tracking_state()
         self._legacy_ear_state.reset_tracking_state()
+        if getattr(self, "adaptive_blink", None) is not None:
+            self.adaptive_blink.reset_tracking_state()
 
     def _write_diag_row(self, payload: GazeDiagnosticPayload) -> None:
         if self._diag_writer is not None:
@@ -1049,6 +1331,11 @@ class GazeIntent:
                     self.hybrid_blink.update_calibration(
                         raw_left_ear, raw_right_ear, head_pitch, student_y, blendshapes
                     )
+                elif self.blink_mode == "adaptive_ml":
+                    assert self.adaptive_blink is not None
+                    self.adaptive_blink.update_calibration(
+                        raw_left_ear, raw_right_ear, head_pitch, student_y, blendshapes
+                    )
                 else:
                     self._legacy_ear_state.update(raw_left_ear, raw_right_ear)
 
@@ -1111,6 +1398,12 @@ class GazeIntent:
                 state, score_l, score_r, norm_l, norm_r, det_mode = self.hybrid_blink.step(
                     raw_left_ear, raw_right_ear, head_pitch, student_y,
                     int(timestamp_ms), blendshapes, capture_s=capture_s,
+                )
+            elif self.blink_mode == "adaptive_ml":
+                assert self.adaptive_blink is not None
+                state, score_l, score_r, norm_l, norm_r, det_mode = self.adaptive_blink.step(
+                    raw_left_ear, raw_right_ear, head_pitch, student_y,
+                    int(timestamp_ms), blendshapes, capture_s=capture_s, head_yaw_deg=head_yaw,
                 )
             else:
                 wink_features = self._legacy_ear_state.update(raw_left_ear, raw_right_ear)

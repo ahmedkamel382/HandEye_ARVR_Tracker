@@ -3,24 +3,29 @@
 - **From:** Ahmed Khalid (`@ahmedkamel382`) — Project Owner, Engineer 3 (Gaze Tracking & Blink/Wink Intent), Temporary Acting Core Engine Implementer
 - **To:** Haitham (`@Heithamreal`) — Engineer 5 (OS Integration, Tray/Tester & Final `.exe` Packaging / Safety)
 - **CC:** Karim Hossam (`@Karim-killer14`, Engineer 1 — Core Engine), Omar (`@AmoryCR`, Engineer 2 — Hand Kinematics), Bassel Adel (`@Basselad`, Engineer 4 — DSP & Evaluation)
-- **Date:** `2026-12-18`
-- **Source Branch:** `feat/e3-blink-v2-collector-and-loso` (targeted to merge into `first-full-working-demo`)
-- **Official Frozen R1 `core_engine` Baseline:** Merge commit `b12e9184ca2b8c0d7e28d171e697dee3ff6c8c7b` (tree `965dc0ee8faec107bf5ae46654e3a5264eaa9f16`) — **ZERO C++, DSP, OS-Integration, or `evaluation/engineer4/` files were modified by this PR.**
+- **Date:** `2026-12-20` *(updated post-PR #20 merge with independent Option A vs. Option B head-to-head benchmark, full-project `.exe` impact assessment, and Haitham A/B test guide)*
+- **Source Branch:** `docs/e3-handoff-blink-ab-evaluation` (docs-only update atop merged PR #20 `11467fbf626c1ea5fa77527a6fdb9024a9ae7fc6` on `first-full-working-demo`)
+- **Official Frozen R1 `core_engine` Baseline:** Merge commit `b12e9184ca2b8c0d7e28d171e697dee3ff6c8c7b` (tree `965dc0ee8faec107bf5ae46654e3a5264eaa9f16`) — **ZERO C++, DSP, OS-Integration, or `evaluation/engineer4/` files were modified by PR #20 or this handoff update.**
 
 ---
 
-## 1. Executive Summary & Exact Artifact Manifest
+## 1. Executive Summary, Decision Rule & Exact Artifact Manifest
 
-This document provides the complete, source-verified technical handoff for **all Engineer 3 deliverables** — covering both **Part A (Gaze Tracking)** and **Part B (Blink / Wink / Sustained-Closure Intent across all 3 modes)** — so Engineer 5 can package, test, and verify the final Windows `core_engine.exe` bundle cleanly with zero ambiguity.
+This document provides the complete, source-verified technical handoff for **all Engineer 3 deliverables** — covering both **Part A (Gaze Tracking)** and **Part B (Blink / Wink / Sustained-Closure Intent across all 3 modes)** — plus an **independent, measured head-to-head evaluation of Option A (`HybridBlinkDetector v2`) vs. Option B (`Adaptive 51f ET C DLL / blink_adaptive_et.dll`)** so Engineer 5 can test both approaches and make the final Windows `core_engine.exe` packaging decision with full data.
 
-### Key Status Distinction (Read First)
-1. **Already wired natively into C++ `core_engine.exe` today (`b12e9184`):**
+### Project Owner Preference & Decision Rule for Haitham (Read First)
+- **Ahmed's Explicit Preference:** Ahmed prefers shipping the **best available model — the 5-subject 16-session LOSO `blink_adaptive_et.dll` (Option B)** — **provided** it delivers clearly stronger accuracy without losing real-time latency or fail-closed safety.
+- **Engineer 5 Final Packaging Authority:** Haitham is empowered to run both the offline checks and live webcam A/B tests below (Section 3.7) and **choose whichever approach (`Option B` vs. `Option A`) is best overall for the final `.exe`**, weighing accuracy/glasses UX against C++ integration time, packaging footprint, and release schedule.
+- **Non-Negotiable Safety Invariant (Both Options):** Preserve **`--blink-mode hybrid` (`HybridBlinkDetector v2`)** intact as an instant one-flag revert and automatic runtime fallback whenever `blink_adaptive_et.dll` is missing, SHA-256-mismatched, or a `484`-row EAR-only frame arrives.
+
+### Key Status Distinction
+1. **Already wired natively into C++ `core_engine.exe` today (`b12e9184` / `first-full-working-demo`):**
    - **Gaze Tracking:** `gaze_yaw.dll`, `gaze_pitch.dll`, `assets/face_landmarker.task` via `core_engine/include/gaze_math.hpp` (`core::GazeNative`) and `core_engine/include/tl_model.hpp` (`core::TlRegressor`).
    - **Blink / Wink Default (`--blink-mode hybrid`):** `HybridBlinkDetector v2` (dual-regime 487-row blendshapes+EAR / 484-row EAR-only) ported 1:1 into `core_engine/include/gaze_math.hpp`, backed by `ai_pipeline/gaze_intent/hybrid_blink_spec.json`.
    - **Blink / Wink Legacy Fallback (`--blink-mode legacy`):** `gesture_model.dll` loaded via `core::TlForest`.
-2. **Newly delivered in this PR (Python-side gated behind `--blink-mode adaptive_ml`, production default unchanged):**
-   - **Adaptive ML Blink/Wink Classifier:** `ai_pipeline/gaze_intent/models/blink_adaptive_et.dll` (`44,171,776` B, TL2cgen compiled C DLL, `0.093 ms/frame` zero-copy `ctypes`, `max_abs_err = 8.49e-14` vs `sklearn`) + `blink_adaptive_et_spec.json` + shared causal feature/hysteresis module `blink_adaptive_features.py`.
-   - Validated on **5-subject, 16-session strict LOSO** (`106,852` frames, `445` intentional episodes): **Overall Frame Accuracy `93.16%`** (vs `86.92%` Prod), **Macro-F1 `0.8301`** (vs `0.6985` Prod, `+0.1316`), **Overall Intentional Action Success Rate `88.5%` (`394/445`)** (vs `74.8%` Prod), **Clear-Glasses Macro-F1 `0.8671`** (vs `0.6243` Prod, Karim `s4_glasses` `0.5934 -> 0.9582`), and confirmed working live on Ahmed's webcam (`run_gaze.py --blink-mode adaptive_ml`).
+2. **Delivered in merged PR #20 (`11467fbf`, Python-side gated behind `--blink-mode adaptive_ml`, production default unchanged):**
+   - **Adaptive ML Blink/Wink Classifier:** `ai_pipeline/gaze_intent/models/blink_adaptive_et.dll` (`44,171,776` B uncompressed / **`5.22 MB` (`4.98 MiB`) zipped**, `KERNEL32.dll` only, `0.0987 ms` p50 C DLL call, `0.259 ms` mean full Python end-to-end incl. 51f extractor + hysteresis + debouncer, `max_abs_err = 8.49e-14` vs `sklearn`) + `blink_adaptive_et_spec.json` + shared causal feature/hysteresis module `blink_adaptive_features.py`.
+   - Validated on **5-subject, 16-session strict LOSO** (`106,852` frames, `445` intentional episodes): **Overall Frame Accuracy `93.16%`** (vs `86.92%` Prod), **Macro-F1 `0.8301`** (vs `0.6985` Prod, `+0.1316`), **Overall Intentional Action Success Rate `88.5%` (`394/445`)** (vs `74.8%` Prod), **Clear-Glasses Macro-F1 `0.8671`** (vs `0.6243` Prod, Karim `s4_glasses` `0.5934 -> 0.9582`), **`4.2×` lower chatter**, and confirmed working live on Ahmed's webcam (`run_gaze.py --blink-mode adaptive_ml`).
    - Production default remains **`--blink-mode hybrid`** in both C++ `core_engine.exe` and Python `gaze_intent.py` / `run_gaze.py` with one-step revert preserved.
 
 ### Complete Engineer 3 Artifact Manifest (100% Source & Hash Verified)
@@ -185,9 +190,65 @@ All 3 blink modes output identical per-frame eye states into Engineer 5's `osi::
 ### 3.5 Mode 3 — Legacy Fallback (`--blink-mode legacy`, `gesture_model.dll`)
 - Preserved **100% untouched** (`233,984` B, SHA-256 `457c3be83b1604e5…`) for explicit `--blink-mode legacy` regression checks and emergency fallback. Protected by P0 finite-input/output guards in `tl_model.hpp:89–104` and `gaze_math.hpp:408–413`.
 
-### 3.6 Exact C++ `.exe` Integration Blueprint for Haitham (Option A vs. Option B)
+### 3.6 Independent Head-to-Head Evaluation: Option A (`HybridBlinkDetector v2`) vs. Option B (`Adaptive 51f ET C DLL`)
 
-#### Option A — Immediate / Zero-Risk Final `.exe` (Recommended Now, Zero C++ Changes Required)
+To give Engineer 5 objective, reproducible measurements before final `.exe` packaging, both full per-frame blink pipelines were benchmarked head-to-head in isolated scratch on **`6,000` real recorded frames** (`3,000` bare-eye normal frames from `ahmed_s1_normal` + `3,000` clear-glasses frames from `karim_s4_glasses_normal`, quiet uncontended run after calibration and 200-frame warmup), plus **5 clean isolated child processes** for cold-start load and Windows `GetProcessMemoryInfo` RSS measurement, `ZIP_DEFLATED` (`level=6`) bundle sizing, and 4 offline fail-closed stress scenarios.
+
+#### A. Complete Measured Head-to-Head Benchmark Table
+
+| Dimension | Option A: `HybridBlinkDetector v2` (`--blink-mode hybrid`) | Option B: `Adaptive 51f ET C DLL` (`--blink-mode adaptive_ml`) | Delta / Interpretation |
+|---|---:|---:|---|
+| **Full End-to-End Per-Frame Latency — Mean** (`6,000` real frames, Python + `EyeStateDebouncer`) | `0.0176 ms` | **`0.2591 ms`** *(est. `~0.10–0.16 ms` in C++17)* | `+0.241 ms` (`0.78%` of 30 FPS budget) |
+| **End-to-End Latency — p50 / p95 / p99** | `0.0140 / 0.0343 / 0.0522 ms` | **`0.1835 / 0.6069 / 0.9115 ms`** | p99 `< 1 ms` (`2.73%` of 30 FPS; `5.47%` of 60 FPS) |
+| **End-to-End Latency — Max (1/6,000 outlier)** | `1.258 ms` | `28.30 ms` *(single OS/GC preemption outlier; DLL max `1.51 ms`)* | Non-recurring Python GC/scheduler spike |
+| **Option B Sub-Component Breakdown (mean / p50 / p99)** | Detector `0.0162` + Debouncer `0.0014 ms` | Extractor `0.0440 / 0.0347 / 0.1434 ms` + C DLL `0.1506 / 0.0987 / 0.6551 ms` + Hyst `0.0273 / 0.0205 / 0.0924 ms` + Deb `0.0021 ms` | `0 / 6,000` stream-vs-detector parity mismatches |
+| **% of 30 FPS (`33.33 ms`) / 60 FPS (`16.67 ms`) Budget (mean)** | `0.053%` / `0.106%` | **`0.777%`** / **`1.555%`** | Negligible vs. MediaPipe + `core_engine` (`~12–22 ms`, i.e. `1.2%–2.2%` of pipeline time) |
+| **Cold-Start Load + SHA-256 Time** (median, `5` fresh subprocesses) | `0.020 ms` (`0` DLL load) | **`78.1 ms`** (`64.5 ms` SHA-256 + `11.2 ms` `LoadLibrary` & ABI probe) | One-time ~`0.08 s` startup cost (imperceptible vs. MediaPipe boot) |
+| **Process RAM Delta — Working Set RSS (Init / After 500 Active Frames)** | `0.00 MiB` / `0.00 MiB` | `+0.27 MiB` / **`+21.91 MiB`** *(demand-paged read-only DLL image)* | Private heap delta is only **`+0.23 MiB`** |
+| **Release Bundle Size — Uncompressed (E3 Runtime Files)** | `15.26 MiB` (`15,999,479` B) | `57.39 MiB` (`+42.13 MiB` incremental: `44,178,174` B) | `blink_adaptive_et.dll` + `spec.json` |
+| **Release Bundle Size — Zipped (`ZIP_DEFLATED`, level 6)** | `5.45 MiB` (`5,709,894` B) | `10.43 MiB` (**`+4.98 MiB`** incremental: `5,226,306` B) | `blink_adaptive_et.dll` compresses at **`11.83%`** (`8.45×` ratio!) |
+| **PE Runtime Dependencies** | `KERNEL32.dll` only | **`KERNEL32.dll` only** (`/MT` static CRT) | Zero extra MSVC redistributables |
+| **Fail-Closed Check 1: Missing Blendshapes (`484`-row EAR-only)** | **PASS** (`hybrid_ear_only`, state `1`, finite) | **PASS** (`adaptive_fallback_hybrid_ear_only`, state `1`, exact match) | Seamless identical EAR-only fallback |
+| **Fail-Closed Check 2: NaN / `+Inf` / `-Inf` Inputs (5 stress cases + raw DLL)** | **PASS** (`5/5` Neutral `0`, finite) | **PASS** (`5/5` Neutral `0`, finite; DLL returns `[1, 0, 0, 0]`) | Zero NaN propagation or false closure |
+| **Fail-Closed Check 3: `>250 ms` Gap (`500 ms` stall mid-wink, real frame #1067)** | **PASS** (pre `(2,2)` -> post `(0,0,None)`) | **PASS** (pre `(2,2)` -> post `(0,0,None)`) | Zero sticky clicks after camera stall |
+| **Fail-Closed Check 4: Missing / SHA-256-Corrupted DLL** | N/A (rule-based in code) | **PASS** (`RuntimeWarning`, `ml_active=False`, falls back to `adaptive_fallback_hybrid_bs_ear`) | Zero crash on missing/tampered file |
+| **5-Subject 16-Session LOSO: Overall Frame Accuracy / Balanced Acc** | `86.92%` / `74.00%` | **`93.16%`** / **`84.98%`** | **`+6.24 pp`** / **`+10.98 pp`** |
+| **5-Subject 16-Session LOSO: Frame Macro-F1** | `0.6985` | **`0.8301`** | **`+0.1316`** |
+| **Combined Wink Success (+Prep / Strict) (`n=317`)** | `73.5%` / `61.5%` | **`91.8%`** / **`75.4%`** | **`+18.3 pp`** / **`+13.9 pp`** |
+| **Sustained Closure Success (+Prep / Strict) (`n=128`)** | `78.1%` / `77.3%` | **`80.5%`** / **`79.7%`** | **`+2.4 pp`** |
+| **Overall Intentional Action Success (+Prep / Strict) (`n=445`)** | `74.8%` / `66.1%` | **`88.5%`** / **`76.6%`** | **`+13.7 pp`** / **`+10.5 pp`** |
+| **Clear Glasses (`n=4` sess): Macro-F1 / Wink+Prep / Closure / Frame Acc** | `0.6243` / `57.5%` / `84.4%` / `87.0%` | **`0.8671` / `96.2%` / `93.8%` / `94.8%`** | **`+0.2428` F1**, **`+38.7 pp` glasses wink success** |
+| **Clean Cameras (`n=14` sess, excl. legacy blurry `omar s1/s2`)** | `0.7288` / `81.2%` / `88.4%` / `87.4%` | **`0.8549` / `95.7%` / `91.1%` / `93.9%`** | **`+0.1261` F1**, **`+14.5 pp` wink success** |
+| **True False Clicks/min (`cnt`) / True False Pauses/min (`cnt`)** | `1.166/m` (`64`) / `0.970/m` (`55`) | **`0.729/m` (`40`)** / **`0.793/m` (`45`)** | **`-37.5%`** FC / **`-18.2%`** FP (`39/45` FP from old keyboard-DG cues) |
+| **Hard-Negative False Actions (`DG + SQ + HT + NB`)** | `83` (`32` clicks + `51` pauses) | **`50`** (`6` clicks + `44` pauses; `0` DG clicks, `0` NB) | **`-39.8%`** total (`-81.3%` hard-neg clicks) |
+| **Per-Frame State Chatter (`/100f`)** | `1.82` *(bench: `3.43` ahmed / `1.07` karim glasses)* | **`0.43`** *(bench: `0.73` ahmed / `0.47` karim glasses)* | **`4.2×` quieter** (smoother `StateDebouncer` UX) |
+
+*(Verification baseline: `pytest ai_pipeline/gaze_intent/tests -q` = **`157/157 PASS`**, `train_blink_model.py --self-test` = **`[SELF-TEST PASS]`**, genuine `%APPDATA%`/`%LOCALAPPDATA%\HandEyeTracker` parity = **`16/16 EXACT_MATCH=True`**.)*
+
+#### B. Pros & Cons Comparison (Option A vs. Option B vs. Legacy Mode 3)
+
+| Approach | Pros | Cons |
+|---|---|---|
+| **Option A: `HybridBlinkDetector v2` (`--blink-mode hybrid`, current C++ default)** | - **Zero C++ changes required** — already wired, parity-tested, and frozen in R1 `core_engine.exe` (`b12e9184`).<br>- Fastest compute (`0.018 ms/frame`), `0 ms` startup load, `0 MiB` extra RAM, smallest bundle (`5.45 MiB` zipped / `15.26 MiB` raw E3 assets).<br>- Strong on bare-eye clean cameras (`0.885` F1 Ahmed, `0.941` F1 Karim `s3_normal`).<br>- Transparent rule-based physics (easy to explain in defense & instant fallback). | - **Weak under clear glasses** (`57.5%` wink success, `0.6243` Macro-F1; missed `100%` of Karim `s4_glasses` Right Winks).<br>- Sensitive to resting eye asymmetry & posture relaxation (Bassel, Haitham).<br>- **`4.2×` higher state chatter** (`1.82/100f`), **`37.5%` more true false clicks** (`64` vs `40`), and **`83` hard-negative false actions** (`32` clicks + `51` pauses). |
+| **Option B: `Adaptive 51f ET C DLL` (`--blink-mode adaptive_ml`, `blink_adaptive_et.dll`)** | - **Dramatically stronger accuracy across all 5 subjects & conditions:** `93.16%` frame accuracy, `0.8301` Macro-F1, `88.5%` intentional trigger success (`95.7%` clean-cam winks).<br>- **Fixes clear-glasses usability:** `0.8671` Macro-F1 (`+0.243`), `96.2%` wink success (`+38.7 pp`), Karim `s4_glasses` `0.593 -> 0.958` with `0` FC/FP.<br>- **Sub-ms real-time latency:** `0.259 ms` mean Python (`< 0.8%` of 30 FPS; `~0.10–0.16 ms` in C++), **`4.2×` less chatter**, `KERNEL32.dll` only, only **`+4.98 MiB` zipped**.<br>- Causal open-eye baseline handles posture drift & resting asymmetry; 4/4 fail-closed fallback checks pass. | - **Requires ~0.5–1 day C++ PR** (`~200` LOC across `tl_model.hpp`, `gaze_math.hpp`, `main.cpp`, plus C++↔Python `< 1e-12` parity CTest) to run inside native `core_engine.exe` (currently wired in Python only).<br>- Adds `+42.13 MiB` uncompressed disk footprint (`+4.98 MiB` zipped), `+21.9 MiB` active working-set RSS, and `~78 ms` one-time startup load.<br>- Still faces physical occlusion limits on extreme lens glare (`omar s8/s9`, safe fail-neutral) and old blurry low-SNR webcams (`omar s1/s2`). |
+| **Mode 3: Legacy Forest (`--blink-mode legacy`, `gesture_model.dll`)** | - Tiny (`234 KB`), already compiled & wired in C++, protected by P0 NaN/Inf fail-closed guards. | - EAR-only 6-feature v1 model (`60.9%` closure recall, `2.57/100f` chatter); keep **strictly as emergency regression fallback**, never default. |
+
+#### C. Full-Project & Final `.exe` Impact Assessment + Independent Engineering Recommendation
+
+1. **Runtime & UX Impact Inside `core_engine.exe`:**
+   - Inside `core_engine.exe`, per-frame wall time is dominated by the Python/MediaPipe Face+Hand Landmarker bridge (`~12–22 ms/frame`). Option B's blink inference (`0.259 ms` mean in Python; `~0.10–0.16 ms` in C++17) adds **`~1%–2%` of pipeline compute** and **`< 0.8%` of a 30 FPS frame budget** (`< 1.6%` at 60 FPS).
+   - Both options feed Engineer 5's identical `osi::StateDebouncer` (`core_engine/os_integration/src/gesture_interpreter.cpp:15–23`: `0.25 s` wink onset, `1.00 s` closure onset, `0.05 s` glitch tolerance, `0.25 s` max gap). The `0.24 ms` latency delta is **`1,000×` smaller** than the `250 ms` wink debounce window — imperceptible to the user — whereas cutting state chatter **`4.2×`** and raising glasses wink recall by **`+38.7 pp`** directly prevents missed clicks and spurious double-triggers during live hands-free desktop control.
+2. **Engineering Scope, Packaging & Governance Impact:**
+   - **C++ integration scope for Option B is small and self-contained (~`200` LOC, ~`0.5–1` day):** `core::TlModel` (`core_engine/include/tl_model.hpp`) already supports `51` features, `float64` thresholds/leaves, and `get_num_class(int32_t*)` — it needs only a ~10-line `predictProba(...)` method, a ~180-line C++17 STL port of `Adaptive51StreamExtractor` + `MulticlassProbHysteresis` in `core_engine/include/gaze_math.hpp`, CLI flag wiring in `main.cpp:980–986`, and a C++↔Python parity CTest (`< 1e-12`).
+   - **Governance & safety locks remain 100% preserved:** The frozen R1 commit (`b12e9184`) stays intact on its historical commit/tag; Engineer 4's locked 1-Euro DSP parameters Hand `(1.2, 4.0, 1.0)` / Gaze `(0.8, 6.0, 1.5)` and Milestone 22 closure (`E4_FB01_R3B` closed pre-SWAP exit 64, `F-1` verified, Milestones 18–21 deferred) are untouched; `Final Engineer 5 Item 3` remains under Engineer 5's gate.
+   - **Release bundle impact is very manageable:** `+4.98 MiB` in the zipped release distribution (`+42.13 MiB` extracted), `~78 ms` startup, `+21.9 MiB` shared DLL RSS, and `KERNEL32.dll`-only dependencies.
+3. **Independent Engineering Verdict:**
+   - **Recommended Best Overall Approach for the Final `.exe`: Option B (`blink_adaptive_et.dll` wired behind `--blink-mode adaptive_ml`, promoted to default ONLY after Haitham passes the C++ parity CTest + his own live webcam check, while keeping `--blink-mode hybrid` as instant fallback/revert)** — **IF** Haitham has **~0.5–1 day** before packaging freeze to land the clean ~200-LOC C++ PR. Latency, safety, and zipped bundle size (`+4.98 MiB`) all pass with wide margin, while real-world accuracy (`+13.7 pp` trigger success, `+38.7 pp` clear-glasses wink recall, `4.2×` lower chatter) makes the final `.exe` meaningfully more reliable for real users and defense examiners (especially anyone wearing glasses).
+   - **Recommended Zero-Risk Fallback: Option A (`HybridBlinkDetector v2` in existing `core_engine.exe` as default, optionally bundling `blink_adaptive_et.dll` + `spec.json` for Python tools)** — **IF** the `.exe` packaging freeze is immediate, Haitham wants zero C++ surface change ahead of `Final Engineer 5 Item 3`, or Haitham's own live webcam A/B test shows any regression on his hardware/lighting.
+
+#### D. Exact C++ Integration Blueprints (Option A vs. Option B)
+
+##### Option A — Immediate / Zero-Risk Final `.exe` (Zero C++ Changes Required)
 Uses the already-verified, already-merged R1 C++ `core_engine.exe` (`b12e9184`) without modifying any C++ line:
 1. Keep C++ `core_engine.exe` running `--blink-mode hybrid` (`HybridBlinkDetector v2`) as default.
 2. Bundle these 5 required E3 runtime files alongside `core_engine.exe`:
@@ -196,21 +257,44 @@ Uses the already-verified, already-merged R1 C++ `core_engine.exe` (`b12e9184`) 
    - `ai_pipeline/gaze_intent/models/gaze_pitch.dll`
    - `ai_pipeline/gaze_intent/models/gesture_model.dll`
    - `ai_pipeline/gaze_intent/hybrid_blink_spec.json`
-3. Optionally include `ai_pipeline/gaze_intent/models/blink_adaptive_et.dll` + `blink_adaptive_et_spec.json` in `<bundle>/ai_pipeline/gaze_intent/models/` so Python tools (`run_gaze.py --blink-mode adaptive_ml`) work out-of-the-box from the same packaged tree.
+3. Optionally include `ai_pipeline/gaze_intent/models/blink_adaptive_et.dll` + `blink_adaptive_et_spec.json` in `<bundle>/ai_pipeline/gaze_intent/models/` (`+4.98 MiB` zipped) so Python tools (`run_gaze.py --blink-mode adaptive_ml`) work out-of-the-box from the same packaged tree.
 
-#### Option B — Optional C++ Integration of `blink_adaptive_et.dll` Behind `--blink-mode adaptive_ml`
-If the team decides (in a future post-graduation follow-up PR approved by E1 & E5) to wire `blink_adaptive_et.dll` directly into C++ `core_engine.exe` behind `--blink-mode adaptive_ml` (still keeping `hybrid` as default):
+##### Option B — Native C++ Integration of `blink_adaptive_et.dll` Behind `--blink-mode adaptive_ml`
+To wire `blink_adaptive_et.dll` directly into C++ `core_engine.exe` (keeping `--blink-mode hybrid` intact as instant fallback/revert):
 1. **`core_engine/include/tl_model.hpp` (ABI ALREADY 100% COMPATIBLE!):**
    - `core::TlModel` ALREADY supports `expected_features = 51`, `classifier = true`, `thr64_ = true` (`float64`), `leaf64_ = true` (`float64`), and `get_num_class(int32_t*)`!
-   - Add one 10-line method `bool predictProba(const float* f, double* out_probs, int max_classes)` to `core::TlModel` (exposing `value(0..n_class_-1)` after `run(f)` with the same `!std::isfinite` guard returning `[1, 0, 0, 0]`).
-   - Load `blink_adaptive_et.dll` only when `--blink-mode adaptive_ml` is requested (optional load: on failure or SHA-256 mismatch against `blink_adaptive_et_spec.json`, log a warning and fall back to `BlinkMode::Hybrid`).
+   - Add one ~10-line method `bool predictProba(const float* f, double* out_probs, int max_classes)` to `core::TlModel` (exposing `value(0..n_class_-1)` after `run(f)` with the same `!std::isfinite` guard returning `[1, 0, 0, 0]`).
+   - Load `blink_adaptive_et.dll` lazily/optionally: on load failure or SHA-256 mismatch against `blink_adaptive_et_spec.json`, log a warning and fall back automatically to `BlinkMode::Hybrid`.
 2. **`core_engine/include/gaze_math.hpp`:**
    - Extend `enum class BlinkMode { Hybrid = 0, LegacyForest = 1, AdaptiveMl = 2 };`.
    - Port `Adaptive51StreamExtractor` + `MulticlassProbHysteresis` line-for-line (~180 lines of pure C++17 STL: `std::deque`, `std::nth_element` for startup median, `std::exp` for EMA) directly mirroring `ai_pipeline/gaze_intent/blink_adaptive_features.py`.
    - On `484`-row frames (missing blendshapes), fall back automatically to `stepHybridBlink(...)` (`detector_mode = "adaptive_fallback_ear_only"`).
-   - Add a C++ unit test in `core_engine/tests/` verifying C++ vs Python `Adaptive51StreamExtractor` + `blink_adaptive_et.dll` parity `< 1e-12` (matching existing `gaze_hand_parity`).
+   - Add a C++ unit test in `core_engine/tests/` verifying C++ vs. Python `Adaptive51StreamExtractor` + `blink_adaptive_et.dll` parity `< 1e-12` (matching existing `gaze_hand_parity`).
 3. **`core_engine/src/main.cpp` & `CMakeLists.txt`:**
-   - Accept `--blink-mode adaptive_ml` in `main.cpp:980–986` (`hybrid` remains default), load optional `blink_adaptive_et.dll` from `--gaze-models` dir (`main.cpp:240`), and verify `blink_adaptive_et.dll` presence in `CMakeLists.txt:130` (warning only, non-fatal so fallback remains intact).
+   - Accept `--blink-mode adaptive_ml` in `main.cpp:980–986` (`hybrid` remains instant one-flag revert), load optional `blink_adaptive_et.dll` from `--gaze-models` dir (`main.cpp:240`), and verify `blink_adaptive_et.dll` presence in `CMakeLists.txt:130` (warning only, non-fatal so fallback remains intact).
+
+### 3.7 Exact Offline & Live A/B Test Commands for Haitham
+
+Run these commands from the repo root (with `first-full-working-demo` checked out) to independently verify both approaches before deciding between Option A and Option B:
+
+```powershell
+# 1. Offline verification (syntax, full 157-test E3 suite incl. DLL parity & fallback, synthetic LOSO self-test)
+.\.venv\Scripts\python.exe -m compileall -q ai_pipeline\gaze_intent
+.\.venv\Scripts\python.exe -m pytest ai_pipeline\gaze_intent\tests -v
+.\.venv\Scripts\python.exe ai_pipeline\gaze_intent\train_blink_model.py --self-test
+
+# 2. Optional: inspect the executed 5-subject 16-session LOSO report notebook (all 11 figures & Tables 1-4)
+.\.venv\Scripts\python.exe -m jupyter notebook ai_pipeline\gaze_intent\blink_loso_report.ipynb
+
+# 3. Live webcam A/B Test — Approach A (Production HybridBlinkDetector v2)
+#    Test: 10 left winks, 10 right winks, 5 sustained closures (~1.5s), downward gaze, smile/squint, natural blinks
+.\.venv\Scripts\python.exe ai_pipeline\gaze_intent\run_gaze.py --skip-calib --blink-mode hybrid --blink-diag-log "$env:TEMP\haitham_ab_hybrid.csv"
+
+# 4. Live webcam A/B Test — Approach B (Adaptive 51f ET C DLL / blink_adaptive_et.dll)
+#    Repeat the exact same actions back-to-back (try with & without glasses if applicable)
+.\.venv\Scripts\python.exe ai_pipeline\gaze_intent\run_gaze.py --skip-calib --blink-mode adaptive_ml --blink-diag-log "$env:TEMP\haitham_ab_adaptive.csv"
+```
+*(Tip: Press `q` to quit `run_gaze.py`, or `r` to recalibrate eye baseline. Look at the HUD's live blink state + `detector_mode` badge — `hybrid_bs_ear` vs. `adaptive_ml_dll` — and compare missed winks, chatter, and false triggers on downward gaze / smiles.)*
 
 ---
 

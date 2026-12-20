@@ -1,4 +1,5 @@
 import argparse
+import sys
 import cv2
 import time
 import math
@@ -31,6 +32,34 @@ def get_face_area(landmarks, frame_w, frame_h) -> float:
     x_coords = [float(lm.x * frame_w) for lm in landmarks]
     y_coords = [float(lm.y * frame_h) for lm in landmarks]
     return (max(x_coords) - min(x_coords)) * (max(y_coords) - min(y_coords))
+
+
+def recalibrate_eye_baseline(tracker) -> None:
+    """Reset the active eye baseline detector cleanly across hybrid, adaptive_ml, and legacy modes."""
+    ear_state = getattr(tracker, "ear_state", None)
+    if ear_state is None:
+        return
+    recalib_fn = getattr(ear_state, "recalibrate", None)
+    if callable(recalib_fn):
+        recalib_fn()
+        return
+    ear_state.is_calibrated = False
+    if hasattr(ear_state, "baseline_left_ear"):
+        ear_state.baseline_left_ear = 1.0
+    if hasattr(ear_state, "baseline_right_ear"):
+        ear_state.baseline_right_ear = 1.0
+    reset_fn = getattr(ear_state, "reset_tracking_state", None)
+    if callable(reset_fn):
+        reset_fn()
+
+
+def get_detector_mode_label(tracker, blink_mode: str) -> str:
+    """Return the active runtime detector_mode label for HUD display."""
+    ear_state = getattr(tracker, "ear_state", None)
+    fallback = "legacy_rf" if blink_mode == "legacy" else str(blink_mode)
+    if ear_state is None:
+        return fallback
+    return str(getattr(ear_state, "last_detector_mode", fallback) or fallback)
 
 
 def parse_args():
@@ -87,6 +116,10 @@ def main():
         else:
             print(f"[BLINK-MODE] WARNING: adaptive_ml fell back to HybridBlinkDetector v2 ({tracker.adaptive_blink.fallback_reason})")
     cap = cv2.VideoCapture(args.camera)
+    if not cap.isOpened():
+        print(f"[ERROR] Could not open camera index {args.camera}.")
+        tracker.shutdown()
+        sys.exit(1)
 
     if args.diag_log:
         print(f"[DIAG-LOG] Recording per-frame gaze telemetry to: {args.diag_log}")
@@ -94,13 +127,14 @@ def main():
         print("Skipping 9-Point UI Calibration (--skip-calib). Look straight ahead for 30-frame EAR baseline...")
     else:
         print("Starting 9-Point Calibration... Follow the dots.")
-    start_time = time.time()
+    start_time = time.perf_counter()
+    last_timestamp_ms = -1
 
     # 9-point calibration setup
     calib_active = not args.skip_calib
     calib_step = 0
     calib_duration = 3.0  # seconds per dot
-    step_timer = time.time()
+    step_timer = time.perf_counter()
     post_baseline_start = None
 
     # Data collection containers
@@ -133,14 +167,18 @@ def main():
         frame = cv2.flip(frame, 1)
         raw_h, raw_w, _ = frame.shape
         rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        timestamp_ms = int((time.time() - start_time) * 1000)
+        elapsed_s = time.perf_counter() - start_time
+        timestamp_ms = max(last_timestamp_ms + 1, int(elapsed_s * 1000))
+        last_timestamp_ms = timestamp_ms
 
         # 1. RUN TRACKER ON RAW FRAME (Outputs raw Absolute Gaze; NaN angles when invalid)
-        raw_yaw, raw_pitch, head_yaw, head_pitch, state, landmarks = tracker.process_frame(rgb_frame, timestamp_ms)
+        raw_yaw, raw_pitch, head_yaw, head_pitch, state, landmarks = tracker.process_frame(
+            rgb_frame, timestamp_ms, capture_s=elapsed_s
+        )
         state_text, state_color = STATE_LABELS.get(state, (f"STATE: {state}", (0, 255, 0)))
 
         if state >= 0 and post_baseline_start is None:
-            post_baseline_start = time.time()
+            post_baseline_start = time.perf_counter()
 
         # Apply EMA smoothing locally for the visualizer only when gaze is valid.
         # NaN must never reach the EMA: a single NaN would poison the smoothed value permanently.
@@ -173,14 +211,14 @@ def main():
                 smooth_cy = (smooth_cy * (1.0 - smooth_factor)) + (target_cy * smooth_factor)
                 smooth_size = (smooth_size * (1.0 - smooth_factor)) + (target_size * smooth_factor)
 
-            crop_w = int(smooth_size)
+            crop_w = max(1, int(smooth_size))
             crop_x1 = int(smooth_cx - (crop_w / 2.0))
             crop_y1 = int(smooth_cy - (crop_w / 2.0))
         else:
             smooth_cx, smooth_cy, smooth_size = None, None, None
             cursor_smooth_x, cursor_smooth_y = None, None
             last_cursor_x, last_cursor_y = None, None
-            crop_x1, crop_y1, crop_w = 0, 0, raw_w
+            crop_x1, crop_y1, crop_w = 0, 0, max(1, raw_w)
 
         # 3. EXTRACT AND PAD SQUARE CROP
         safe_x1, safe_y1 = max(0, crop_x1), max(0, crop_y1)
@@ -219,17 +257,17 @@ def main():
                 cv2.circle(cropped_frame, (cx, cy), 3, (0, 0, 255), -1)
 
         overlay = cropped_frame.copy()
-        cv2.rectangle(overlay, (0, 0), (CROP_SIZE, 85), (20, 20, 20), -1)
+        cv2.rectangle(overlay, (0, 0), (CROP_SIZE, 102), (20, 20, 20), -1)
         cv2.addWeighted(overlay, 0.6, cropped_frame, 0.4, 0, cropped_frame)
 
         if state == -1:
             draw_hud_text(cropped_frame, "STATUS: INITIALIZING EYE SENSORS...", (20, 50), 0.85, (0, 165, 255), 2)
-            step_timer = time.time()
+            step_timer = time.perf_counter()
         elif calib_active:
-            elapsed = time.time() - step_timer
+            elapsed = time.perf_counter() - step_timer
             remain = max(0.0, calib_duration - elapsed)
             tx, ty = int(calib_grid[calib_step][0]), int(calib_grid[calib_step][1])
-            pulse = int(5.0 * math.sin(time.time() * 8.0))
+            pulse = int(5.0 * math.sin(time.perf_counter() * 8.0))
 
             cv2.circle(cropped_frame, (tx, ty), 22 + pulse, (0, 255, 255), 2, cv2.LINE_AA)
             cv2.circle(cropped_frame, (tx, ty), 12, (0, 0, 255), -1, cv2.LINE_AA)
@@ -245,7 +283,7 @@ def main():
                 if not current_dot_samples:
                     # No valid gaze while this dot was shown (face lost / re-calibrating):
                     # retry the same dot rather than fabricating a 0.0 deg sample for the fit.
-                    step_timer = time.time()
+                    step_timer = time.perf_counter()
                 else:
                     med_yaw = float(np.median([s[0] for s in current_dot_samples]))
                     med_pitch = float(np.median([s[1] for s in current_dot_samples]))
@@ -253,7 +291,7 @@ def main():
                     target_screen_pts.append([tx, ty])
                     current_dot_samples = []
                     calib_step += 1
-                    step_timer = time.time()
+                    step_timer = time.perf_counter()
 
                 if calib_step >= len(calib_grid):
                     baseline_face_area = float(np.median(baseline_areas))
@@ -310,11 +348,21 @@ def main():
 
             draw_hud_text(cropped_frame, f"STATE: {state_text}", (20, 70), 0.85, state_color, 2)
 
+        det_mode = get_detector_mode_label(tracker, args.blink_mode)
+        draw_hud_text(cropped_frame, f"MODE: {det_mode}  |  [r: recalib | q: quit]", (20, 94), 0.50, (200, 220, 255), 1)
+
         cv2.imshow('Gaze Intent Test', cropped_frame)
-        if cv2.waitKey(1) & 0xFF == ord('q'):
+        key = cv2.waitKey(1) & 0xFF
+        if key == ord('q'):
             break
+        if key == ord('r'):
+            recalibrate_eye_baseline(tracker)
+            smooth_yaw = smooth_pitch = None
+            cursor_smooth_x = cursor_smooth_y = None
+            last_cursor_x = last_cursor_y = None
+            print("[CALIB] Eye baseline recalibration triggered ('r').")
         if args.duration > 0.0 and post_baseline_start is not None:
-            if (time.time() - post_baseline_start) >= args.duration:
+            if (time.perf_counter() - post_baseline_start) >= args.duration:
                 print(f"[DIAG-LOG] Reached requested duration ({args.duration:.1f}s post-baseline). Stopping...")
                 break
 

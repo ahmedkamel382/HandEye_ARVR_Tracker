@@ -21,6 +21,9 @@ before redistributing or using the dataset or derived artifacts commercially.**
   `threshold_summary.json` — offline parity and metrics for S5.
 - `evidence/` — raw reproducibility JSONs: `size_sweep_results.json`,
   `c10_report.json`, `comparison_report.json`, `training_summary.json`.
+- `evidence/live/` — sanitized recorded-run evidence (C10 and S5 analyses, DLL
+  compare logs, combined-run summary); see `evidence/live/README.md` for what
+  each file is and its limits (one user, one webcam).
 - `SHA256SUMS.txt` — SHA-256 of **binary artifacts only** (3 committed binaries
   plus a separate labelled section for the 2 release-only DLLs). Text files are
   intentionally excluded so CRLF conversion on Windows clones cannot break checks.

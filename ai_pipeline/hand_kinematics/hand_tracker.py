@@ -4,6 +4,7 @@ from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
 import numpy as np
 import os
+import sys
 import time
 from collections import deque, Counter
 from typing import Optional, Tuple
@@ -178,7 +179,9 @@ class HandTracker:
     FALLBACK_CURL_RATIO = 1.30
 
     def __init__(self, enable_lowlight: bool = True, enable_roi_recovery: bool = True,
-                 predict_cursor: bool = False):
+                 predict_cursor: bool = False, use_hand7: bool = False,
+                 hand7_dll: Optional[str] = None):
+        self.use_hand7 = bool(use_hand7)
         self.enable_lowlight = enable_lowlight
         self.enable_roi_recovery = enable_roi_recovery
         self.predict_cursor = predict_cursor
@@ -217,9 +220,28 @@ class HandTracker:
         self.enhancer = LowLightEnhancer() if self.enable_lowlight else None
 
         self.rf = load_gesture_model(os.path.join(assets_dir, 'hand_gesture_rf.pkl'))
-        if self.rf is None:
+        if self.rf is None and not self.use_hand7:
             print("[WARNING] hand_gesture_rf.pkl not found -> using rough geometric fallback. "
                   "Run hand_data_collector.py then model_trainer.py.")
+
+        # Optional 7-class DLL backend. When disabled, the 3-class path above is
+        # untouched so existing callers and tests keep the same behaviour.
+        self.hand7_lib = None
+        self.hand7_mapping = None
+        self.hand7_debounce = None
+        if self.use_hand7:
+            import ctypes
+            hand7_dir = os.path.join(self.script_dir, 'hand7')
+            if hand7_dir not in sys.path:
+                sys.path.insert(0, hand7_dir)
+            from hand7_mapping import Debounce, classify as hand7_classify
+            dll_path = hand7_dll or os.path.join(
+                assets_dir, 'hand7', 'hand_gesture_7class_s5.dll')
+            lib = ctypes.WinDLL(os.path.abspath(dll_path))
+            lib.predict.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+            self.hand7_lib = lib
+            self.hand7_mapping = hand7_classify
+            self.hand7_debounce = Debounce()
 
         self._votes = deque(maxlen=self.SMOOTHING_FRAMES)
         self.last_confidence = 0.0   # debug only, not part of the C++ bridge payload
@@ -246,6 +268,14 @@ class HandTracker:
         return self._missed_frames
 
     def _classify(self, feats: np.ndarray) -> Tuple[int, float]:
+        if getattr(self, 'use_hand7', False) and getattr(self, 'hand7_lib', None) is not None:
+            import ctypes
+            entry = (ctypes.c_double * 24)(*[float(v) for v in feats])
+            out = (ctypes.c_double * 7)()
+            self.hand7_lib.predict(ctypes.cast(entry, ctypes.c_void_p), 0,
+                                   ctypes.cast(out, ctypes.c_void_p))
+            state, confidence, _ = self.hand7_mapping(list(out), self.hand7_debounce)
+            return state, confidence
         if self.rf is not None:
             proba = self.rf.predict_proba(feats.reshape(1, -1))[0]
             k = int(np.argmax(proba))

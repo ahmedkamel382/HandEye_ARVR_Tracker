@@ -1,14 +1,17 @@
 """Pure-Python host-side mapping for the 7-class hand gesture model.
 
-No external dependencies. The DLL returns only probabilities; this module holds
-the policy that turns them into the legacy gesture states used by the engine:
+No external dependencies. The DLL returns only raw 7-class probabilities; this
+module holds the policy that turns them into the legacy gesture states used by
+the engine:
 
     class 0 = no_gesture, 1 = palm, 2 = fist, 3 = dislike,
     4 = like, 5 = peace, 6 = one
 
-Class 1 (palm) is intentionally merged into no_gesture before the threshold.
-Classes 3-6 are recognised but intentionally not mapped to any action yet.
-Only class 2 (fist) is mapped to the legacy Fist state (state 2).
+All 7 classes stay recognized. No class is merged or dropped. The rejection
+threshold and debounce run on the host; only class 2 (fist) maps to the legacy
+Fist OS state (2). Every other class, including palm (1), maps to legacy
+Neutral (0), because the old Pinch click/drag behavior does not exist in the
+7-class path (it remains in the old 3-class path behind the switch).
 """
 from __future__ import annotations
 
@@ -49,39 +52,35 @@ class Debounce:
         self.stable = NO_GESTURE
 
 
-def merge_palm(probabilities: List[float]) -> List[float]:
-    """Fold class 1 (palm) into class 0. Returns a new list of 7 floats."""
-    if len(probabilities) != 7:
-        raise ValueError("expected 7 probabilities")
-    merged = [float(v) for v in probabilities]
-    merged[0] = merged[0] + merged[1]
-    merged[1] = 0.0
-    return merged
-
-
 def class_from_probabilities(probabilities: List[float],
                              threshold: float = DEFAULT_THRESHOLD) -> int:
-    """Return 0 when rejected/no_gesture/palm/unused, else the class id 2..6."""
-    merged = merge_palm(probabilities)
-    best = max(range(7), key=lambda i: merged[i])   # first maximum, like numpy.argmax
-    if merged[best] < threshold or best in (0, 1):
-        return 0
-    return best
+    """Return the raw recognized class id 0..6 (0 when rejected below threshold)."""
+    if len(probabilities) != 7:
+        raise ValueError("expected 7 probabilities")
+    probs = [float(v) for v in probabilities]
+    best = max(range(7), key=lambda i: probs[i])   # first maximum, like numpy.argmax
+    return 0 if probs[best] < threshold else best
 
 
 def map_to_legacy_state(class_id: int) -> int:
-    """Map a 7-class id to the legacy {Neutral=0, Pinch=1, Fist=2} state space."""
+    """Map a recognized 7-class id to the legacy {Neutral=0, Pinch=1, Fist=2} state.
+
+    Only fist (2) maps to an OS trigger; all other classes — including palm (1) —
+    map to Neutral. No class is merged into no_gesture.
+    """
     return FIST if class_id == 2 else NO_GESTURE
 
 
 def classify(probabilities: List[float],
              debounce: Optional[Debounce] = None,
              threshold: float = DEFAULT_THRESHOLD) -> Tuple[int, float, int]:
-    """Return (legacy_state, confidence, raw_class_id)."""
-    merged = merge_palm(probabilities)
-    raw = class_from_probabilities(probabilities, threshold)
+    """Return (legacy_state, confidence, recognized_class_id)."""
+    if len(probabilities) != 7:
+        raise ValueError("expected 7 probabilities")
+    probs = [float(v) for v in probabilities]
+    raw = class_from_probabilities(probs, threshold)
     state = map_to_legacy_state(raw)
     if debounce is not None:
         state = debounce.update(state)
-    confidence = max(merged) if merged else 0.0
+    confidence = max(probs)
     return state, confidence, raw

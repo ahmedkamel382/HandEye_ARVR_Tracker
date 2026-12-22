@@ -55,6 +55,7 @@
 #include "frame_pool.hpp"
 #include "gaze_math.hpp"
 #include "hand_math.hpp"
+#include "hand7_dll_model.hpp"
 #include "os_bridge.hpp"
 #include "timing_witness.hpp"
 #include "tracking_types.hpp"
@@ -147,6 +148,8 @@ struct Config {
     std::string selftest_hand;              // same, hand forest
     std::string hand_forest = "auto";       // auto | treelite | sklearn
     std::string hand_model;                 // explicit hand .pkl (scikit-learn backend); default assets/hand_gesture_rf.pkl
+    bool        hand7 = false;              // --hand7: use the 7-class DLL backend (palm merged, fist only)
+    std::string hand7_dll;                  // optional explicit path to the 7-class DLL
     bool        check = false;              // --check: diagnose the environment, then exit
     std::string os      = "log";            // log (dry run) | win32 (real mouse)
     bool        start_active = false;       // the OS stage starts paused unless --start-active
@@ -248,6 +251,11 @@ GazeModels makeGazeModels(const Config& cfg) {
 // "auto": --hand-model FILE (scikit-learn) > the compiled forest > scikit-learn on assets/hand_gesture_rf.pkl >
 //         the rough geometric fallback (what hand_tracker.py does when the pkl does not exist).
 std::unique_ptr<core::IHandModel> makeHandModel(const Config& cfg) {
+    if (cfg.hand7) {
+        const std::string dll = cfg.hand7_dll.empty()
+            ? cfg.ai_root + "/../assets/hand7/hand_gesture_7class_s5.dll" : cfg.hand7_dll;
+        return std::unique_ptr<core::IHandModel>(new core::Hand7DllModel(dll));
+    }
     const bool explicit_pkl = !cfg.hand_model.empty();
 #ifdef CORE_HAVE_HAND_FOREST
     if (!explicit_pkl && cfg.hand_forest != "sklearn") return std::unique_ptr<core::IHandModel>(new core::TreeliteHandModel());
@@ -675,6 +683,7 @@ void usage() {
 "          --target-zone left|center|right (preview-only positioning overlay)\n"
 "modules:  --no-gaze | --no-hand | --hand-roi N (experimental crop) | --gaze-models DIR (default <ai-root>/gaze_intent/models)\n"
 "          --hand-forest auto|treelite|sklearn | --hand-model FILE.pkl (default assets/hand_gesture_rf.pkl)\n"
+"          --hand7 [--hand7-dll FILE.dll] (opt-in 7-class DLL; palm merged, fist only)\n"
 "          --gaze-diag-log FILE.csv (optional per-frame gaze diagnostic CSV; disabled by default)\n"
 "          --blink-diag-log FILE.csv (optional per-frame blink v2 diagnostic CSV; disabled by default)\n"
 "          --blink-mode hybrid|legacy (default hybrid; legacy uses gesture_model.dll)\n"
@@ -987,6 +996,8 @@ Config parseArgs(int argc, char** argv, bool& ok) {
         else if (a == "--selftest-hand-forest") c.selftest_hand = next();
         else if (a == "--hand-forest")    c.hand_forest = next();
         else if (a == "--hand-model")     c.hand_model = next();
+        else if (a == "--hand7")          c.hand7 = true;
+        else if (a == "--hand7-dll")      { c.hand7 = true; c.hand7_dll = next(); }
         else if (a == "--check")          c.check = true;
         else if (a == "--os")             c.os = next();
         else if (a == "--control")        c.os = "win32";

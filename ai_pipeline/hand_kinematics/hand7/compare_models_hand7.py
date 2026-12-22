@@ -190,6 +190,12 @@ def evaluate(model: Any, frame: pd.DataFrame, tag: str, view: str) -> dict[str, 
 
 
 def main(argv: list[str] | None = None) -> None:
+    global joblib, np, pd, classification_report, confusion_matrix, K
+    import joblib
+    import numpy as np
+    import pandas as pd
+    from sklearn.metrics import classification_report, confusion_matrix
+    import kaggle_train_hand7 as K
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--winner", choices=("A", "B"), default=None,
                         help="Run the one-time test evaluation for this model")

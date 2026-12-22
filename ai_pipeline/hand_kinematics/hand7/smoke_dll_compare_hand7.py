@@ -1,4 +1,4 @@
-"""Non-camera smoke test: random 24-feature vectors through DLL vs pkl."""
+﻿"""Non-camera smoke test: random 24-feature vectors through DLL vs pkl."""
 from __future__ import annotations
 
 import argparse
@@ -29,6 +29,9 @@ import export_hand7_dll as E  # noqa: E402
 
 
 def main() -> None:
+    global joblib, np
+    import joblib
+    import numpy as np
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--dll", type=Path, required=True)
     p.add_argument("--model", type=Path, required=True)
@@ -37,7 +40,7 @@ def main() -> None:
 
     bundle = joblib.load(args.model.resolve())
     model = bundle["model"]
-    lib = E.load_c_api(args.dll.resolve())
+    lib, _nf, _nc = E.load_api(args.dll.resolve())
     n_classes_buf = (c_int32 * 8)()
     lib.get_num_class(n_classes_buf)
     if int(lib.get_num_feature()) != len(FEATURE_NAMES) or int(n_classes_buf[0]) != 7:
@@ -48,7 +51,7 @@ def main() -> None:
     X = rng.normal(size=(args.n, len(FEATURE_NAMES))).astype(np.float64)
     t0 = time.perf_counter()
     pk = np.asarray(model.predict_proba(X), dtype=np.float64)
-    dll = np.stack([E.c_api_predict(lib, row, threshold_type=types[0], leaf_type=types[1])
+    dll = np.stack([E.api_predict(lib, row, 24, 7)
                     for row in X])
     elapsed = time.perf_counter() - t0
 

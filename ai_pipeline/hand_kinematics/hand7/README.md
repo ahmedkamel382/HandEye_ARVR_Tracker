@@ -15,7 +15,16 @@ exact parity). Heavy imports are lazy inside `main()`.
 | `export_hand7_dll.py` | Re-export `model_s5.pkl` with the float32-input-rounding fix and check parity against sklearn and the shipped DLL. |
 | `hand7_mapping.py` | Pure-Python host policy: raw 7-class probabilities, threshold, debounce, legacy-state mapping (no palm merge). |
 | `live_test_hand7.py`, `analyze_live_hand7.py`, `smoke_dll_compare_hand7.py` | Guided webcam preview, offline CSV analysis and non-camera DLL smoke test. |
-| `tests/` | Offline pytest tests (mapping, DLL loader, parity with sklearn guard). |
+| `size_sweep_hand7.py`, `size_sweep_extra_hand7.py` | Model B size sweep (C1–C8, C9–C15) on the fair VAL set; CLI `--csv/--summary/--model-b/--out`. |
+| `summarize_combined_runs.py` | Frame counts and detection rates for recorded combined-prototype CSVs (no ground truth). |
+| `tests/` | Offline pytest tests (mapping, DLL loader, parity with sklearn guard, every script answers `--help`). |
+
+Run the tests from the repository root (they skip when sklearn is missing or is
+not 1.6.1):
+
+```powershell
+python -m pytest ai_pipeline/hand_kinematics/hand7/tests -q
+```
 
 Example re-export and parity check (outputs to a temporary folder):
 

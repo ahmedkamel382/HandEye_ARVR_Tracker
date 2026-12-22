@@ -55,15 +55,35 @@ and `ai_pipeline/hand_kinematics/combined/README.md`.
 
 `0=no_gesture`, `1=palm`, `2=fist`, `3=dislike`, `4=like`, `5=peace`, `6=one`.
 
-- Before applying the threshold, the host merges class 1 (palm) into no_gesture:
-  `p[0] += p[1]; p[1] = 0`.
+- **No class is merged or dropped.** Predictions are the raw 7-class
+  probabilities `p0..p6`: argmax + rejection threshold **0.80** (configurable;
+  0.75 was the S5 VAL-selected value) + debounce **N=5**, all on the host
+  (`hand7_mapping.py` / `hand7_dll_model.hpp`).
 - **Only class 2 (fist) is mapped to an OS trigger** (legacy `Fist`, state 2).
-- **Classes 3, 4, 5, 6 (dislike, like, peace, one) are recognised but intentionally
-  not mapped to any action yet.**
-- Rejection threshold on the host: **0.80** (from the C10 live analysis);
-  **0.75** is the S5 VAL-selected value. The threshold and debounce **N=5**
-  consecutive frames are configurable via `hand7_mapping.py` /
-  `hand7_dll_model.hpp`.
+- Every other class, including **palm (1)** and dislike/like/peace/one (3–6),
+  stays recognized (available for logging/UI via `last_hand7_class` /
+  `Hand7DllModel::lastRawClass()`) but maps to legacy Neutral (0, no OS action
+  yet).
+- The old **Pinch click/drag** behavior is removed in the 7-class path; it
+  remains in the old 3-class path behind the switch.
+
+### `--hand7` vs combined prototype
+
+Both paths use the same raw 7-class probabilities, 24 features, class IDs and
+the six TL2cgen gesture symbols; both return palm as a class (no palm merge).
+
+| | `--hand7` (production opt-in) | Combined prototype (`hand_combined_tracker.dll`) |
+|---|---|---|
+| Embedded forest | S5_f32round (60 trees) | C10_f32round (80 trees) |
+| Threshold | **0.80** host default (configurable) | **0.75** default **inside the DLL** (config field) |
+| Debounce N=5 | host (`hand7_mapping.py` / `hand7_dll_model.hpp`) | inside the combined DLL |
+| Returned label | only fist reaches legacy OS state; all others → Neutral | `gesture_label` = any class 1–6 above threshold, `-1` = NO HAND |
+| Palm | recognized as class 1, mapped to Neutral | recognized as class 1 (`gesture_label` can be 1) |
+
+**Integrators must not assume fist-only behavior from the combined DLL.**
+Aligning the combined DLL's threshold and label policy with `--hand7` is a
+planned follow-up PR (C++ change plus new DLL); this PR does not change combined
+C++ or rebuild/release any DLL.
 
 ## 24-feature contract (unchanged order)
 
@@ -87,7 +107,7 @@ returns 7 float64 probabilities only.
 - Rollback: omit `--hand7` / `use_hand7`; the existing 3-class
   `assets/hand_gesture_rf.pkl` and compiled `hand_forest` path is unchanged,
   including the old Pinch → left-click trigger. The 7-class path does **not**
-  provide a pinch trigger because palm is intentionally merged into no_gesture.
+  provide a pinch trigger because the old Pinch behavior was removed, not palm.
 
 ## Validation status
 
@@ -101,9 +121,11 @@ returns 7 float64 probabilities only.
   no_gesture FGR **2.51%**, target macro-recall **78.75%**.
 - DLL/sklearn parity on 4,300 vectors: max error 4.44e-16, 4300/4300 class
   agreement.
+- Combined prototype: **run live 35 times by the author** (2026-12-18 to
+  2026-12-21, ~12k recorded frames), **no recorded analysis committed**;
+  offline ABI/parity/routing tests only.
 
 ## Follow-up
 
-The combined gesture + index-finger-tracking DLL prototype (handedness-based
-role selection) is intentionally **excluded** from this PR and will be proposed
-separately.
+Aligning the combined prototype's threshold/label policy with `--hand7` (C++
+change plus a new DLL) is planned for a separate PR.

@@ -29,6 +29,15 @@ The embedded forest is **C10_f32round (80 trees, depth 14, `min_samples_leaf=10`
 - Therefore the release asset `hand_combined_tracker.dll` embeds the same C10
   forest as the release asset `hand_gesture_7class_c10.dll` (the f32-rounded
   build equivalent to the original C10 DLL).
+- `model_c10.pkl` (in git at `assets/hand7/model_c10.pkl`) SHA-256:
+  `af63d1966e10ed25f36803f11137782cdb1d6e7f887b7333afc069c96115c1ef`.
+- **Class IDs (same as `--hand7`):** `0=no_gesture`, `1=palm`, `2=fist`,
+  `3=dislike`, `4=like`, `5=peace`, `6=one`. No palm merge: palm stays class 1.
+- **S5 possibility (estimate only, not built):** `S5_f32round` (60 trees,
+  ~34.7 MiB) generated C could be embedded later by pointing
+  `-DHAND_COMBINED_FOREST_DIR` at its generated C with the same one-line
+  `header.h` patch (remove `dllexport`); the CMake option handles 7 classes,
+  24 features and the `/60` tree divisor unchanged.
 
 ## Audit: `hand_features.py` duplication
 
@@ -73,9 +82,28 @@ pointer (`x`, `y`, `camera_x`, `camera_y`, `-1` on LOST), and which hand filled
 each role. Both APIs take a raw, unmirrored BGR8 frame; the DLL flips it
 internally and returns pointer coordinates in that mirrored frame.
 
+## `--hand7` vs combined prototype
+
+Both paths use raw 7-class probabilities, the same 24 features, class IDs and
+six TL2cgen gesture symbols; both return palm as a class (no palm merge).
+
+| | `--hand7` | Combined prototype |
+|---|---|---|
+| Forest | S5_f32round (60 trees) | C10_f32round (80 trees) |
+| Threshold | 0.80 host default (configurable) | 0.75 default **inside the DLL** (config field) |
+| Debounce N=5 | host | inside the combined DLL |
+| Returned label | only fist reaches legacy OS state; others → Neutral | `gesture_label` = any class 1–6 above threshold; `-1` = NO HAND |
+
+**Integrators must not assume fist-only behavior from the combined DLL.**
+Aligning its threshold and label policy with `--hand7` is a planned follow-up PR
+(C++ change plus a new DLL); this PR does not change combined C++ or rebuild any
+DLL.
+
 ## Status
 
 Offline tests pass (ABI/parity, handedness routing, mock-Python create/process,
-NO HAND recovery). No camera validation of the combined DLL; tracking+gesture
-live validation is limited to the separate C10 DLL guided test. This is a
-prototype for a future PR.
+NO HAND recovery). The combined DLL **was run live 35 times by the author**
+(2026-12-18 → 2026-12-21, ~12k recorded frames), with **no recorded analysis
+committed**. C10 was validated live through the standalone DLL with the recorded
+guided test; S5 was tried live manually with no noticeable difference but has no
+recorded/analyzed live run.

@@ -13,7 +13,7 @@ exact parity). Heavy imports are lazy inside `main()`.
 | `compare_models_hand7.py` | Fair A/B comparison on the same held-out users. |
 | `final_c10_hand7.py` | C10 reference training/evaluation (larger fallback, not shipped). |
 | `export_hand7_dll.py` | Re-export `model_s5.pkl` with the float32-input-rounding fix and check parity against sklearn and the shipped DLL. |
-| `hand7_mapping.py` | Pure-Python host policy: palm merge, threshold, debounce, legacy-state mapping. |
+| `hand7_mapping.py` | Pure-Python host policy: raw 7-class probabilities, threshold, debounce, legacy-state mapping (no palm merge). |
 | `live_test_hand7.py`, `analyze_live_hand7.py`, `smoke_dll_compare_hand7.py` | Guided webcam preview, offline CSV analysis and non-camera DLL smoke test. |
 | `tests/` | Offline pytest tests (mapping, DLL loader, parity with sklearn guard). |
 

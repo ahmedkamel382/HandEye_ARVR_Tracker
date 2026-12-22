@@ -1,0 +1,21 @@
+{
+  "model": "S5",
+  "source_model": "Model B (12 non-target HaGRID labels folded into class 0)",
+  "subject_split": "kaggle_train_hand7.subject_split (user-disjoint train/val/test)",
+  "balancing": "unchanged Model B balancing; see kaggle_train_hand7.build_dataset",
+  "features": "24 hand_features.FEATURE_NAMES, world landmarks normalized by 3D palm size",
+  "classes": {"0": "no_gesture", "1": "palm", "2": "fist", "3": "dislike", "4": "like", "5": "peace", "6": "one"},
+  "params": {
+    "n_estimators": 60,
+    "max_depth": 14,
+    "min_samples_leaf": 20,
+    "max_features": "sqrt",
+    "class_weight": null,
+    "random_state": 42,
+    "n_jobs": -1
+  },
+  "val_selected_threshold": 0.75,
+  "host_threshold": {"value": 0.80, "origin": "C10 live analysis", "configurable": true},
+  "host_debounce_frames": 5,
+  "host_policy": "merge palm (1) into no_gesture (0); only fist (2) mapped to legacy Fist; classes 3-6 recognized but unmapped"
+}

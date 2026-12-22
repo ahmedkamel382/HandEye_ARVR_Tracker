@@ -1,5 +1,5 @@
 {
-  "csv": "C:\\Users\\Doctor Laptop\\AppData\\Local\\Temp\\opencode\\hand7\\hand7_features.csv",
+  "csv": "hand7_features.csv (extracted locally; not committed)",
   "split_users": {
     "train": 19045,
     "val": 2381,
@@ -8,7 +8,7 @@
   "eval_includes_folded": true,
   "models": {
     "A": {
-      "path": "C:\\Users\\Doctor Laptop\\AppData\\Local\\Temp\\opencode\\hand7\\kaggle_output\\model_A.pkl",
+      "path": "kaggle_output/model_A.pkl (Kaggle output; not committed)",
       "bytes": 48328315,
       "trees": 200,
       "nodes": 1899690,
@@ -25,7 +25,7 @@
       "python_version": "3.13.18"
     },
     "B": {
-      "path": "C:\\Users\\Doctor Laptop\\AppData\\Local\\Temp\\opencode\\hand7\\kaggle_output\\model_B.pkl",
+      "path": "kaggle_output/model_B.pkl (Kaggle output; not committed)",
       "bytes": 51789516,
       "trees": 200,
       "nodes": 2036684,

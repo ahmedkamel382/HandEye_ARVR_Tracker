@@ -1,8 +1,18 @@
 # Combined hand gesture + index tracking prototype (opt-in, source only)
 
 This folder is a **standalone, opt-in CMake project**. It is **not** part of the
-root CMake build and **not** run by CI. The built DLL is shipped separately as
-`assets/hand7/hand_combined_tracker.dll`.
+root CMake build and **not** run by CI. The built DLL is **not in git**: it is a
+pre-release asset `hand_combined_tracker.dll` at
+`https://github.com/ahmedkamel382/HandEye_ARVR_Tracker/releases/tag/hand7-assets-v1`
+(SHA-256 `5cf6b011d56028109eba65d11e294a90e7ab757f4eecc4293585e3932fc52508`).
+Download and verify:
+
+```powershell
+gh release download hand7-assets-v1 --repo ahmedkamel382/HandEye_ARVR_Tracker --pattern hand_combined_tracker.dll --dir .\assets\hand7
+Get-FileHash .\assets\hand7\hand_combined_tracker.dll -Algorithm SHA256
+```
+
+Tests skip cleanly when the DLL is absent.
 
 ## Audit: which gesture forest is embedded?
 
@@ -16,9 +26,9 @@ The embedded forest is **C10_f32round (80 trees, depth 14, `min_samples_leaf=10`
 - Calling `hand_combined_predict_features` on 4,300 vectors matched
   `model_c10.pkl` with **4300/4300 class agreement** and max abs error
   **5.55e-16**.
-- Therefore the shipped `assets/hand7/hand_combined_tracker.dll` embeds the same
-  C10 forest as `assets/hand7/hand_gesture_7class_c10.dll` (the f32-rounded build
-  equivalent to the original C10 DLL).
+- Therefore the release asset `hand_combined_tracker.dll` embeds the same C10
+  forest as the release asset `hand_gesture_7class_c10.dll` (the f32-rounded
+  build equivalent to the original C10 DLL).
 
 ## Audit: `hand_features.py` duplication
 

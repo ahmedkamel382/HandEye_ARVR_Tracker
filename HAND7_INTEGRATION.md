@@ -18,6 +18,38 @@ redistributing or using the dataset or derived model artifacts.
 - `ai_pipeline/hand_kinematics/hand7/` reproduction scripts, `hand7_mapping.py`,
   `s5_train_config.json`, and `tests/`.
 - `core_engine/include/hand7_dll_model.hpp` — opt-in native DLL adapter.
+- `assets/hand7/model_c10.pkl` and `c10_parity_report.json` — C10 model and parity.
+- `ai_pipeline/hand_kinematics/combined/` — opt-in combined gesture+tracking prototype (source only).
+
+## Optional release assets (not in git)
+
+The two >50 MB DLLs are pre-release assets at
+`https://github.com/ahmedkamel382/HandEye_ARVR_Tracker/releases/tag/hand7-assets-v1`:
+
+- `hand_gesture_7class_c10.dll` — 68,670,976 B, SHA-256
+  `155fd14d81ab2d539f08e021b0f0744228350acd4f24ec3e6bf08d9bf9c833d9`;
+  f32-rounded build equivalent to the original C10 DLL
+  (`39295063dc3e727c8250d87519da1a7303fbf5c0b816621fba9b59ec1abaa542`),
+  4300/4300 class agreement, 0.0 max probability difference.
+- `hand_combined_tracker.dll` — 68,659,200 B, SHA-256
+  `5cf6b011d56028109eba65d11e294a90e7ab757f4eecc4293585e3932fc52508`;
+  combined prototype embedding the same C10_f32round forest.
+
+Download and verify:
+
+```powershell
+gh release download hand7-assets-v1 --repo ahmedkamel382/HandEye_ARVR_Tracker --dir .\assets\hand7
+Get-FileHash .\assets\hand7\hand_gesture_7class_c10.dll -Algorithm SHA256
+Get-FileHash .\assets\hand7\hand_combined_tracker.dll -Algorithm SHA256
+```
+
+**Which code path needs which DLL:** `core_engine.exe --hand7` and
+`HandTracker(use_hand7=True)` use the **committed**
+`assets/hand7/hand_gesture_7class_s5.dll`; `--hand7-dll FILE` can point at the
+optional C10 release DLL. The combined DLL is only for the standalone combined
+prototype. **Neither release DLL is needed by CI or the main build**, and tests
+skip when they are absent. Rebuild instructions are in `assets/hand7/README.md`
+and `ai_pipeline/hand_kinematics/combined/README.md`.
 
 ## Class IDs and host policy
 

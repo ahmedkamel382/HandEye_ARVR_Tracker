@@ -13,28 +13,41 @@ before redistributing or using the dataset or derived artifacts commercially.**
   Imports `KERNEL32.dll` only.
 - `model_s5.pkl` — scikit-learn 1.6.1 RandomForest bundle (60 trees, depth 14,
   `min_samples_leaf=20`, `max_features='sqrt'`, `random_state=42`).
-- `hand_gesture_7class_c10.dll` — Windows x64 standalone TL2cgen DLL (65.5 MiB),
-  **the f32-rounded build equivalent to the original C10 DLL**: 4300/4300 class
-  agreement and 0.0 max probability difference vs the original, with the same
-  float32-input-rounding fix as `hand_gesture_7class_s5.dll`.
-  - Original C10 DLL SHA-256:
-    `39295063dc3e727c8250d87519da1a7303fbf5c0b816621fba9b59ec1abaa542`
-  - Committed f32-rounded C10 DLL SHA-256:
-    `155fd14d81ab2d539f08e021b0f0744228350acd4f24ec3e6bf08d9bf9c833d9`
 - `model_c10.pkl` — scikit-learn 1.6.1 RandomForest bundle for C10 (80 trees,
   depth 14, `min_samples_leaf=10`, `max_features='sqrt'`, `random_state=42`).
-- `c10_parity_report.json` — parity of the committed C10 DLL vs sklearn and the
+- `c10_parity_report.json` — parity of the f32-rounded C10 DLL vs sklearn and the
   original C10 DLL.
 - `parity_report.json`, `val_test_metrics.json`, `threshold_table.md`,
   `threshold_summary.json` — offline parity and metrics for S5.
-- `hand_combined_tracker.dll` — opt-in prototype combining index tracking and
-  gesture recognition (65.5 MiB), embedding the **same C10_f32round forest** as
-  `hand_gesture_7class_c10.dll` (verified 4300/4300 class agreement vs
-  `model_c10.pkl`, max error 5.55e-16). SHA-256:
-  `5cf6b011d56028109eba65d11e294a90e7ab757f4eecc4293585e3932fc52508`.
-  Source: `ai_pipeline/hand_kinematics/combined/`. Requires Python/MediaPipe at
-  runtime; not part of the main CMake build or CI.
-- `SHA256SUMS.txt` — SHA-256 of the artifacts.
+- `SHA256SUMS.txt` — SHA-256 of the files committed in this folder.
+
+## Release assets (NOT in git)
+
+The two >50 MB DLLs are published as **pre-release assets** at
+`https://github.com/ahmedkamel382/HandEye_ARVR_Tracker/releases/tag/hand7-assets-v1`:
+
+| Asset | Size | SHA-256 | Notes |
+|---|---:|---|---|
+| `hand_gesture_7class_c10.dll` | 68,670,976 B | `155fd14d81ab2d539f08e021b0f0744228350acd4f24ec3e6bf08d9bf9c833d9` | f32-rounded build equivalent to the original C10 DLL (original SHA-256 `39295063dc3e727c8250d87519da1a7303fbf5c0b816621fba9b59ec1abaa542`); 4300/4300 class agreement, 0.0 max probability difference vs original |
+| `hand_combined_tracker.dll` | 68,659,200 B | `5cf6b011d56028109eba65d11e294a90e7ab757f4eecc4293585e3932fc52508` | opt-in combined gesture + index-tracking prototype; embeds the **same C10_f32round forest** (4300/4300 vs `model_c10.pkl`, max error 5.55e-16); source in `ai_pipeline/hand_kinematics/combined/` |
+
+Download and verify (PowerShell, from the repo root):
+
+```powershell
+gh release download hand7-assets-v1 --repo ahmedkamel382/HandEye_ARVR_Tracker --dir .\assets\hand7
+Get-FileHash .\assets\hand7\hand_gesture_7class_c10.dll -Algorithm SHA256
+Get-FileHash .\assets\hand7\hand_combined_tracker.dll -Algorithm SHA256
+```
+
+Compare against `SHA256SUMS.txt` in the release. **Which DLL does which code path need:**
+`core_engine.exe --hand7` and `HandTracker(use_hand7=True)` use the **committed**
+`hand_gesture_7class_s5.dll`; `--hand7-dll FILE` can point at the optional C10
+release DLL. The combined DLL is only for the standalone combined prototype.
+**Neither release DLL is required by CI or by the main build.**
+
+Rebuild from committed sources/pkls:
+- C10 DLL: `python ai_pipeline/hand_kinematics/hand7/export_hand7_dll.py --model assets/hand7/model_c10.pkl --out <dir>` (produces the same f32-rounded C10 forest; toolchain differences may prevent byte-identical output, parity holds).
+- Combined DLL: generate C for `model_c10.pkl`, apply the float32 rounding patch, then configure `ai_pipeline/hand_kinematics/combined/CMakeLists.txt` with `-DHAND_COMBINED_FOREST_DIR=<generated-C-dir>` (see `ai_pipeline/hand_kinematics/combined/README.md`).
 
 ## Class IDs
 

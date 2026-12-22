@@ -133,6 +133,10 @@ foreach(_m gesture_model.dll gaze_pitch.dll gaze_yaw.dll)
     endif()
 endforeach()
 
+if(NOT EXISTS "${AI_PIPELINE_DIR}/gaze_intent/models/blink_adaptive_et.dll")
+    message(WARNING "Gaze model ai_pipeline/gaze_intent/models/blink_adaptive_et.dll is missing - --blink-mode adaptive_ml will use the hybrid detector.")
+endif()
+
 foreach(_m face_landmarker.task hand_landmarker.task)
     if(NOT EXISTS "${CMAKE_SOURCE_DIR}/assets/${_m}")
         message(WARNING "Model file assets/${_m} is missing - the engine will fail at startup until it is added.")

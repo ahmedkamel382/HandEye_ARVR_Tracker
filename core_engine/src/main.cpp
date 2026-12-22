@@ -155,7 +155,7 @@ struct Config {
     std::vector<double> hand_filter, gaze_filter;   // optional "min_cutoff,beta,d_cutoff" overrides (Hz, -, Hz)
     std::string gaze_diag_log;                      // optional per-frame gaze diagnostic CSV (--gaze-diag-log FILE.csv)
     std::string blink_diag_log;                     // optional per-frame blink diagnostic CSV (--blink-diag-log FILE.csv)
-    std::string blink_mode = "hybrid";              // hybrid | legacy (default hybrid; legacy uses gesture_model.dll)
+    std::string blink_mode = "hybrid";              // hybrid | adaptive_ml (blink_adaptive_et.dll) | legacy (gesture_model.dll)
     std::string dsp_record_dir;             // opt-in numerical diagnostics; empty = no recorder
     std::string timing_witness;             // opt-in v1.1 timing witness JSON (--timing-witness FILE.json); empty = OFF
     core::HandParams   hand;
@@ -228,11 +228,20 @@ std::string hintFor(const std::string& err, const std::string& site) {
 }
 
 // ---------------------------------------------------------- gaze models ----
-// Eng 3's three Treelite models, loaded from their .dll files (no Python involved).
+// Eng 3's Treelite models, loaded from their .dll files (no Python involved). `adaptive` stays null unless
+// --blink-mode adaptive_ml asked for it and it loaded; adaptive_error says why it did not.
 struct GazeModels {
     std::unique_ptr<core::TlForest> wink;
     std::unique_ptr<core::TlRegressor> pitch, yaw;
+    std::unique_ptr<core::TlAdaptiveBlink> adaptive;
+    std::string adaptive_error;
 };
+
+core::BlinkMode blinkModeOf(const Config& cfg) {
+    if (cfg.blink_mode == "legacy")      return core::BlinkMode::LegacyForest;
+    if (cfg.blink_mode == "adaptive_ml") return core::BlinkMode::AdaptiveMl;
+    return core::BlinkMode::Hybrid;
+}
 
 GazeModels makeGazeModels(const Config& cfg) {
     const std::string dir = cfg.gaze_models.empty() ? cfg.ai_root + "/gaze_intent/models" : cfg.gaze_models;
@@ -240,6 +249,12 @@ GazeModels makeGazeModels(const Config& cfg) {
     m.wink.reset(new core::TlForest(dir + "/gesture_model.dll"));
     m.pitch.reset(new core::TlRegressor(dir + "/gaze_pitch.dll"));
     m.yaw.reset(new core::TlRegressor(dir + "/gaze_yaw.dll"));
+    if (cfg.blink_mode == "adaptive_ml") {
+        // Not fatal: without this one model the engine still blinks, with the hybrid detector.
+        try {
+            m.adaptive.reset(new core::TlAdaptiveBlink(dir + "/" + core::TlAdaptiveBlink::kFileName));
+        } catch (const std::exception& e) { m.adaptive_error = e.what(); }
+    }
     return m;
 }
 
@@ -455,16 +470,22 @@ void aiBody(Pipeline& P) {
         P.ai_failed.store(true);
         return;
     }
-    const core::BlinkMode blink_mode =
-        (cfg.blink_mode == "legacy") ? core::BlinkMode::LegacyForest : core::BlinkMode::Hybrid;
+    std::string blink_name = cfg.blink_mode;
+    if (cfg.use_gaze && cfg.blink_mode == "adaptive_ml" && !gaze_models.adaptive) {
+        std::fprintf(stderr, "[warning] adaptive blink model not used: %s\n"
+                             "          blinks and winks are detected with the hybrid detector instead\n",
+                     gaze_models.adaptive_error.c_str());
+        blink_name = "hybrid (adaptive_ml unavailable)";
+    }
     std::printf("[ai] ready | gaze: %s | hand: %s%s\n",
-                cfg.use_gaze ? (std::string("face landmarks + native math, blink = ") + cfg.blink_mode +
+                cfg.use_gaze ? (std::string("face landmarks + native math, blink = ") + blink_name +
                                 ", models = " + gaze_models.wink->name() + " + pitch/yaw").c_str() : "off",
                 cfg.use_hand ? (std::string("hand landmarks + native features, model = ") + hand_model->name()).c_str() : "off",
                 cfg.hand_roi > 0 ? " | hand ROI crop ON" : "");
     P.ai_ready.store(true);
 
-    core::GazeNative gaze(gaze_models.wink.get(), gaze_models.pitch.get(), gaze_models.yaw.get(), 30, 10, blink_mode);
+    core::GazeNative gaze(gaze_models.wink.get(), gaze_models.pitch.get(), gaze_models.yaw.get(), 30, 10,
+                          blinkModeOf(cfg), gaze_models.adaptive.get());
     core::HandNative handn(hand_model.get(), cfg.hand);
     const cv::Size fs = P.pool.size();
     const int roi = std::min({cfg.hand_roi, fs.width, fs.height});
@@ -677,7 +698,8 @@ void usage() {
 "          --hand-forest auto|treelite|sklearn | --hand-model FILE.pkl (default assets/hand_gesture_rf.pkl)\n"
 "          --gaze-diag-log FILE.csv (optional per-frame gaze diagnostic CSV; disabled by default)\n"
 "          --blink-diag-log FILE.csv (optional per-frame blink v2 diagnostic CSV; disabled by default)\n"
-"          --blink-mode hybrid|legacy (default hybrid; legacy uses gesture_model.dll)\n"
+"          --blink-mode hybrid|adaptive_ml|legacy (default hybrid; adaptive_ml uses blink_adaptive_et.dll and falls\n"
+"                       back to hybrid when it cannot be loaded; legacy uses gesture_model.dll)\n"
 "hand:     --hand-anchor tip|knuckle|mid   (pointer source, margins and calibration: tray app / os_integration.ini)\n"
 "filter:   --filter auto|dsp|builtin (auto = Eng 4's dsp_filter when compiled in) | --no-filter\n"
 "          --hand-filter MIN,BETA,DCUT | --gaze-filter MIN,BETA,DCUT   (Hz, -, Hz; tune with real recordings)\n"
@@ -979,8 +1001,8 @@ Config parseArgs(int argc, char** argv, bool& ok) {
         else if (a == "--blink-diag-log") { c.blink_diag_log = next(); if (c.blink_diag_log.empty()) { std::fprintf(stderr, "--blink-diag-log needs FILE.csv\n"); ok = false; } }
         else if (a == "--blink-mode") {
             c.blink_mode = next();
-            if (c.blink_mode != "hybrid" && c.blink_mode != "legacy") {
-                std::fprintf(stderr, "--blink-mode must be hybrid or legacy\n");
+            if (c.blink_mode != "hybrid" && c.blink_mode != "adaptive_ml" && c.blink_mode != "legacy") {
+                std::fprintf(stderr, "--blink-mode must be hybrid, adaptive_ml or legacy\n");
                 ok = false;
             }
         }
@@ -1092,6 +1114,21 @@ int runCheck(const Config& cfg) {
             std::snprintf(b, sizeof b, "wink class %d, pitch %.2f, yaw %.2f deg (test inputs)", gmodels.wink->predict(wp),
                           gmodels.pitch->predict(gp), gmodels.yaw->predict(gp));
             ok("gaze models", b);
+            if (gmodels.adaptive) {
+                // An open, relaxed face: every value at its resting level.
+                core::Adaptive51StreamExtractor extractor;
+                const double rest[8] = {0.05, 0.05, 0.10, 0.10, 0.04, 0.04, 0.02, 0.02};
+                float features[core::kAdaptiveBlinkFeatures];
+                double p[core::kBlinkClasses];
+                extractor.step(0.0, 1.0, 1.0, rest, -0.08, 0.0, 0.0, features);
+                const bool finite = gmodels.adaptive->predictProba(features, p);
+                std::snprintf(b, sizeof b, "blink_adaptive_et.dll verified, open eyes = %.2f neutral, %.2f left, %.2f right, %.2f closed",
+                              p[0], p[1], p[2], p[3]);
+                if (finite && p[0] > p[1] && p[0] > p[2] && p[0] > p[3]) ok("adaptive blink", b);
+                else bad("adaptive blink", std::string(b) + "  - open eyes must be neutral", "use --blink-mode hybrid");
+            } else if (cfg.blink_mode == "adaptive_ml") {
+                warn("adaptive blink", gmodels.adaptive_error + "  - the hybrid detector is used instead");
+            }
         } catch (const std::exception& e) {
             const std::string msg = shortErr(e.what());
             bad("gaze models", firstLine(msg), hintFor(msg, cfg.site));

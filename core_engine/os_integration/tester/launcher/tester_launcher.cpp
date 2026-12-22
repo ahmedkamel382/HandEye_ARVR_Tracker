@@ -1,40 +1,32 @@
 // HandEyeTester.exe: double-click launcher for the HandEye tester.
 //
-// Finds the repository (walking up from this executable), the project's
-// Python environment (.venv, created by setup.bat) and the tester script,
-// then starts the tester without a console window. If something is missing
-// or the tester fails to start, it says what to do in plain words.
+// Works in two places:
+//   * the project: started from out\build\... or out\pkg\..., it walks up to the repository and uses .venv
+//     (created by setup.bat);
+//   * the installed package: it uses the Python that came with it (runtime\python).
+//
+// It starts the tester without a console window and shows a card while it loads. If something is missing or the
+// tester fails to start, it says what to do in plain words. A second start brings the open tester to the front.
 
-#include <windows.h>
-
-#include <filesystem>
-#include <fstream>
-#include <sstream>
-#include <string>
-#include <vector>
-
-namespace fs = std::filesystem;
+#include "../../packaging/launcher/launcher_common.hpp"
+#include "../../packaging/launcher/start_window.hpp"
 
 namespace {
 
+using namespace launcher;
+
 constexpr wchar_t kTitle[] = L"HandEye Tester";
+constexpr ULONGLONG kLongestStartMs = 120000;
+constexpr DWORD kReasonShown = 10; // handeye_tester.py has already told the user why it cannot start
 const fs::path kScript = fs::path(L"core_engine") / L"os_integration" / L"tester" / L"handeye_tester.py";
 
-fs::path executable_dir() {
-    std::wstring buffer(MAX_PATH, L'\0');
-    for (;;) {
-        const DWORD length = GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
-        if (length < buffer.size()) {
-            buffer.resize(length);
-            break;
-        }
-        buffer.resize(buffer.size() * 2);
-    }
-    return fs::path(buffer).parent_path();
+int fail(const std::wstring& message) {
+    MessageBoxW(nullptr, message.c_str(), kTitle, MB_ICONERROR | MB_OK | MB_SETFOREGROUND);
+    return 1;
 }
 
-// The repository is the first ancestor that contains the tester script.
-fs::path find_repository(const fs::path& start) {
+// The project or install folder: the first ancestor that contains the tester script.
+fs::path find_root(const fs::path& start) {
     std::error_code ec;
     for (fs::path dir = start; !dir.empty(); dir = dir.parent_path()) {
         if (fs::exists(dir / kScript, ec)) {
@@ -47,91 +39,104 @@ fs::path find_repository(const fs::path& start) {
     return {};
 }
 
-fs::path log_path() {
-    wchar_t buffer[MAX_PATH] = {};
-    const DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", buffer, MAX_PATH);
-    const fs::path base = length > 0 && length < MAX_PATH ? fs::path(buffer) : fs::temp_directory_path();
-    return base / L"HandEyeTracker" / L"tester.log";
+HWND tester_window() {
+    const HWND window = FindWindowW(L"TkTopLevel", kTitle);
+    return window != nullptr && IsWindowVisible(window) ? window : nullptr;
 }
 
-std::wstring last_log_lines(const fs::path& path, std::size_t lines) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
-        return {};
+void bring_to_front(HWND window) {
+    if (IsIconic(window)) {
+        ShowWindow(window, SW_RESTORE);
     }
-    std::vector<std::string> all;
-    for (std::string line; std::getline(in, line);) {
-        if (!line.empty() && line.back() == '\r') {
-            line.pop_back();
-        }
-        all.push_back(line);
-    }
-    std::string text;
-    for (std::size_t i = all.size() > lines ? all.size() - lines : 0; i < all.size(); ++i) {
-        text += all[i] + "\n";
-    }
-    const int size = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
-    std::wstring wide(static_cast<std::size_t>(size), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), wide.data(), size);
-    return wide;
-}
-
-int fail(const std::wstring& message) {
-    MessageBoxW(nullptr, message.c_str(), kTitle, MB_ICONERROR | MB_OK);
-    return 1;
+    SetForegroundWindow(window);
 }
 
 } // namespace
 
-int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     const fs::path here = executable_dir();
-    const fs::path repo = find_repository(here);
-    if (repo.empty()) {
-        return fail(L"Could not find the HandEye project around this program.\n\n"
-                    L"HandEyeTester.exe must stay inside the project folder (it is built into "
-                    L"out\\build\\...). Looked upward from:\n" + here.wstring());
+    const fs::path root = find_root(here);
+    if (root.empty()) {
+        return fail(L"The HandEye files were not found around this program:\n" + here.wstring() +
+                    L"\n\nHandEyeTester.exe must stay in the HandEye install folder or inside the project folder.");
+    }
+    if (!plain_path(root)) {
+        return fail(L"HandEye cannot run from a folder with non-English letters in its path:\n" + root.wstring() +
+                    L"\n\nMove or install it to a folder with an English path.");
     }
 
     std::error_code ec;
-    fs::path python = repo / L".venv" / L"Scripts" / L"pythonw.exe";
+    const bool installed = fs::is_directory(root / L"runtime" / L"python", ec);
+    const fs::path python = installed ? root / L"runtime" / L"python" / L"pythonw.exe"
+                                      : root / L".venv" / L"Scripts" / L"pythonw.exe";
+    const std::wstring remedy = installed ? L"Reinstall HandEye to repair it."
+                                          : L"Run setup.bat in the project folder once, then start the tester again.";
     if (!fs::exists(python, ec)) {
-        python = repo / L".venv" / L"Scripts" / L"python.exe";
-    }
-    if (!fs::exists(python, ec)) {
-        return fail(L"The project's Python environment was not found:\n" + (repo / L".venv").wstring() +
-                    L"\n\nRun setup.bat in the project folder once, then start the tester again.");
+        return fail(L"The tester's Python was not found:\n" + python.wstring() + L"\n\n" + remedy);
     }
 
+    if (const HWND open = tester_window()) {
+        bring_to_front(open);
+        return 0;
+    }
+    // Held only while the tester loads; after that its window is found above.
+    const HANDLE loading = CreateMutexW(nullptr, TRUE, L"Local\\HandEyeTesterLauncher");
+    if (loading != nullptr && GetLastError() == ERROR_ALREADY_EXISTS) {
+        CloseHandle(loading);
+        return 0;
+    }
+
+    clean_python_environment();
+    if (installed) {
+        SetEnvironmentVariableW(L"PYTHONDONTWRITEBYTECODE", L"1"); // the install folder is read-only
+    }
     // Tell the tester where things are; it also works without these.
-    SetEnvironmentVariableW(L"AI_PIPELINE_ROOT", (repo / L"ai_pipeline").c_str());
+    SetEnvironmentVariableW(L"AI_PIPELINE_ROOT", (root / L"ai_pipeline").c_str());
     const fs::path dll = here / L"os_integration_capi.dll";
-    if (fs::exists(dll, ec)) {
-        SetEnvironmentVariableW(L"OSI_CAPI_DLL", dll.c_str());
-    }
-    SetEnvironmentVariableW(L"PYTHONUTF8", L"1");
+    SetEnvironmentVariableW(L"OSI_CAPI_DLL", fs::exists(dll, ec) ? dll.c_str() : nullptr);
 
-    std::wstring command = L"\"" + python.wstring() + L"\" \"" + (repo / kScript).wstring() + L"\"";
+    const fs::path log = log_path(L"tester.log");
+    const auto log_before = fs::last_write_time(log, ec); // an error gives the same value both times
+    std::wstring command = quoted(python.wstring()) + L" " + quoted((root / kScript).wstring());
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};
-    if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
-                        repo.c_str(), &startup, &process)) {
-        return fail(L"Python could not be started:\n" + python.wstring());
+    if (!CreateProcessW(python.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
+                        root.c_str(), &startup, &process)) {
+        return fail(L"Python could not be started:\n" + python.wstring() + L"\n\n" + remedy);
     }
     CloseHandle(process.hThread);
+    AllowSetForegroundWindow(process.dwProcessId);
 
-    // If the tester dies straight away (missing package, broken environment),
-    // show why instead of failing silently.
-    DWORD exit_code = STILL_ACTIVE;
-    if (WaitForSingleObject(process.hProcess, 6000) == WAIT_OBJECT_0 &&
-        GetExitCodeProcess(process.hProcess, &exit_code) && exit_code != 0) {
-        std::wostringstream message;
-        message << L"The tester stopped while starting (exit code " << exit_code << L").\n\n"
-                << last_log_lines(log_path(), 12) << L"\nFull log: " << log_path().wstring()
-                << L"\n\nIf a package is missing, run setup.bat in the project folder.";
-        CloseHandle(process.hProcess);
-        return fail(message.str());
+    // Wait for the tester's window, or for the reason why there is none.
+    StartWindow card;
+    card.open(instance, kTitle, L"Starting HandEye Tester…", L"The test bench opens in a moment.");
+    const ULONGLONG began = GetTickCount64();
+    bool ended = false;
+    HWND window = nullptr;
+    while (!ended && window == nullptr && GetTickCount64() - began < kLongestStartMs) {
+        ended = MsgWaitForMultipleObjects(1, &process.hProcess, FALSE, 100, QS_ALLINPUT) == WAIT_OBJECT_0;
+        for (MSG message; PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE);) {
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+        window = tester_window();
+    }
+    if (window != nullptr) {
+        bring_to_front(window); // while the card still has the focus to hand over
+    }
+    card.close();
+
+    DWORD exit_code = 0;
+    if (ended) {
+        GetExitCodeProcess(process.hProcess, &exit_code);
     }
     CloseHandle(process.hProcess);
-    return 0;
+    if (exit_code == 0 || exit_code == kReasonShown) {
+        return static_cast<int>(exit_code);
+    }
+    const bool logged = fs::last_write_time(log, ec) != log_before; // otherwise its last lines are an older run's
+    return fail(L"The tester stopped while starting (code " + std::to_wstring(exit_code) + L").\n\n" +
+                (logged ? last_log_lines(log, 10) + L"\nFull log: " + log.wstring() + L"\n\n" : L"") + remedy);
 }

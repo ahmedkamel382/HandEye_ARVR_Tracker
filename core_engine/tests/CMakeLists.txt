@@ -1,6 +1,7 @@
 # Tests for the core engine. Run them with:   ctest --output-on-failure   (from the build folder)
 #   core_unit_tests   always: filter, gaze maths, hand maths (header-only code, no camera, no Python)
 #   gaze_hand_parity  Windows + the compiled hand forest: the C++ ports versus the REAL gaze_intent.py / hand_tracker.py
+#   adaptive_blink_parity  the same comparison for --blink-mode adaptive_ml (blink_adaptive_et.dll)
 #   core_e2e          Windows: whole engine on a synthetic video with stand-in extractors (real gaze .dll models)
 add_executable(core_unit_tests unit/test_all.cpp)
 target_include_directories(core_unit_tests PRIVATE
@@ -34,7 +35,12 @@ if(WIN32 AND CORE_HAVE_HAND_FOREST)
     target_compile_definitions(core_parity_check PRIVATE CORE_HAVE_HAND_FOREST=1 NOMINMAX)
     add_test(NAME gaze_hand_parity
              COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/parity/run_parity.py"
-                     --exe "$<TARGET_FILE:core_parity_check>" --ai-root "${CMAKE_SOURCE_DIR}/ai_pipeline")
+                     --exe "$<TARGET_FILE:core_parity_check>" --ai-root "${CMAKE_SOURCE_DIR}/ai_pipeline"
+                     --part gaze_hand)
+    add_test(NAME adaptive_blink_parity
+             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/parity/run_parity.py"
+                     --exe "$<TARGET_FILE:core_parity_check>" --ai-root "${CMAKE_SOURCE_DIR}/ai_pipeline"
+                     --part adaptive)
 else()
     message(WARNING "gaze_hand_parity test skipped: it needs Windows (gaze .dll models) and the compiled hand forest (run core_engine/tools/export_forests.py)")
 endif()

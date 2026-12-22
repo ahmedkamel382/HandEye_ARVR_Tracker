@@ -11,6 +11,8 @@
 #include <cstdint>
 #include <algorithm>
 #include <cstring>
+#include <filesystem>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -25,6 +27,10 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <bcrypt.h>
+#ifdef _MSC_VER
+#pragma comment(lib, "bcrypt.lib")   // part of Windows; here so that every program including this header links it
+#endif
 #endif
 
 namespace core {
@@ -103,6 +109,22 @@ public:
         return (best >= 0 && best < n_class_) ? best : 0;
     }
     double regress(const float* f) { run(f); return value(0); }
+    // All class probabilities. Same P0 guard as classify(): any non-finite input feature or output gives
+    // [1, 0, 0, ...] (Neutral) and false. `count` must be the number of classes of the model.
+    bool predictProba(const float* f, double* probs, int count) {
+        for (int k = 0; k < count; ++k) probs[k] = k == 0 ? 1.0 : 0.0;
+        if (!f || n_feat_ <= 0 || n_class_ != count) return false;
+        for (int i = 0; i < n_feat_; ++i) {
+            if (!std::isfinite(f[i])) return false;
+        }
+        run(f);
+        for (int k = 0; k < count; ++k) {
+            if (!std::isfinite(value(k))) return false;
+        }
+        for (int k = 0; k < count; ++k) probs[k] = value(k);
+        return true;
+    }
+    int classes() const { return n_class_; }
     const std::string& path() const { return path_; }
 
 private:
@@ -152,6 +174,71 @@ public:
     const char* name() const override { return "treelite .dll"; }
 private:
     TlModel m_;
+};
+
+// The adaptive blink model, blink_adaptive_et.dll. Optional: the constructor throws when the file is missing or is not
+// EXACTLY the released model, and the caller then uses the hybrid detector. The C++ feature code and thresholds in
+// blink_adaptive.hpp belong to this one model, so its SHA-256 is pinned here. After retraining, update the digest;
+// the parity test compares it with blink_adaptive_et_spec.json.
+class TlAdaptiveBlink : public IProbClassifier {
+public:
+    static constexpr const char* kFileName = "blink_adaptive_et.dll";
+    static constexpr const char* kSha256 = "a34be97918c4c40478b4771b6089e1143574ab0f62e8dd3c7b41c53b3d7f572d";
+
+    explicit TlAdaptiveBlink(const std::string& path) {
+#ifdef _WIN32
+        // One absolute path for the check and for the load: LoadLibrary searches other folders for a relative one.
+        std::error_code ec;
+        const std::filesystem::path full = std::filesystem::absolute(std::filesystem::u8path(path), ec);
+        if (ec) throw std::runtime_error("invalid path: " + path);
+        // Kept open without write sharing until the model is loaded, so the checked file is the loaded file.
+        const HANDLE file = CreateFileW(full.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                                        FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+        if (file == INVALID_HANDLE_VALUE)
+            throw std::runtime_error(std::string(kFileName) + " cannot be read (Windows error " +
+                                     std::to_string(GetLastError()) + "): " + path);
+        const std::unique_ptr<void, decltype(&CloseHandle)> closer(file, &CloseHandle);
+        if (sha256(file) != kSha256)
+            throw std::runtime_error(std::string(kFileName) + " is not the released model (SHA-256 differs): " + path);
+        m_.reset(new TlModel(full.u8string(), kAdaptiveBlinkFeatures, true));
+        if (m_->classes() != kBlinkClasses)
+            throw std::runtime_error(std::string(kFileName) + " does not have " + std::to_string(kBlinkClasses) + " classes");
+#else
+        throw std::runtime_error("the gaze models are Windows .dll files: " + path);
+#endif
+    }
+    bool predictProba(const float* f, double* probs) override { return m_->predictProba(f, probs, kBlinkClasses); }
+    const char* name() const override { return "treelite .dll (blink_adaptive_et.dll)"; }
+
+private:
+#ifdef _WIN32
+    // Lower-case hex digest of an open file; empty if anything fails.
+    static std::string sha256(HANDLE file) {
+        BCRYPT_ALG_HANDLE alg = nullptr;
+        BCRYPT_HASH_HANDLE hash = nullptr;
+        unsigned char digest[32] = {};
+        bool ok = BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0) >= 0 &&
+                  BCryptCreateHash(alg, &hash, nullptr, 0, nullptr, 0, 0) >= 0;
+        std::vector<unsigned char> buf(1 << 20);
+        DWORD n = 0;
+        while (ok) {
+            ok = ReadFile(file, buf.data(), DWORD(buf.size()), &n, nullptr) != 0;
+            if (!ok || n == 0) break;
+            ok = BCryptHashData(hash, buf.data(), n, 0) >= 0;
+        }
+        ok = ok && BCryptFinishHash(hash, digest, sizeof digest, 0) >= 0;
+        if (hash) BCryptDestroyHash(hash);
+        if (alg) BCryptCloseAlgorithmProvider(alg, 0);
+        std::string hex;
+        if (!ok) return hex;
+        for (const unsigned char byte : digest) {
+            hex += "0123456789abcdef"[byte >> 4];
+            hex += "0123456789abcdef"[byte & 15];
+        }
+        return hex;
+    }
+#endif
+    std::unique_ptr<TlModel> m_;
 };
 
 } // namespace core

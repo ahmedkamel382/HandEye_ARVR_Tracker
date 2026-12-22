@@ -1,0 +1,57 @@
+# Packaging: the installable HandEye Tracker
+
+`build_package.ps1` turns the repository into a Windows installer. The PC that installs it needs no Python,
+Visual Studio or repository.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File core_engine\os_integration\packaging\build_package.ps1
+```
+
+* Needs the normal project setup (`setup.bat`, Visual Studio 2022) and [Inno Setup 6 or 7](https://jrsoftware.org/isinfo.php).
+* `-VcpkgInstalled <folder>` reuses an existing `vcpkg_installed`; `-SkipBuild` only assembles again.
+* Output: `out\package\HandEye` (the program folder) and `out\package\HandEye-Setup-<version>.exe`.
+
+## What the user gets
+
+| Start menu | Runs |
+| --- | --- |
+| HandEye Tracker | `core_engine --control`. Real mouse, **starts paused**: Ctrl+Alt+P to begin, F9 or the tray icon to quit. |
+| HandEye Practice | `core_engine --preview`. Camera window; the mouse is not touched. |
+| HandEye Tester | `HandEyeTester.exe`, the test bench: hand, gestures, gaze and winks one at a time. The mouse is simulated unless the user chooses otherwise. |
+| Check HandEye | `core_engine --check` in a console window. |
+
+`HandEye.exe` shows a card while the engine loads. When tracking runs, the card says so and lists the controls, using
+the user's own settings (fist action, what the cursor follows). It closes with "Got it", with Ctrl+Alt+P or after
+45 seconds; closing it never stops the engine. If the engine stops with an error, a message says what to do. The Setup
+program can also add desktop shortcuts for HandEye Tracker and HandEye Tester.
+
+Setup asks for administrator approval. `HandEye-Setup-<version>.exe /CURRENTUSER` installs without it, for one user.
+
+The engine's messages go to
+`%LOCALAPPDATA%\HandEyeTracker\engine.log`. Settings stay in `%APPDATA%\HandEyeTracker` after an uninstall.
+
+## The two launchers
+
+`launcher/launcher_common.hpp` and `launcher/start_window.hpp` are shared by `HandEye.exe` and `HandEyeTester.exe`
+(source: `../tester/launcher/`). Both ignore the PC's own Python settings, refuse folders MediaPipe cannot use, start only
+once, and explain a failed start. `HandEyeTester.exe` also works from a build folder of the repository, where it uses
+`.venv` instead of the bundled Python.
+
+## How it works
+
+* **Relative paths.** CMake bakes this PC's Python path into `core_engine.exe` (`build_paths.hpp`). The script replaces
+  that *generated* header in its own build folder with paths relative to the install folder. No source file changes.
+  `HandEye.exe` starts the engine from the install folder, which is what makes the paths resolve, so
+  `core_engine.exe` must not be started from another folder.
+* **Bundled Python.** `runtime\python` is the build PC's Python 3.11 standard library plus the runtime packages.
+  pip, test tools, training code, datasets and notebooks are left out.
+* **Blink detection.** `HandEye.exe` starts the engine with `--blink-mode adaptive_ml` (`blink_adaptive_et.dll`, the
+  adaptive model). The engine checks the file's SHA-256 and uses the hybrid detector if it is missing or changed;
+  `engine.log` then has a `[warning]` line. To compare or go back: `HandEye.exe --blink-mode hybrid`. The engine's own
+  default, without `HandEye.exe`, is still `hybrid`.
+* **Install folder.** MediaPipe crashes if its path contains non-English letters (tested with Arabic), so the installer
+  and `HandEye.exe` both refuse such a folder. The default is Program Files, which also needs administrator approval.
+
+The script checks that no path of the build PC is left in the engine, and that both MediaPipe trackers run using only
+files inside the package. It never starts the engine, the camera or the mouse. The installer is not code-signed, so
+Windows SmartScreen warns the first time it runs.

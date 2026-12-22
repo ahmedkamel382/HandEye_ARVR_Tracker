@@ -404,7 +404,10 @@ class GazeSource:
         prepare_ai_imports()
         import gaze_intent
         self.module = gaze_intent
-        self.tracker = gaze_intent.GazeIntent()
+        # The detector HandEye.exe starts core_engine with. GazeIntent falls back to the hybrid one by itself
+        # if blink_adaptive_et.dll cannot be loaded; blink_fallback then says why.
+        self.tracker = gaze_intent.GazeIntent(blink_mode="adaptive_ml")
+        self.blink_fallback = getattr(getattr(self.tracker, "adaptive_blink", None), "fallback_reason", None)
         self._guards = _guard(self.tracker, ("detector",), _face_accepted, _NO_FACE)
         self._start = time.perf_counter()
         self._last_ms = -1
@@ -784,6 +787,9 @@ class TesterEngine:
                 self._publish(status="Loading gaze tracker...")
                 state.gaze = GazeSource()
                 self.event("Gaze tracker loaded (GazeIntent) - keep both eyes open for the first second")
+                if getattr(state.gaze, "blink_fallback", None):
+                    self.event(f"Adaptive blink model not used ({state.gaze.blink_fallback}); "
+                               "blinks and winks use the hybrid detector")
         # Controller (recreated when the output changes)
         if state.controller is None or old is None or (config.real_mouse, config.all_monitors) != (
                 old.real_mouse, old.all_monitors):

@@ -103,7 +103,9 @@ def analyze(csv_path: Path) -> dict[str, Any]:
         thresholds[f"{thr:.2f}"] = {
             "confusion_matrix": cm,
             "per_gesture_recall": per_gesture_recall,
-            "target_macro_recall": float(np.nanmean(list(per_gesture_recall.values()))),
+            "target_macro_recall": float(np.mean(
+                [v for v in per_gesture_recall.values() if v is not None]))
+            if any(v is not None for v in per_gesture_recall.values()) else None,
             "false_gesture_rate_relaxed_foreign": (float(np.mean(pred[foreign_mask] > 0))
                                                     if foreign_mask.any() else None),
             "false_gesture_rate_by_step": fg_by_step,
@@ -140,7 +142,8 @@ def analyze(csv_path: Path) -> dict[str, Any]:
                 "foreign_triggers": len(foreign_events),
                 "foreign_triggers_per_min": per_min,
                 "time_to_trigger_s": ttt,
-                "median_time_to_trigger_s": float(np.nanmedian(list(ttt.values())))
+                "median_time_to_trigger_s": float(np.nanmedian(
+                    [v for v in ttt.values() if v is not None]))
                 if any(v is not None for v in ttt.values()) else None,
             }
 
@@ -167,6 +170,10 @@ def analyze(csv_path: Path) -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> None:
+    global np, pd, confusion_matrix
+    import numpy as np
+    import pandas as pd
+    from sklearn.metrics import confusion_matrix
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("csv", type=Path, help="Timestamped CSV from live_test_hand7.py --guided")
     p.add_argument("--out", type=Path, default=None, help="Output JSON; timestamped if omitted")

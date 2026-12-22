@@ -67,6 +67,16 @@ def pick_best(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def main() -> None:
+    global joblib, np, pd, RandomForestClassifier, K, C
+    if "--help" in sys.argv or "-h" in sys.argv:
+        print(__doc__)
+        return
+    import joblib
+    import numpy as np
+    import pandas as pd
+    from sklearn.ensemble import RandomForestClassifier
+    import kaggle_train_hand7 as K
+    import compare_models_hand7 as C
     OUT.mkdir(parents=True, exist_ok=True)
     raw = pd.read_csv(BASE / "hand7_features.csv")
     raw["Label"] = C.truth_ids(raw)

@@ -1,4 +1,4 @@
-"""Webcam preview / guided protocol for the 7-class hand gesture model.
+﻿"""Webcam preview / guided protocol for the 7-class hand gesture model.
 
 Defaults to the pkl. With --dll, probabilities come from hand_gesture_7class.dll
 using the exact loader/ctypes call from export_hand7_dll.py. With --compare,
@@ -83,7 +83,7 @@ def timestamped_path(out: Path | None, prefix: str) -> Path:
 
 
 def load_dll(dll_path: Path):
-    lib = E.load_c_api(dll_path.resolve())
+    lib, _nf, _nc = E.load_api(dll_path.resolve())
     n_features = int(lib.get_num_feature())
     n_classes_buf = (ctypes_int32 * 8)()
     lib.get_num_class(n_classes_buf)
@@ -109,8 +109,7 @@ def pkl_proba(model: Any, feats: np.ndarray) -> np.ndarray:
 
 
 def dll_proba(lib, types: tuple[str, str], feats: np.ndarray) -> np.ndarray:
-    return np.asarray(E.c_api_predict(lib, feats, threshold_type=types[0],
-                                      leaf_type=types[1]), dtype=np.float64)
+    return np.asarray(E.api_predict(lib, feats, 24, 7), dtype=np.float64)
 
 
 def display_label(proba: np.ndarray, threshold: float) -> tuple[str, float, int]:

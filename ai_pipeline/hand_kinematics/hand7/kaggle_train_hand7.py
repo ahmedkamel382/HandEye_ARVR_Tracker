@@ -328,6 +328,17 @@ def save_model(tag: str, result: dict[str, Any], winner_tag: str | None,
 
 
 def main() -> None:
+    global joblib, np, pd, sklearn, RandomForestClassifier, classification_report, confusion_matrix, GroupKFold, RandomizedSearchCV
+    if "--help" in sys.argv or "-h" in sys.argv:
+        print(__doc__)
+        return
+    import joblib
+    import numpy as np
+    import pandas as pd
+    import sklearn
+    from sklearn.ensemble import RandomForestClassifier
+    from sklearn.metrics import classification_report, confusion_matrix
+    from sklearn.model_selection import GroupKFold, RandomizedSearchCV
     WORK.mkdir(parents=True, exist_ok=True)
     csv_path = find_csv()
     progress(f"CSV: {csv_path}")

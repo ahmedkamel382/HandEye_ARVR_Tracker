@@ -1,6 +1,6 @@
 """HandEye Tester - entry point.
 
-Double-click HandEyeTester.exe (built next to os_integration_capi.dll), or run:
+Double-click HandEyeTester.exe (built next to os_integration_capi.dll, also in the installed package), or run:
     .venv\\Scripts\\python.exe core_engine\\os_integration\\tester\\handeye_tester.py
 
 Uses the teammates' trackers unchanged and Engineer 5's OsController through
@@ -17,6 +17,8 @@ import traceback
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+INSTALLED = (HERE.parents[2] / "runtime" / "python").is_dir()      # the installed package, not the project
+REASON_SHOWN = 10      # exit code: the user has been told why the tester cannot start (tester_launcher.cpp)
 LOG_PATH = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "HandEyeTracker" / "tester.log"
 
 
@@ -38,9 +40,25 @@ def enable_dpi_awareness() -> None:
             pass
 
 
+def use_own_taskbar_button() -> None:
+    # Otherwise Windows shows Python's icon and groups the tester with other Python programs.
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("HandEye.Tester")
+    except Exception:
+        pass
+
+
+def mark_running() -> object:
+    # The installer looks for this name and asks the user to close the tester before it replaces files.
+    try:
+        return ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\HandEyeTester")
+    except Exception:
+        return None
+
+
 def show_fatal(message: str) -> None:
     try:
-        ctypes.windll.user32.MessageBoxW(None, message, "HandEye Tester", 0x10)
+        ctypes.windll.user32.MessageBoxW(None, message, "HandEye Tester", 0x10 | 0x10000 | 0x40000)   # error, foreground, topmost
     except Exception:
         print(message, file=sys.stderr)
 
@@ -49,7 +67,9 @@ def main() -> int:
     log = setup_logging()
     log.info("---- tester starting (python %s, %s)", sys.version.split()[0], sys.executable)
     sys.path.insert(0, str(HERE))
+    mark_running()          # Windows closes it when this process ends
     enable_dpi_awareness()
+    use_own_taskbar_button()
     try:
         import tkinter as tk
         import osi_capi
@@ -58,10 +78,11 @@ def main() -> int:
         log.info("library %s v%d", library.path, library.version)
     except Exception as error:
         log.error("startup failed:\n%s", traceback.format_exc())
-        show_fatal(f"The tester could not start:\n\n{error}\n\nLog: {LOG_PATH}\n\n"
-                   "If a package is missing, run setup.bat in the project folder. If the library is missing, "
-                   "build core_engine/os_integration.")
-        return 1
+        remedy = ("Reinstall HandEye to repair it." if INSTALLED else
+                  "If a package is missing, run setup.bat in the project folder. If the library is missing, "
+                  "build core_engine/os_integration.")
+        show_fatal(f"The tester could not start:\n\n{error}\n\nLog: {LOG_PATH}\n\n{remedy}")
+        return REASON_SHOWN
 
     root = tk.Tk()
 

@@ -229,6 +229,7 @@ class HandTracker:
         self.hand7_lib = None
         self.hand7_mapping = None
         self.hand7_debounce = None
+        self.last_hand7_class = None   # recognized 0..6 id, for logging/UI
         if self.use_hand7:
             import ctypes
             hand7_dir = os.path.join(self.script_dir, 'hand7')
@@ -274,7 +275,8 @@ class HandTracker:
             out = (ctypes.c_double * 7)()
             self.hand7_lib.predict(ctypes.cast(entry, ctypes.c_void_p), 0,
                                    ctypes.cast(out, ctypes.c_void_p))
-            state, confidence, _ = self.hand7_mapping(list(out), self.hand7_debounce)
+            state, confidence, raw = self.hand7_mapping(list(out), self.hand7_debounce)
+            self.last_hand7_class = raw
             return state, confidence
         if self.rf is not None:
             proba = self.rf.predict_proba(feats.reshape(1, -1))[0]

@@ -148,7 +148,7 @@ struct Config {
     std::string selftest_hand;              // same, hand forest
     std::string hand_forest = "auto";       // auto | treelite | sklearn
     std::string hand_model;                 // explicit hand .pkl (scikit-learn backend); default assets/hand_gesture_rf.pkl
-    bool        hand7 = false;              // --hand7: use the 7-class DLL backend (palm merged, fist only)
+    bool        hand7 = false;              // --hand7: use the 7-class DLL backend (raw probs, fist-only OS trigger)
     std::string hand7_dll;                  // optional explicit path to the 7-class DLL
     bool        check = false;              // --check: diagnose the environment, then exit
     std::string os      = "log";            // log (dry run) | win32 (real mouse)
@@ -683,7 +683,7 @@ void usage() {
 "          --target-zone left|center|right (preview-only positioning overlay)\n"
 "modules:  --no-gaze | --no-hand | --hand-roi N (experimental crop) | --gaze-models DIR (default <ai-root>/gaze_intent/models)\n"
 "          --hand-forest auto|treelite|sklearn | --hand-model FILE.pkl (default assets/hand_gesture_rf.pkl)\n"
-"          --hand7 [--hand7-dll FILE.dll] (opt-in 7-class DLL; palm merged, fist only)\n"
+"          --hand7 [--hand7-dll FILE.dll] (opt-in 7-class DLL; raw probs, fist-only OS trigger)\n"
 "          --gaze-diag-log FILE.csv (optional per-frame gaze diagnostic CSV; disabled by default)\n"
 "          --blink-diag-log FILE.csv (optional per-frame blink v2 diagnostic CSV; disabled by default)\n"
 "          --blink-mode hybrid|legacy (default hybrid; legacy uses gesture_model.dll)\n"

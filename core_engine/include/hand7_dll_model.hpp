@@ -1,11 +1,12 @@
 // Optional 7-class hand gesture backend, loaded from a standalone TL2cgen DLL.
 //
 // The DLL keeps the six familiar exports (predict/get_num_*/get_*_type) but
-// returns 7 probabilities (classes 0..6). This adapter applies the host-side
-// policy: palm (class 1) is merged into no_gesture, the rejection threshold is
-// 0.80, debounce is 5 consecutive frames, and only class 2 (fist) maps to the
-// legacy Fist state (2). Classes 3-6 are recognised but intentionally have no
-// action yet. Everything else maps to legacy Neutral (0).
+// returns 7 raw probabilities (classes 0..6). No class is merged or dropped.
+// This adapter applies the host-side policy: rejection threshold 0.80, debounce
+// 5 consecutive frames, and only class 2 (fist) maps to the legacy Fist state
+// (2). Every other class — including palm (1), dislike, like, peace and one —
+// stays recognized (see lastRawClass()) but maps to legacy Neutral (0), because
+// the old Pinch click/drag behavior does not exist in the 7-class path.
 #pragma once
 #include "hand_math.hpp"
 
@@ -101,19 +102,18 @@ public:
                 return;
             }
         }
-        // Palm (class 1) is intentionally folded into no_gesture.
-        result[0] += result[1];
-        result[1] = 0.0;
         int best = 0;
         for (int i = 1; i < kClasses; ++i)
             if (result[i] > result[best]) best = i;
         confidence = result[best];
+        const int raw_class = confidence >= kThreshold ? best : 0;
         int state = 0;
-        if (best != 0 && confidence >= kThreshold && best == 2)
+        if (raw_class == 2)
             state = 2;                       // fist: the only mapped OS trigger
-        // Classes 3..6 are recognised but intentionally not mapped to actions.
+        // All other recognized classes (0, 1 palm, 3..6) map to legacy Neutral.
         {
             std::lock_guard<std::mutex> lock(mutex_);
+            last_raw_class_ = raw_class;
             if (state == pending_) {
                 ++pending_count_;
             } else {
@@ -128,6 +128,13 @@ public:
 #endif
     }
 
+    /* Recognized class id (0..6) from the last classify() call, for logging/UI.
+     * IHandModel::classify() can only return the mapped legacy state and confidence. */
+    int lastRawClass() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return last_raw_class_;
+    }
+
     const char* name() const override { return "hand7 dll (7-class S5)"; }
 
 private:
@@ -136,6 +143,7 @@ private:
         pending_ = 0;
         pending_count_ = 0;
         stable_ = 0;
+        last_raw_class_ = 0;
     }
 
 #ifdef _WIN32
@@ -147,10 +155,11 @@ private:
     PredictFn predict_ = nullptr;
 #endif
     std::string path_;
-    std::mutex mutex_;
+    mutable std::mutex mutex_;
     int pending_ = 0;
     int pending_count_ = 0;
     int stable_ = 0;
+    int last_raw_class_ = 0;
 };
 
 }  // namespace core

@@ -114,8 +114,11 @@ returns 7 float64 probabilities only.
 - **C10 was validated live with the DLL** using the guided test (recorded and
   analyzed); practical live guidance from that analysis was threshold 0.80 +
   debounce N=5.
-- **S5 was tried live manually with no noticeable difference from C10, but no
-  recorded/analyzed live run exists for S5.**
+- **S5 was tried live manually with no noticeable difference from C10.** Its
+  recorded compare runs are now analyzed offline in
+  `assets/hand7/evidence/live/` (13 runs): at 0.80 S5 recall is `0.9197`
+  (sd `0.1313`) vs C10 `0.9783`, so **C10 was better live in every cut**. S5 is
+  fine for fist-only use.
 - S5 test metrics are measured **once offline** at the VAL-selected threshold
   0.75: macro-F1 **0.8618**, folded false-gesture rate **4.52%**, real
   no_gesture FGR **2.51%**, target macro-recall **78.75%**.

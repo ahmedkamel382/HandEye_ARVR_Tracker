@@ -103,7 +103,19 @@ DLL.
 
 Offline tests pass (ABI/parity, handedness routing, mock-Python create/process,
 NO HAND recovery). The combined DLL **was run live 35 times by the author**
-(2026-12-18 → 2026-12-21, ~12k recorded frames), with **no recorded analysis
-committed**. C10 was validated live through the standalone DLL with the recorded
-guided test; S5 was tried live manually with no noticeable difference but has no
-recorded/analyzed live run.
+(2026-12-18 → 2026-12-21, ~12k recorded frames). Its committed summary
+(`assets/hand7/evidence/live/combined_runs_summary.json`) has **no ground truth**:
+frame counts and detection rates only. C10 was validated live through the
+standalone DLL with the recorded guided test. S5 recorded compare runs are
+analyzed in `assets/hand7/evidence/live/` (13 runs); C10 was better live in
+every cut.
+
+## Packaging and integration caveats
+
+- The CMake target output is `hand_gesture_index_combined.dll`; the published
+  release asset was renamed `hand_combined_tracker.dll`.
+- The release build links **`python313.dll`** and the dynamic MSVC/UCRT runtime.
+  This is **incompatible with `core_engine.exe`'s embedded `python311.dll`**, so
+  it must **NOT** be shipped in the final `.exe`; it is a standalone prototype.
+- Its policy differs from `--hand7`: threshold **0.75 inside the DLL**, raw
+  `gesture_label` 1-6 (including palm), `-1` for no hand, no fist-only mapping.

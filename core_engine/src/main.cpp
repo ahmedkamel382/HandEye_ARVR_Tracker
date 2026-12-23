@@ -997,7 +997,15 @@ Config parseArgs(int argc, char** argv, bool& ok) {
         else if (a == "--hand-forest")    c.hand_forest = next();
         else if (a == "--hand-model")     c.hand_model = next();
         else if (a == "--hand7")          c.hand7 = true;
-        else if (a == "--hand7-dll")      { c.hand7 = true; c.hand7_dll = next(); }
+        else if (a == "--hand7-dll") {
+            c.hand7_dll = next();
+            if (c.hand7_dll.empty() || c.hand7_dll[0] == '-') {
+                std::fprintf(stderr, "--hand7-dll needs FILE.dll\n");
+                ok = false;
+            } else {
+                c.hand7 = true;
+            }
+        }
         else if (a == "--check")          c.check = true;
         else if (a == "--os")             c.os = next();
         else if (a == "--control")        c.os = "win32";
@@ -1122,7 +1130,16 @@ int runCheck(const Config& cfg) {
             double pp = 0.0;
             hmodel->classify(probe, pc, pp);
             char b[200];
-            std::snprintf(b, sizeof b, "%s, test class %d (confidence %.2f)", hmodel->name(), pc, pp);
+            if (auto* h7 = dynamic_cast<core::Hand7DllModel*>(hmodel.get())) {
+                // One probe frame cannot fill the N=5 debounce, so pc stays 0 here;
+                // the raw class shows what the model actually recognized.
+                std::snprintf(b, sizeof b,
+                              "%s, test class %d (confidence %.2f, raw class %d; "
+                              "one probe cannot show a debounced class)",
+                              hmodel->name(), pc, pp, h7->lastRawClass());
+            } else {
+                std::snprintf(b, sizeof b, "%s, test class %d (confidence %.2f)", hmodel->name(), pc, pp);
+            }
             if (std::string(hmodel->name()).find("geometric") != std::string::npos)
                 warn("hand model", std::string(b) + "  - no hand_gesture_rf.pkl: the pinch/fist decision is a rough guess");
             else ok("hand model", b);

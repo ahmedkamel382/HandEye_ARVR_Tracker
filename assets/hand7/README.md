@@ -94,17 +94,19 @@ value; 0.80 + debounce N=5 comes from the C10 live analysis and is configurable.
 Offline: VAL macro-F1 0.8739 @0.75; TEST (measured once) macro-F1 0.8618 @0.75,
 folded false-gesture rate 4.52%, real no_gesture FGR 2.51%, target macro-recall
 78.75%. DLL/sklearn parity on 4,300 vectors: max error 4.44e-16, 4300/4300 class
-matches. No recorded/analyzed live webcam run exists for S5.
+matches. Recorded S5 compare runs are analyzed offline in
+`assets/hand7/evidence/live/` (13 runs; at 0.80 S5 recall `0.9197` vs C10
+`0.9783`, so C10 was better live in every cut; S5 is fine for fist-only use).
 
 C10 (measured once offline @0.75): macro-F1 0.8683, folded false-gesture rate
 4.65%, real no_gesture FGR 2.53%, target macro-recall 79.91%. C10 **was validated
 live with the DLL** using the guided test (recorded and analyzed); host threshold
 0.80 + debounce N=5 came from that live analysis.
 
-S5 was tried live manually with no noticeable difference from C10, but **no
-recorded/analyzed live run exists for S5**. The combined prototype (`hand_combined_tracker.dll`)
-was run live 35 times by the author (2026-12-18 → 2026-12-21, ~12k frames), with
-no recorded analysis committed; see `ai_pipeline/hand_kinematics/combined/README.md`.
+The combined prototype (`hand_combined_tracker.dll`) was run live 35 times by the
+author (2026-12-18 → 2026-12-21, ~12k frames); its frame-count summary (no ground
+truth) is in `evidence/live/combined_runs_summary.json`. See
+`ai_pipeline/hand_kinematics/combined/README.md`.
 
 ## Size-sweep evidence note
 

@@ -1,10 +1,10 @@
-# Engineer 2 (Hand Kinematics) - Final 7-Class Hand Gesture Model & Packaging Handoff for Engineer 5 (Haitham)
+﻿# Engineer 2 (Hand Kinematics) - Final 7-Class Hand Gesture Model & Packaging Handoff for Engineer 5 (Haitham)
 
 - **From:** Omar (`@AmoryCR`) - Engineer 2 (Hand Kinematics)
 - **To:** Haitham (`@Heithamreal`) - Engineer 5 (OS Integration, Tray/Tester & Final `.exe` Packaging / Safety)
 - **CC:** Ahmed Khalid (`@ahmedkamel382`), Karim Hossam (`@Karim-killer14`), Bassel Adel (`@Basselad`)
 - **Date:** `2026-12-22`
-- **Source Branch:** `feature/hand7-gesture-model` (**DRAFT PR #24**; PR head at the time of writing `8f4c07d`, this document is a docs-only commit on top; base `origin/first-full-working-demo` `fa7562b55c4bb7d0b741ffa48aca381e13149dd9`)
+- **Source Branch:** `feature/hand7-gesture-model` (**DRAFT PR #24**; PR head at the time of writing `62921f8`, this document is a docs-only commit on top; base `origin/first-full-working-demo` `fa7562b55c4bb7d0b741ffa48aca381e13149dd9`)
 - **Release:** `hand7-assets-v1` (pre-release) - `https://github.com/ahmedkamel382/HandEye_ARVR_Tracker/releases/tag/hand7-assets-v1`
 - **PR #24 diff vs base:** `74 files changed, 42085 insertions(+), 3 deletions(-)` at the time of writing, plus this docs-only handoff (75 files). Full `git diff --stat` in Appendix A. Everything new is **opt-in** (`--hand7` / `use_hand7`, both default **OFF**); the old 3-class path (`assets/hand_gesture_rf.pkl`, compiled `hand_forest`, `TreeliteHandModel`, `GeometricHandModel`) is unchanged. If the size or the C++ change is a problem, see **governance option B** in Section 4.5: the C++ files can move to a follow-up PR, and the evidence/combined files can also move to follow-up PRs to keep this one small.
 
@@ -73,7 +73,7 @@ If accuracy is the priority, ship **C10** (`hand_gesture_7class_c10.dll`, releas
 | `ai_pipeline/hand_kinematics/combined/src/hand_combined_tracker.cpp` | 56,998 | `255be9dc2d2b66b2781b86ef0fbd4a53febdaeb2969b5a126da918410216183a` | committed | Prototype C++ | Embedded-Python MediaPipe + hand routing |
 | `ai_pipeline/hand_kinematics/combined/python/combined_hands.py` | 11,367 | `4eba808709e3489c867c84a0f3b428ee01f44d7d5d534ef179c6c42decbf2dc7` | committed | Prototype Python | Handedness routing, imports repo `hand_features.py` |
 
-`assets/hand7/evidence/{size_sweep_results,c10_report,comparison_report,training_summary}.json` are committed raw evidence; full checksums are in `hand7/HANDOFF/verification_log.md`.
+`assets/hand7/evidence/{size_sweep_results,c10_report,comparison_report,training_summary}.json` are committed raw evidence; full checksums are in `assets/hand7/evidence/verification_log.md`.
 
 ### 1.4 PE Binary Dependency Audit (`dumpbin /headers /dependents /exports`)
 
@@ -267,16 +267,16 @@ Defaults per stage (from the code):
 
 Offline replay of the recorded guided runs (probabilities -> `hand7_mapping.classify` at 0.80/N=5 -> 5-frame majority vote -> 0.30 s fist confirmation) at the recorded ~10-11 FPS:
 
-| Chain | Stage | Median |
-|---|---|---:|
-| C10 (7 runs, 11.3 FPS) | raw argmax -> debounced mapping | `6.43` frames = `568 ms` |
-| | debounced -> fist confirmed | `4.15` frames = `367 ms` |
-| | **raw argmax -> OS fist state** | **`10.66` frames = `942 ms`** |
-| S5 (13 runs, 10.4 FPS) | raw argmax -> debounced mapping | `6.57` frames = `634 ms` |
-| | debounced -> fist confirmed | `3.95` frames = `381 ms` |
-| | **raw argmax -> OS fist state** | **`10.34` frames = `997 ms`** |
+| Chain | Stage | Before (extra 5-frame vote) | After (`d7cc9f5`: no extra vote for hand7) |
+|---|---|---:|---:|
+| C10 (7 runs, 11.3 FPS) | raw argmax -> debounced mapping | `6.43` frames = `568 ms` | `4.33` frames = `383 ms` |
+| | debounced -> fist confirmed (0.30 s) | `4.15` frames = `367 ms` | `4.15` frames = `367 ms` |
+| | **raw argmax -> OS fist state** | **`10.66` frames = `942 ms`** | **`8.37` frames = `740 ms`** |
+| S5 (13 runs, 10.4 FPS) | raw argmax -> debounced mapping | `6.57` frames = `634 ms` | `4.33` frames = `418 ms` |
+| | debounced -> fist confirmed (0.30 s) | `3.95` frames = `381 ms` | `3.92` frames = `378 ms` |
+| | **raw argmax -> OS fist state** | **`10.34` frames = `997 ms`** | **`8.19` frames = `790 ms`** |
 
-Fist-trigger recall in the replay: C10 `7/7`, S5 `13/13`. Fist OS-state triggers during RELAXED/foreign steps: `0` in both groups in the replay (C10 `0` over `1384 s`; S5 `0` over `188 s`) - this differs from the debounce-stage-only analysis (`1.10/min` S5) because the interpreter additionally requires `0.30 s` of sustained fist.
+Fist-trigger recall in the replay is unchanged (`C10 7/7`, `S5 13/13`) and foreign/RELAXED OS fist triggers remain `0` (C10 `0` over `1384 s`; S5 `0` over `188 s`). The short S5 foreign duration makes "0 triggers" weak evidence. Optional, **not committed** (the default stays `N=5`): `N=4` gives `7.39`/`7.06` frames (`653`/`682` ms), `N=3` gives `6.35`/`6.03` frames (`561`/`581` ms), both with unchanged recall and 0 foreign triggers in this replay. At 30 FPS the same frame counts would be roughly `3x` shorter (estimate only; recordings are ~10-11 FPS). This differs from the debounce-stage-only analysis (`1.10/min` S5) because the interpreter additionally requires `0.30 s` of sustained fist. `fist_onset_seconds` in `core_engine/os_integration` remains Haitham's knob.
 
 What the replay cannot represent: MediaPipe detection jitter and ROI recovery, the exact held/grace frame semantics, the C++ `HandNative` 0.55 gate ordering, Windows input injection, and 30 FPS operation (the recorded runs are ~10-11 FPS). The C++ chain differs from the Python chain only in that `HandNative` applies the `0.55` confidence gate *after* `Hand7DllModel` (which already applies 0.80 + N=5) and then a 5-frame majority vote; the Python `use_hand7` path skips the 0.55 gate (the 0.80 threshold is stricter) and applies its own 5-frame vote.
 
@@ -305,16 +305,27 @@ What the replay cannot represent: MediaPipe detection jitter and ROI recovery, t
 | **P2** | `assets/hand7/model_s5.pkl`, `model_c10.pkl` | Pickle load requires **scikit-learn 1.6.1** (training version). **No runtime path in `--hand7` loads a pkl** (`Hand7DllModel` loads the DLL only); pkls are used by offline parity scripts/tests, which skip when sklearn is absent or version != 1.6.1. |
 | **P2** | PE dependencies / CRT | S5 and C10_f32round are x64, `KERNEL32.dll` only (static CRT `/MT`, zero extra redistributables). Combined DLL is x64 but requires `python313.dll` + MSVC/UCRT runtime. Unsigned-DLL first-launch Defender/SmartScreen scan duration: **not verified**. |
 | **P2** | `assets/hand7/SHA256SUMS.txt` | Binary-only sums (3 committed + 2 labelled release-only) so Windows `core.autocrlf=true` CRLF checkout cannot break verification. Release `SHA256SUMS.txt` additionally lists `model_c10.pkl`, which is in git, **not** attached to the release. |
-| **P2** | `assets/hand7/evidence/comparison_report.json` | Cleanliness finding: 3 committed JSON path strings still contain local absolute paths (`csv`, `model_A.pkl`, `model_B.pkl`); no code reads them at runtime. Not fixed in this round. |
+| ~~P2~~ | `assets/hand7/evidence/comparison_report.json` | **Fixed** (`8f4c07d`): the 3 local absolute path strings are now repo-relative descriptions; data otherwise unchanged. |
 | **P2** | Combined prototype | Always flips input frame, returns mirrored pointer coordinates, `num_hands=2` handedness labels; no two-hand camera/role validation beyond offline tests. ID 1 semantic change: old 3-class `Pinch` -> new 7-class `palm` (handled by `hand7_mapping.py`). |
 | **P2** | Model weaknesses | `two_up -> peace` `39.84%` FGR and `mute` `9.11%` FGR on TEST; `like` recall `0.7456`; relaxed-hand false triggers governed by threshold/debounce. |
 
 ### 3.6 Open Decisions for Haitham
 
-1. Whether to map palm/dislike/like/peace/one to OS actions later (requires OS state-count, config, UI and test changes in §3.3).
+1. Whether to map palm/dislike/like/peace/one to OS actions later (requires OS state-count, config, UI and test changes in Â§3.3).
 2. Confirm host threshold `0.80` and debounce `N=5` for `--hand7` (configurable; `0.75` is S5's VAL-selected value).
-3. Whether to ship optional C10 / combined release DLLs in the final `.exe` package (recommendation: S5 only).
+3. Whether to ship optional C10 / combined release DLLs in the final `.exe` package. Live evidence favours **C10** for accuracy; **S5** (in git) is fine for fist-only use and wins on size/speed. Do **not** ship the combined DLL (it needs `python313.dll`, incompatible with the embedded `python311.dll`).
 4. Governance choice A/B/C (Section 4.5).
+
+### 3.7 Review Follow-Up (PR #24 comment, 2026-12-22)
+
+| Review item | Status | Where |
+|---|---|---|
+| #1 phantom Fist after loss | **Fixed**: `IHandModel::reset()`, called on Lost in `HandNative`; `Hand7DllModel::reset()`; Python resets the debounce and votes on `STATUS_LOST`. Short dropout (HELD, <= 6 misses) deliberately does **not** reset. | `d7cc9f5`, `62921f8`; tests `t_hand7_policy`, `test_reset_after_loss_clears_fist`, `test_short_dropout_keeps_stable_fist` |
+| #2 0.55 gate overriding a debounced state | **Fixed**: `IHandModel::self_gating()` (true for hand7) bypasses the 0.55 gate, and C++ now matches Python (which never applied it in `use_hand7`). | `d7cc9f5`; test `t_hand7_self_gating_gate_and_reset` |
+| #3 triple latency stack | **Hand stage fixed**: the extra 5-frame majority vote is skipped for self-gating models in both paths, `N=5` kept. Before/after: `942 -> 740 ms` (C10), `997 -> 790 ms` (S5), recall unchanged. Lower `N` evaluated but left to the owner. The `fist_onset_seconds` part is Haitham's. | `d7cc9f5`, `62921f8` |
+| #4 loader hygiene (C++) | **Fixed**: `--hand7-dll` rejects a missing/empty/`-`-prefixed argument; `FreeLibrary` on every validation failure; `NOMINMAX`; `name()` shows the loaded filename; `--check` logs the raw class and says one probe cannot show a debounced class. | `f15df44` |
+| #5 Python loader | **Fixed**: `ctypes.CDLL`; ABI check (24/1/7, float64/float64); NaN/Inf guards on inputs and outputs; the legacy pkl is not loaded when `use_hand7=True` (old path unchanged when off). | `62921f8` |
+| #6 docs/packaging | **This document**: stale statements removed; verification log committed sanitized; combined DLL limitations documented; PR title updated. | docs commit |
 
 ---
 
@@ -360,7 +371,7 @@ Get-Content .\assets\hand7\SHA256SUMS.txt | Where-Object { $_ -and -not $_.Start
 
 ### 4.4 Verification Commands & Results
 
-Every non-camera command below was run in a **fresh shallow clone of `origin/feature/hand7-gesture-model`** outside the repo (`hand7_audit_clone_v4`, head `c2df640`, `core.autocrlf=true`) and recorded in `hand7/HANDOFF/verification_log.md`:
+Every non-camera command below was run in a **fresh shallow clone of `origin/feature/hand7-gesture-model`** outside the repo (`hand7_audit_clone_v4`, head `c2df640`, `core.autocrlf=true`) and recorded in `assets/hand7/evidence/verification_log.md`:
 
 ```powershell
 .\.venv\Scripts\python.exe -m compileall -q ai_pipeline core_engine/tests core_engine/tools core_engine/os_integration/tester dsp_filter/evaluation
@@ -391,13 +402,15 @@ Result: **all pass** (`24 passed, 1 skipped` pytest; `smoke_dll_compare` now `SM
 
 **From `evaluation/engineer4/offline_readiness/ENGINEER4_COMPLETE_CONTRIBUTION_INDEX.md:46`:** `Governance State: Engineer 5 Item 3 = PENDING | Revision 03 = UNPUBLISHED | process-all = UNSIGNED | scored_responsiveness_authorized = false | No Trial 10 | No production C++ or DSP parameter modifications.`
 
-The base repo thus documents a **"No production C++ or DSP parameter modifications"** posture and an "Official Frozen R1 `core_engine` Baseline" (`b12e9184`, tree `965dc0ee…`). PR #24 modifies `core_engine/src/main.cpp` (+11) and adds `core_engine/include/hand7_dll_model.hpp` (+165). It does not touch `.github/`, `CMakeLists.txt`, `vcpkg.json`, `core_engine/os_integration/`, `dsp_filter/`, `evaluation/engineer4/`, and leaves the locked DSP parameters untouched. **Approval is needed before merging.** Three options (not chosen here):
+The base repo thus documents a **"No production C++ or DSP parameter modifications"** posture and an "Official Frozen R1 `core_engine` Baseline" (`b12e9184`, tree `965dc0eeâ€¦`). PR #24 modifies `core_engine/src/main.cpp` (+11) and adds `core_engine/include/hand7_dll_model.hpp` (+165). It does not touch `.github/`, `CMakeLists.txt`, `vcpkg.json`, `core_engine/os_integration/`, `dsp_filter/`, `evaluation/engineer4/`, and leaves the locked DSP parameters untouched. **Approval is needed before merging.** Three options (not chosen here):
 
 | Option | Files kept / moved / dropped | What is lost | Must be re-tested |
 |---|---|---|---|
 | **(A) Approve PR #24 as is** | All 74 changed files; C++ limited to `main.cpp` flags (+11) and new `hand7_dll_model.hpp` (+165); opt-in, default OFF | Nothing | Full CI (both jobs), `ctest` 3/3, `--check --hand7` preflight, guided live `--hand7` with the OS stack, 3-class revert |
 | **(B) Split the C++ out** | This PR keeps assets, `hand7/` scripts, docs, tests, and the Python switch (`hand_tracker.py` `use_hand7`); `core_engine/src/main.cpp` and `core_engine/include/hand7_dll_model.hpp` move to a separate follow-up PR awaiting approval | The native `core_engine.exe --hand7` flag and preflight until the follow-up merges; the Python `use_hand7` path remains | Python tests + CI now; the C++ PR re-runs build/ctest/preflight/live |
 | **(C) Python-only integration** | Drop both C++ files entirely; keep `hand_tracker.py`, `hand7_mapping.py`, assets, scripts, docs | No `--hand7` CLI in `core_engine.exe`, no native preflight, OS integration only sees the existing 0/1/2 states via the Python bridge | Python suite + CI; no C++ changes |
+
+**Commit grouping if the C++ is later split out (Option B):** C++ commits are `b1de029` (`--hand7` backend + `main.cpp` flags), `d7cc9f5` (policy reset/self-gating/no extra vote) and `f15df44` (`--hand7-dll` validation + `--check` logging). Python-only commits are `62921f8` (and the earlier mapping/tests commits); docs are this commit and `e984970`.
 
 ### 4.6 Known Limitations & Follow-ups
 

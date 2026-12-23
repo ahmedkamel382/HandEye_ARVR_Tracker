@@ -1,0 +1,30 @@
+{
+  "candidate": "C10_f32round",
+  "dll": "assets/hand7/hand_gesture_7class_c10.dll",
+  "bytes": 68670976,
+  "mb": 65.48974609375,
+  "symbols": [
+    "predict",
+    "get_num_feature",
+    "get_num_target",
+    "get_num_class",
+    "get_threshold_type",
+    "get_leaf_output_type"
+  ],
+  "num_feature": 24,
+  "num_target": 1,
+  "num_class": 7,
+  "threshold_type": "float64",
+  "leaf_output_type": "float64",
+  "vectors": 4300,
+  "max_abs_err_vs_sklearn": 4.440892098500626e-16,
+  "max_abs_err_normalized": 3.3306690738754696e-16,
+  "class_matches_vs_sklearn": 4300,
+  "class_agreement_vs_original_c10": 4300,
+  "max_abs_err_vs_original_c10": 0.0,
+  "dependencies": [
+    "KERNEL32.DLL"
+  ],
+  "patched_units": 8,
+  "compile_s": 694.7
+}

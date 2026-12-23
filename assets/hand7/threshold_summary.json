@@ -1,0 +1,9 @@
+{
+  "threshold": {
+    "chosen": {
+      "threshold": 0.75,
+      "source": "VAL",
+      "model": "S5"
+    }
+  }
+}

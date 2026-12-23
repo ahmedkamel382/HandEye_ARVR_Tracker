@@ -294,3 +294,24 @@ setting it.
   `assets/hand_gesture_rf.pkl` are tracked too: they are not ignored, so they should already be.)
 * Never send the `.exe` or the `out` folder to a teammate (see section 1).
 * For development use `windows-debug`; for running the tracker use `windows-release`.
+
+---------------------------------------------------------------------------------------------------
+
+## 8. Optional 7-class hand gesture backend (--hand7)
+
+`assets/hand7/hand_gesture_7class_s5.dll` + `model_s5.pkl` provide a 7-class
+hand gesture model trained on HaGRID features. It is **opt-in** and does not
+change the default 3-class path:
+
+* `core_engine.exe --hand7` (optionally `--hand7-dll FILE.dll`) loads the S5 DLL.
+* `HandTracker(use_hand7=True)` in `ai_pipeline/hand_kinematics/hand_tracker.py`
+  loads the same DLL for the Python pipeline.
+
+Host-side policy (`ai_pipeline/hand_kinematics/hand7/hand7_mapping.py`):
+raw 7-class probabilities (no class is merged or dropped); argmax + rejection
+threshold 0.80 (from the C10 live analysis) + debounce N=5 are configurable;
+only class 2 (fist) maps to the legacy Fist OS trigger; classes 0, 1 (palm),
+3–6 are recognized but map to legacy Neutral (no OS action yet). The old Pinch
+click/drag behavior is removed in the 7-class path (still available in the old
+3-class path). See `HAND7_INTEGRATION.md` and
+`assets/hand7/README.md` for details and HaGRID license attribution.

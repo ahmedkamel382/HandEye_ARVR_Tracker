@@ -1,0 +1,33 @@
+{
+  "model": "model_c10.pkl",
+  "dll": "hand_gesture_7class.dll (DELIVERY, C10)",
+  "probability_source": "dll+compare",
+  "compare": true,
+  "threshold": 0.8,
+  "guided": true,
+  "rounds": 1,
+  "confidences": {
+    "detection": 0.2,
+    "presence": 0.2,
+    "tracking": 0.5
+  },
+  "frames": 685,
+  "no_hand_frames": 153,
+  "no_hand_percent": 22.335766423357665,
+  "label_counts": {
+    "fist": 54,
+    "NO": 153,
+    "palm": 53,
+    "dislike": 52,
+    "like": 53,
+    "no_gesture": 212,
+    "peace": 53,
+    "one": 55
+  },
+  "csv": "guided_20261209_094830.csv",
+  "mean_prediction_confidence": 0.8139049876511533,
+  "max_abs_prob_diff": 8.881784197001252e-16,
+  "class_mismatches": 0,
+  "mismatch_details": [],
+  "elapsed_s": 78.36122300001443
+}

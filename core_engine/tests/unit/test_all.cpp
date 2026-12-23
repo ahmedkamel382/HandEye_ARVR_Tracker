@@ -20,6 +20,7 @@
 #include "frame_clock.hpp"
 #include "gaze_math.hpp"
 #include "hand_math.hpp"
+#include "hand7_dll_model.hpp"
 #include "euro_builtin.hpp"
 #include "freshness_gate.hpp"
 #include "tl_model.hpp"
@@ -152,6 +153,78 @@ static void t_hand_vote_gate_grace() {
 
     CHECK(!h.process(pk.p, 10).ok);                            // bridge error: not ok, no state change
     CHECK(h.process(pk.p, kHandPacked).ok);
+}
+
+// 7-class host policy: same case table as
+// ai_pipeline/hand_kinematics/hand7/tests/test_hand7_policy_chain.py (keep in sync).
+static void t_hand7_policy() {
+    const double fist[7] = {0.0, 0.0, 0.95, 0.0, 0.05, 0.0, 0.0};
+    const double open[7] = {0.95, 0.0, 0.0, 0.0, 0.05, 0.0, 0.0};
+    const double palm[7] = {0.05, 0.90, 0.02, 0.0, 0.03, 0.0, 0.0};
+    const double foreign[7] = {0.0, 0.0, 0.0, 0.2, 0.0, 0.8, 0.0};
+    const double low[7] = {0.0, 0.0, 0.45, 0.0, 0.55, 0.0, 0.0};
+    auto run = [](Hand7Policy& policy, const double* p, int& state, int& raw, double& conf) {
+        policy.update(p, state, raw, conf);
+        return state;
+    };
+
+    Hand7Policy policy;
+    int state = 0, raw = 0; double conf = 0.0;
+    const int expect_fist_run[7] = {0, 0, 0, 0, 2, 2, 2};
+    for (int i = 0; i < 7; ++i) CHECK(run(policy, fist, state, raw, conf) == expect_fist_run[i]);
+
+    policy.reset();
+    for (int i = 0; i < 6; ++i) CHECK(run(policy, open, state, raw, conf) == 0);
+
+    policy.reset();
+    CHECK(run(policy, palm, state, raw, conf) == 0); CHECK(raw == 1);
+
+    policy.reset();
+    for (int i = 0; i < 8; ++i) CHECK(run(policy, foreign, state, raw, conf) != 2);
+
+    policy.reset();
+    for (int i = 0; i < 5; ++i) run(policy, fist, state, raw, conf);
+    CHECK(run(policy, low, state, raw, conf) == 2);            // low-confidence blip keeps stable fist
+    CHECK(run(policy, fist, state, raw, conf) == 2);
+
+    // Ahmed's case: 10 fist frames, loss reset, 6 open frames -> every one is 0.
+    policy.reset();
+    for (int i = 0; i < 10; ++i) run(policy, fist, state, raw, conf);
+    CHECK(state == 2);
+    policy.reset();
+    for (int i = 0; i < 6; ++i) CHECK(run(policy, open, state, raw, conf) == 0);
+
+    // Short dropout is not a reset: the stable state is kept.
+    policy.reset();
+    for (int i = 0; i < 5; ++i) run(policy, fist, state, raw, conf);
+    CHECK(run(policy, open, state, raw, conf) == 2);
+    CHECK(run(policy, open, state, raw, conf) == 2);
+}
+
+// A self-gating model must not be overridden by the 0.55 gate or a second vote.
+namespace {
+struct SelfGatingModel : IHandModel {
+    int cls = 2;
+    double conf = 0.45;
+    int resets = 0;
+    void classify(const double*, int& c, double& p) override { c = cls; p = conf; }
+    const char* name() const override { return "self-gating mock"; }
+    bool self_gating() const override { return true; }
+    void reset() override { ++resets; }
+};
+}  // namespace
+
+static void t_hand7_self_gating_gate_and_reset() {
+    SelfGatingModel model;
+    HandNative h(&model);
+    Packed pk;
+    ModuleOut o = h.process(pk.p, kHandPacked);
+    CHECK(o.state == 2);                                      // 0.45 would have been gated out
+    for (int i = 0; i < 5; ++i) o = h.process(pk.p, kHandPacked);
+    CHECK(o.state == 2);                                      // no second 5-frame vote
+    for (int i = 0; i < 7; ++i) o = h.process(nullptr, 0);     // genuine loss
+    CHECK(o.state == 0);
+    CHECK(model.resets > 0);                                  // policy reset on Lost
 }
 
 // Freshness contract (CORE_ENGINE_INTEGRATION_REPORT): TRACKED / HELD / LOST + missed_frames on every hand result.
@@ -1516,6 +1589,8 @@ int main() {
         { "filter: reset / equal timestamps", t_filter_reset_and_edges },
         { "hand: 24 features = Python (golden)", t_hand_features_match_python },
         { "hand: gate, vote, grace period", t_hand_vote_gate_grace },
+        { "hand7: policy table (C++ == Python)", t_hand7_policy },
+        { "hand7: self-gating bypass and reset on loss", t_hand7_self_gating_gate_and_reset },
         { "hand: TRACKED / HELD / LOST transitions", t_hand_tracking_state_transitions },
         { "hand: anchors, clamp, geometric fallback", t_hand_anchor_clamp_and_fallback },
         { "NEW B: non-finite landmark never fresh", t_nonfinite_never_fresh },

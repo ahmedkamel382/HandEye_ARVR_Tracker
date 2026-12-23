@@ -1498,6 +1498,14 @@ static void t_adaptive_real_model() {
     };
     CHECK(refused("__nonexistent_gaze_models__/blink_adaptive_et.dll", "cannot be read"));
     CHECK(refused(dir + "/gesture_model.dll", "SHA-256 differs"));
+
+#ifdef _WIN32
+    // A model that loads but does not fit (7 features asked, it has 6) is unloaded again.
+    CHECK(GetModuleHandleW(L"gesture_model.dll") == nullptr);
+    bool threw = false;
+    try { TlModel wrong(dir + "/gesture_model.dll", 7, true); } catch (const std::exception&) { threw = true; }
+    CHECK(threw && GetModuleHandleW(L"gesture_model.dll") == nullptr);
+#endif
 }
 
 int main() {

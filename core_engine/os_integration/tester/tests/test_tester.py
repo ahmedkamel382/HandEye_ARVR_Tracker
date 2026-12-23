@@ -909,6 +909,27 @@ def test_a_failed_start_is_explained_once(monkeypatch, tmp_path, installed, reme
     assert len(shown) == 1 and "library is broken" in shown[0] and remedy in shown[0]
 
 
+# ---------------------------------------------------------------- packaging
+
+class FakePackage:
+    def __init__(self, *requires):
+        self.requires = list(requires)
+
+
+def test_the_package_gets_only_runtime_packages():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packaging"))
+    import bundle_packages as b
+    installed = {"media-pipe": FakePackage("Mat_plotlib>=3", "jax; extra == 'gpu'", "uvloop; sys_platform == 'linux'"),
+                 "mat-plotlib": FakePackage("media.pipe"), "torch": FakePackage(), "jax": FakePackage()}
+    assert set(b.closure(["Media.Pipe"], installed)) == {"media-pipe", "mat-plotlib"}      # also ends on a circle
+    with pytest.raises(SystemExit, match="scipy.*setup.bat"):
+        b.closure(["scipy"], installed)
+    kept = [p for p in ("cv2/cv2.pyd", "numpy/testing/_private.py", "numpy/core/tests/test_a.py", "../../Scripts/f2py.exe",
+                        "scipy/__pycache__/a.pyc", "mediapipe/tasks/python/test/a.py", "tl2cgen/VERSION")
+            if b.wanted(b.PurePosixPath(p))]
+    assert kept == ["cv2/cv2.pyd", "numpy/testing/_private.py", "tl2cgen/VERSION"]
+
+
 # ---------------------------------------------------------------- Space shortcut
 
 @pytest.mark.parametrize("widget, active, toggles", [
@@ -1258,7 +1279,8 @@ def test_gaze_source_matches_engine_vertical_sign_and_directions(monkeypatch):
                 (12.0, -10.0, 0.0, 0.0, 0, [object()]),   # DOWN-RIGHT: positive yaw, negative pitch
             ])
 
-        def process_frame(self, rgb, ts):
+        def process_frame(self, rgb, ts, capture_s=None):
+            assert 0.0 <= capture_s and ts >= int(capture_s * 1000.0)      # exact time, as core_engine passes it
             return next(self.outputs)
 
         def shutdown(self):

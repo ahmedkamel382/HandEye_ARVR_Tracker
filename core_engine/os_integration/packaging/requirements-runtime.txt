@@ -1,0 +1,9 @@
+# What the installed app imports. bundle_packages.py adds the packages these need and takes the versions from the
+# project's own environment (requirements.txt), so the package contains exactly what was tested.
+numpy
+mediapipe
+opencv-python
+scikit-learn
+joblib
+tl2cgen
+Pillow

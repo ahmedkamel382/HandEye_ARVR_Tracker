@@ -15,6 +15,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "forest.hpp"
@@ -45,17 +46,17 @@ public:
             w.assign(size_t(n), L'\0');
             MultiByteToWideChar(CP_UTF8, 0, path.data(), int(path.size()), &w[0], n);
         }
-        mod_ = LoadLibraryW(w.c_str());
+        mod_.reset(LoadLibraryW(w.c_str()));
         if (!mod_)
             throw std::runtime_error("gaze model could not be loaded: " + path + " (Windows error " +
                                      std::to_string(GetLastError()) + "). The three .dll files must be in "
                                      "<ai-root>/gaze_intent/models (or pass --gaze-models DIR)");
-        predict_ = reinterpret_cast<PredictFn>(GetProcAddress(mod_, "predict"));
-        auto numFeature = reinterpret_cast<IntFn>(GetProcAddress(mod_, "get_num_feature"));
-        auto numTarget  = reinterpret_cast<IntFn>(GetProcAddress(mod_, "get_num_target"));
-        auto numClass   = reinterpret_cast<ClassFn>(GetProcAddress(mod_, "get_num_class"));
-        auto thrType    = reinterpret_cast<StrFn>(GetProcAddress(mod_, "get_threshold_type"));
-        auto leafType   = reinterpret_cast<StrFn>(GetProcAddress(mod_, "get_leaf_output_type"));
+        predict_ = reinterpret_cast<PredictFn>(GetProcAddress(mod_.get(), "predict"));
+        auto numFeature = reinterpret_cast<IntFn>(GetProcAddress(mod_.get(), "get_num_feature"));
+        auto numTarget  = reinterpret_cast<IntFn>(GetProcAddress(mod_.get(), "get_num_target"));
+        auto numClass   = reinterpret_cast<ClassFn>(GetProcAddress(mod_.get(), "get_num_class"));
+        auto thrType    = reinterpret_cast<StrFn>(GetProcAddress(mod_.get(), "get_threshold_type"));
+        auto leafType   = reinterpret_cast<StrFn>(GetProcAddress(mod_.get(), "get_leaf_output_type"));
         if (!predict_ || !numFeature || !numTarget || !numClass || !thrType || !leafType)
             throw std::runtime_error("gaze model is not a TL2cgen model (missing exports): " + path);
 
@@ -79,11 +80,6 @@ public:
 #else
         (void)expected_features; (void)classifier;
         throw std::runtime_error("the gaze models are Windows .dll files: " + path);
-#endif
-    }
-    ~TlModel() {
-#ifdef _WIN32
-        if (mod_) FreeLibrary(mod_);
 #endif
     }
     TlModel(const TlModel&) = delete;
@@ -146,7 +142,8 @@ private:
         if (leaf64_) { double d; std::memcpy(&d, &res_[size_t(k) * 8], 8); return d; }
         float v; std::memcpy(&v, &res_[size_t(k) * 4], 4); return double(v);
     }
-    HMODULE mod_ = nullptr;
+    struct Unload { void operator()(HMODULE module) const { FreeLibrary(module); } };
+    std::unique_ptr<std::remove_pointer_t<HMODULE>, Unload> mod_;   // also unloads when the constructor throws
     PredictFn predict_ = nullptr;
 #else
     void run(const float*) {}

@@ -476,6 +476,8 @@ void aiBody(Pipeline& P) {
                              "          blinks and winks are detected with the hybrid detector instead\n",
                      gaze_models.adaptive_error.c_str());
         blink_name = "hybrid (adaptive_ml unavailable)";
+    } else if (cfg.use_gaze && gaze_models.adaptive) {
+        blink_name += std::string(", ") + gaze_models.adaptive->name();
     }
     std::printf("[ai] ready | gaze: %s | hand: %s%s\n",
                 cfg.use_gaze ? (std::string("face landmarks + native math, blink = ") + blink_name +

@@ -23,7 +23,7 @@ OutputBaseFilename=HandEye-Setup-{#AppVersion}
 SetupIconFile=launcher\handeye.ico
 UninstallDisplayIcon={app}\HandEye.exe
 WizardStyle=modern
-Compression=lzma2/max
+Compression=lzma2/normal
 SolidCompression=yes
 ; The running app holds these; Setup asks the user to close it first.
 AppMutex=Local\HandEyeLauncher,Local\HandEyeTrackerTray,Local\HandEyeTester

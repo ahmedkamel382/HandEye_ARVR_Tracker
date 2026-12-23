@@ -21,10 +21,50 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 #endif
 
 namespace core {
+
+// Pure host policy for the 7-class model (no DLL): threshold + N-frame debounce +
+// class -> legacy-state mapping. Kept separate so unit tests can drive it exactly.
+class Hand7Policy {
+public:
+    static constexpr int kClasses = 7;
+    static constexpr double kThreshold = 0.80;
+    static constexpr int kDebounce = 5;
+
+    // result: 7 probabilities. state: legacy {0 Neutral, 2 Fist}; raw_class: 0..6.
+    void update(const double* result, int& state, int& raw_class, double& confidence) {
+        int best = 0;
+        for (int i = 1; i < kClasses; ++i)
+            if (result[i] > result[best]) best = i;
+        confidence = result[best];
+        raw_class = confidence >= kThreshold ? best : 0;
+        raw_ = raw_class;
+        int mapped = raw_class == 2 ? 2 : 0;   // fist is the only OS trigger
+        if (mapped == pending_) {
+            ++count_;
+        } else {
+            pending_ = mapped;
+            count_ = 1;
+        }
+        if (count_ >= kDebounce) stable_ = mapped;
+        state = stable_;
+    }
+
+    void reset() { pending_ = 0; count_ = 0; stable_ = 0; raw_ = 0; }
+    int lastRawClass() const { return raw_; }
+
+private:
+    int pending_ = 0;
+    int count_ = 0;
+    int stable_ = 0;
+    int raw_ = 0;
+};
 
 class Hand7DllModel : public IHandModel {
 public:
@@ -34,6 +74,8 @@ public:
     static constexpr int kDebounce = 5;
 
     explicit Hand7DllModel(const std::string& path) : path_(path) {
+        const size_t slash = path.find_last_of("\\/");
+        display_name_ = "hand7 dll (" + (slash == std::string::npos ? path : path.substr(slash + 1)) + ")";
 #ifdef _WIN32
         std::wstring wide;
         if (!path.empty()) {
@@ -44,6 +86,24 @@ public:
         mod_ = LoadLibraryW(wide.c_str());
         if (!mod_)
             throw std::runtime_error("hand7 gesture DLL could not be loaded: " + path);
+        try {
+            validate_abi(path);
+        } catch (...) {
+            FreeLibrary(mod_);          // no HMODULE leak when validation throws
+            mod_ = nullptr;
+            throw;
+        }
+#else
+        throw std::runtime_error("hand7 gesture DLL is Windows-only");
+#endif
+    }
+
+    void reset() override { reset_state(); }
+    bool self_gating() const override { return true; }
+
+private:
+#ifdef _WIN32
+    void validate_abi(const std::string& path) {
         predict_ = reinterpret_cast<PredictFn>(GetProcAddress(mod_, "predict"));
         auto num_feature = reinterpret_cast<IntFn>(GetProcAddress(mod_, "get_num_feature"));
         auto num_target = reinterpret_cast<IntFn>(GetProcAddress(mod_, "get_num_target"));
@@ -61,11 +121,10 @@ public:
         if (std::strcmp(thr_type(), "float64") != 0 ||
             std::strcmp(leaf_type(), "float64") != 0)
             throw std::runtime_error("hand7 gesture DLL must use float64 thresholds and leaves");
-#else
-        throw std::runtime_error("hand7 gesture DLL is Windows-only");
-#endif
     }
+#endif
 
+public:
     ~Hand7DllModel() override {
 #ifdef _WIN32
         if (mod_) FreeLibrary(mod_);
@@ -102,26 +161,10 @@ public:
                 return;
             }
         }
-        int best = 0;
-        for (int i = 1; i < kClasses; ++i)
-            if (result[i] > result[best]) best = i;
-        confidence = result[best];
-        const int raw_class = confidence >= kThreshold ? best : 0;
-        int state = 0;
-        if (raw_class == 2)
-            state = 2;                       // fist: the only mapped OS trigger
-        // All other recognized classes (0, 1 palm, 3..6) map to legacy Neutral.
+        int raw_class = 0;
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            last_raw_class_ = raw_class;
-            if (state == pending_) {
-                ++pending_count_;
-            } else {
-                pending_ = state;
-                pending_count_ = 1;
-            }
-            if (pending_count_ >= kDebounce) stable_ = state;
-            cls = stable_;
+            policy_.update(result, cls, raw_class, confidence);
         }
 #else
         (void)f;
@@ -132,19 +175,17 @@ public:
      * IHandModel::classify() can only return the mapped legacy state and confidence. */
     int lastRawClass() const {
         std::lock_guard<std::mutex> lock(mutex_);
-        return last_raw_class_;
+        return policy_.lastRawClass();
     }
 
-    const char* name() const override { return "hand7 dll (7-class S5)"; }
+    const char* name() const override { return display_name_.c_str(); }
 
 private:
     void reset_state() {
         std::lock_guard<std::mutex> lock(mutex_);
-        pending_ = 0;
-        pending_count_ = 0;
-        stable_ = 0;
-        last_raw_class_ = 0;
+        policy_.reset();
     }
+    Hand7Policy policy_;
 
 #ifdef _WIN32
     using PredictFn = void(__cdecl*)(void*, int, void*);
@@ -155,11 +196,8 @@ private:
     PredictFn predict_ = nullptr;
 #endif
     std::string path_;
+    std::string display_name_;
     mutable std::mutex mutex_;
-    int pending_ = 0;
-    int pending_count_ = 0;
-    int stable_ = 0;
-    int last_raw_class_ = 0;
 };
 
 }  // namespace core

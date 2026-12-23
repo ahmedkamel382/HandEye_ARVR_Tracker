@@ -75,6 +75,13 @@ if(WIN32 AND OSI_BUILD_APPS)
     list(APPEND osi_local_targets os_integration_tray)
     list(APPEND osi_local_targets handeye_tray)
 
+    # Double-click launcher of the installed product (see packaging/README.md).
+    add_executable(HandEye WIN32 packaging/launcher/handeye_launcher.cpp packaging/launcher/handeye.rc)
+    target_compile_definitions(HandEye PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+    target_compile_features(HandEye PRIVATE cxx_std_17)
+    target_link_libraries(HandEye PRIVATE os_integration shell32 ole32 gdi32 dwmapi comctl32)
+    list(APPEND osi_local_targets HandEye)
+
     if(BUILD_TESTING)
         # Tray tests run inside os_integration_tests, so the number of ctest entries is unchanged.
         target_sources(os_integration_tests PRIVATE tests/test_tray_app.cpp)
@@ -100,9 +107,10 @@ if(WIN32 AND OSI_BUILD_APPS)
             target_compile_definitions(os_integration_capi PRIVATE OSI_CAPI_WITH_DSP=1)
         endif()
 
-        add_executable(HandEyeTester WIN32 tester/launcher/tester_launcher.cpp)
+        add_executable(HandEyeTester WIN32 tester/launcher/tester_launcher.cpp tester/launcher/tester.rc)
         target_compile_definitions(HandEyeTester PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
         target_compile_features(HandEyeTester PRIVATE cxx_std_17)
+        target_link_libraries(HandEyeTester PRIVATE gdi32 dwmapi comctl32)
         add_dependencies(HandEyeTester os_integration_capi)
         list(APPEND osi_local_targets os_integration_capi HandEyeTester)
 

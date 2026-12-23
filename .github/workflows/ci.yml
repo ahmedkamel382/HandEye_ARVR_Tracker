@@ -87,6 +87,8 @@ jobs:
             "ai_pipeline/gaze_intent/models/gesture_model.dll",
             "ai_pipeline/gaze_intent/models/gaze_pitch.dll",
             "ai_pipeline/gaze_intent/models/gaze_yaw.dll",
+            "ai_pipeline/gaze_intent/models/blink_adaptive_et.dll",
+            "ai_pipeline/gaze_intent/models/blink_adaptive_et_spec.json",
             "core_engine/generated/hand_forest/parity_cases.csv",
             "core_engine/generated/hand_forest/recipe.json",
             "core_engine/generated/gaze_forest/recipe.json"
@@ -361,11 +363,14 @@ jobs:
           if (-not $env:RUNNER_TEMP) { $tmpAvi = Join-Path $env:TEMP "ci_preflight_check.avi" }
           python -c "import cv2, numpy as np, sys; vw = cv2.VideoWriter(sys.argv[1], cv2.VideoWriter_fourcc(*'MJPG'), 60, (640, 480)); f = np.zeros((480, 640, 3), dtype=np.uint8); vw.write(f); vw.write(f); vw.release()" $tmpAvi
           try {
-            foreach ($mode in @("hybrid", "legacy")) {
+            foreach ($mode in @("hybrid", "legacy", "adaptive_ml")) {
               Write-Host "Running core_engine --check --blink-mode $mode ..."
               .\build\core_engine.exe --check --blink-mode $mode --ai-root "$PWD\ai_pipeline" --gaze-models "$PWD\ai_pipeline\gaze_intent\models" --video $tmpAvi
               if ($LASTEXITCODE -ne 0) { throw "core_engine --check --blink-mode $mode failed with exit code $LASTEXITCODE" }
             }
+            # adaptive_ml falls back to hybrid with only a warning, so also require that the model really loaded.
+            $adaptive = .\build\core_engine.exe --check --blink-mode adaptive_ml --ai-root "$PWD\ai_pipeline" --gaze-models "$PWD\ai_pipeline\gaze_intent\models" --video $tmpAvi
+            if (-not ($adaptive -match "^\[ OK \] adaptive blink")) { throw "core_engine did not load the adaptive blink model" }
             Write-Host "Running negative check for invalid --blink-mode ..."
             .\build\core_engine.exe --check --blink-mode invalid --video $tmpAvi
             $negExit = $LASTEXITCODE

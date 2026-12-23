@@ -67,7 +67,9 @@ def apply_theme(root: tk.Tk) -> None:
     style.configure("TNotebook", background=BG, borderwidth=0, tabmargins=(0, 4, 0, 0))
     style.configure("TNotebook.Tab", background=PANEL, foreground=MUTED, padding=(14, 7), borderwidth=0,
                     font=FONT_BOLD)
-    style.map("TNotebook.Tab", background=[("selected", PANEL_2)], foreground=[("selected", ACCENT)])
+    style.configure("TNotebook.Tab", lightcolor=PANEL, bordercolor=BG)
+    style.map("TNotebook.Tab", background=[("selected", PANEL_2)], foreground=[("selected", ACCENT)],
+              lightcolor=[("selected", PANEL_2)], bordercolor=[("selected", BORDER)], padding=[("selected", (14, 7))])
     style.configure("TButton", background=PANEL_2, foreground=TEXT, borderwidth=1, padding=(12, 6),
                     font=FONT_BOLD)
     style.map("TButton", background=[("active", BORDER), ("disabled", PANEL)],
@@ -102,8 +104,8 @@ class Scrollable(ttk.Frame):
         self.body = ttk.Frame(self.canvas, style="Panel.TFrame", padding=(14, 12))
         self._window = self.canvas.create_window((0, 0), window=self.body, anchor="nw")
         self.canvas.configure(yscrollcommand=bar.set)
+        bar.pack(side="right", fill="y")          # first, so a narrow window never squeezes it out
         self.canvas.pack(side="left", fill="both", expand=True)
-        bar.pack(side="right", fill="y")
         self.body.bind("<Configure>", lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
         self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(self._window, width=e.width))
         self.canvas.bind("<Enter>", lambda e: self.canvas.bind_all("<MouseWheel>", self._wheel))
@@ -113,10 +115,18 @@ class Scrollable(ttk.Frame):
         self.canvas.yview_scroll(int(-event.delta / 120), "units")
 
 
+def wrapped(label: ttk.Label) -> ttk.Label:
+    """Packs a text that always uses the full width of its panel."""
+    label.configure(justify="left")
+    label.bind("<Configure>", lambda e: label.configure(wraplength=max(e.width, 120)))
+    label.pack(anchor="w", fill="x")
+    return label
+
+
 def section(parent, title: str, hint: str = "") -> ttk.Frame:
     ttk.Label(parent, text=title, style="Head.TLabel").pack(anchor="w", pady=(10, 2))
     if hint:
-        ttk.Label(parent, text=hint, style="Muted.TLabel", wraplength=420, justify="left").pack(anchor="w")
+        wrapped(ttk.Label(parent, text=hint, style="Muted.TLabel"))
     frame = ttk.Frame(parent, style="Panel.TFrame")
     frame.pack(fill="x", pady=(6, 4))
     return frame
@@ -187,7 +197,7 @@ class Slider:
         ttk.Scale(row, from_=lo, to=hi, variable=self.var,
                   command=lambda _=None: (self._show(), on_change())).pack(fill="x")
         if hint:
-            ttk.Label(row, text=hint, style="Muted.TLabel", wraplength=420, justify="left").pack(anchor="w")
+            wrapped(ttk.Label(row, text=hint, style="Muted.TLabel"))
 
     def _show(self):
         self.value_label.configure(text=self.fmt.format(self.var.get()))
@@ -241,6 +251,11 @@ class TesterApp:
 
     # ---------------------------------------------------------------- layout
     def _set_icon(self):
+        try:
+            self.root.iconbitmap(default=str(Path(__file__).resolve().parent / "launcher" / "handeye_tester.ico"))
+            return
+        except tk.TclError:
+            pass        # no icon file: draw a simple one
         icon = tk.PhotoImage(width=32, height=32)
         for y in range(32):
             for x in range(32):
@@ -273,13 +288,13 @@ class TesterApp:
 
         body = ttk.Frame(self.root, padding=(18, 4, 18, 10))
         body.pack(fill="both", expand=True)
-        body.columnconfigure(0, weight=3)
-        body.columnconfigure(1, weight=2)
+        body.columnconfigure(0, weight=4, uniform="body")      # the camera gets the larger part
+        body.columnconfigure(1, weight=3, uniform="body")
         body.rowconfigure(0, weight=1)
 
         # Left: camera + screen map
         view = ttk.Frame(body, style="Panel.TFrame", padding=10)
-        view.grid(row=0, column=0, sticky="nsew", padx=(0, 12))
+        view.grid(row=0, column=0, rowspan=2, sticky="nsew", padx=(0, 12))
         view.columnconfigure(0, weight=1)
         view.rowconfigure(0, weight=4)
         view.rowconfigure(2, weight=1)
@@ -309,6 +324,7 @@ class TesterApp:
         self._build_live_tab(tabs)
         self._build_log_tab(tabs)
         self._build_help_tab(tabs)
+        self._build_run_bar(body)
 
         footer = ttk.Frame(self.root, padding=(18, 0, 18, 10))
         footer.pack(fill="x")
@@ -332,8 +348,8 @@ class TesterApp:
             rb = ttk.Radiobutton(card, text=f"{mode.title}", value=mode.key, variable=self.mode_var,
                                  style="Card.TRadiobutton", command=self._mode_changed)
             rb.pack(anchor="w")
-            desc = ttk.Label(card, text=mode.description, style="CardMuted.TLabel", wraplength=410, justify="left")
-            desc.pack(anchor="w", padx=(22, 0))
+            desc = wrapped(ttk.Label(card, text=mode.description, style="CardMuted.TLabel"))
+            desc.pack_configure(padx=(22, 0))
             for widget in (card, desc):
                 widget.bind("<Button-1>", lambda e, k=mode.key: (self.mode_var.set(k), self._mode_changed()))
 
@@ -366,11 +382,11 @@ class TesterApp:
         self.index_alpha = Slider(options, "Index finger smoothing (Engineer 2's tracker)", 0.05, 1.0, "{:.2f}",
                                   self._options_changed, "Lower = steadier but slower. 1.00 = off, so only Engineer 4's filter smooths.")
         self.index_alpha.set(TesterConfig.index_alpha)
-        self.parity_label = ttk.Label(options, text="", style="Muted.TLabel", wraplength=420, justify="left")
-        self.parity_label.pack(anchor="w", pady=(8, 2))
+        self.parity_label = wrapped(ttk.Label(options, text="", style="Muted.TLabel"))
+        self.parity_label.pack_configure(pady=(8, 2))
         ttk.Button(options, text="Match core_engine options", command=self.match_engine).pack(anchor="w")
-        self.gaze_note = ttk.Label(options, text="", style="Muted.TLabel", wraplength=420, justify="left")
-        self.gaze_note.pack(anchor="w", pady=(4, 0))
+        self.gaze_note = wrapped(ttk.Label(options, text="", style="Muted.TLabel"))
+        self.gaze_note.pack_configure(pady=(4, 0))
         cam = ttk.Frame(options, style="Panel.TFrame")
         cam.pack(fill="x", pady=(6, 0))
         ttk.Label(cam, text="Camera", style="Panel.TLabel").pack(side="left")
@@ -385,27 +401,24 @@ class TesterApp:
         res.pack(side="left", padx=6)
         res.bind("<<ComboboxSelected>>", lambda e: self._options_changed())
 
-        actions = section(b, "4  Run")
-        row1 = ttk.Frame(actions, style="Panel.TFrame")
-        row1.pack(fill="x")
-        self.run_button = ttk.Button(row1, text="▶  Start", style="Accent.TButton", command=self.toggle_run)
-        self.run_button.pack(side="left", fill="x", expand=True)
-        self.active_button = ttk.Button(row1, text="Pause output", command=self.toggle_active, state="disabled")
-        self.active_button.pack(side="left", fill="x", expand=True, padx=(8, 0))
-        row2 = ttk.Frame(actions, style="Panel.TFrame")
-        row2.pack(fill="x", pady=(8, 0))
-        self.record_button = ttk.Button(row2, text="●  Record CSV", command=self.toggle_record)
-        self.record_button.pack(side="left", fill="x", expand=True)
-        ttk.Button(row2, text="Run checks", command=self.run_checks).pack(side="left", fill="x", expand=True,
-                                                                         padx=(8, 0))
+    def _build_run_bar(self, body):
+        """Below the tabs, so that Start and Pause are in reach whatever tab is open or how far it is scrolled."""
+        actions = ttk.Frame(body, style="Panel.TFrame", padding=(14, 12))
+        actions.grid(row=1, column=1, sticky="ew", pady=(10, 0))
+        actions.columnconfigure((0, 1), weight=1, uniform="run")
+        self.run_button = ttk.Button(actions, text="▶  Start", style="Accent.TButton", command=self.toggle_run)
+        self.active_button = ttk.Button(actions, text="Pause output", command=self.toggle_active, state="disabled")
+        self.record_button = ttk.Button(actions, text="●  Record CSV", command=self.toggle_record)
+        checks = ttk.Button(actions, text="Run checks", command=self.run_checks)
+        for i, button in enumerate((self.run_button, self.active_button, self.record_button, checks)):
+            button.grid(row=i // 2, column=i % 2, sticky="ew", padx=(8 * (i % 2), 0), pady=(8 * (i // 2), 0))
 
     def _build_tuning_tab(self, tabs):
         page = Scrollable(tabs)
         tabs.add(page, text="  Tuning  ")
         b = page.body
-        ttk.Label(b, text="Changes apply instantly to the running test. They are NOT saved unless you press "
-                          "“Save as my settings”.", style="Muted.TLabel", wraplength=420,
-                  justify="left").pack(anchor="w")
+        wrapped(ttk.Label(b, text="Changes apply instantly to the running test. They are NOT saved unless you press "
+                                  "“Save as my settings”.", style="Muted.TLabel"))
         ch = self._tuning_changed
         s = {}
         g = section(b, "Cursor")
@@ -455,8 +468,8 @@ class TesterApp:
                               ("Load my saved settings", self.load_user_settings),
                               ("Save as my settings", self.save_user_settings)]:
             ttk.Button(buttons, text=text, command=command).pack(fill="x", pady=2)
-        self.tuning_status = ttk.Label(b, text="", style="Muted.TLabel", wraplength=420)
-        self.tuning_status.pack(anchor="w", pady=6)
+        self.tuning_status = wrapped(ttk.Label(b, text="", style="Muted.TLabel"))
+        self.tuning_status.pack_configure(pady=6)
 
     def _build_live_tab(self, tabs):
         page = Scrollable(tabs)
@@ -507,7 +520,7 @@ class TesterApp:
             ("What is this?", "A test bench for the HandEye tracker. It runs your teammates' trackers exactly as "
              "they are and feeds them into Engineer 5's real mouse logic (OsController), so you can check one part "
              "at a time."),
-            ("How to test", "1. Pick a test.  2. Keep Simulation on.  3. Press Start (F5).  Watch the camera view "
+            ("How to test", "1. Pick a test.  2. Keep Simulation on.  3. Press Start (F5), below the tabs.  Watch the camera view "
              "and the 'Where the cursor goes' map. Switch tests while running; the camera stays on."),
             ("Index finger only", "Point with your index finger. The cursor should follow smoothly with no clicks. "
              "Good first test for lighting and camera position."),
@@ -528,7 +541,7 @@ class TesterApp:
         ]
         for title, body in text:
             ttk.Label(b, text=title, style="Head.TLabel").pack(anchor="w", pady=(10, 2))
-            ttk.Label(b, text=body, style="Panel.TLabel", wraplength=420, justify="left").pack(anchor="w")
+            wrapped(ttk.Label(b, text=body, style="Panel.TLabel"))
 
     # ---------------------------------------------------------------- logging
     def _log_from_engine(self, text: str):
@@ -612,7 +625,7 @@ class TesterApp:
                 differs.append("your settings file has an error")
             self.parity_label.configure(
                 text=("Differs from core_engine: " + "; ".join(differs) + "." if differs else
-                      "Options match core_engine. (Python trackers: timings are not the engine's latency.)"),
+                      "Options match core_engine as HandEye.exe starts it. (Python trackers: timings are not the engine's latency.)"),
                 foreground=WARN if differs else GOOD)
         uncalibrated = mode.gaze == "pointer" and gaze_is_uncalibrated(self.engine.settings_text(),
                                                                        self.lib.default_settings_ini())
@@ -1204,17 +1217,19 @@ def system_checks(lib: osi_capi.OsiLibrary, camera: bool, camera_index: int) -> 
         probe.close()
     assets = [REPO / "assets" / n for n in ("hand_landmarker.task", "face_landmarker.task", "hand_gesture_rf.pkl")]
     assets += [REPO / "ai_pipeline" / "gaze_intent" / "models" / n
-               for n in ("gesture_model.dll", "gaze_pitch.dll", "gaze_yaw.dll")]
+               for n in ("gesture_model.dll", "gaze_pitch.dll", "gaze_yaw.dll",
+                         "blink_adaptive_et.dll", "blink_adaptive_et_spec.json")]
     for path in assets:
         results.append((path.is_file(), f"Model file {path.name}", "" if path.is_file() else f"missing: {path}"))
     prepare_ai_imports()
+    remedy = "reinstall HandEye" if (REPO / "runtime" / "python").is_dir() else "run setup.bat"
     for module, hint in [("cv2", "opencv-python"), ("mediapipe", "mediapipe"), ("sklearn", "scikit-learn"),
                          ("tl2cgen", "tl2cgen (gaze models)")]:
         try:
             __import__(module)
             results.append((True, f"Python package {module}", ""))
         except Exception as error:
-            results.append((False, f"Python package {module}", f"{error} - run setup.bat ({hint})"))
+            results.append((False, f"Python package {module}", f"{error} - {remedy} ({hint})"))
     for module in ("index_tracker", "hand_tracker", "gaze_intent"):
         try:
             __import__(module)

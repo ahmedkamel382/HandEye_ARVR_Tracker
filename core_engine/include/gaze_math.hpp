@@ -4,6 +4,7 @@
 //      -> HybridBlinkDetector v2 (poison-resistant baseline + slow EMA + eyeBlink/eyeLookDown +
 //         pitch/sy-compensated EAR fusion + wall-clock EMA + Schmitt-trigger hysteresis) -> state
 //         (or explicit legacy gesture_model.dll fallback strictly wrapped by P0 finite guards)
+//         (or, opt-in, the 51-feature adaptive ML classifier: see blink_adaptive.hpp)
 //      -> pitch / yaw models (gaze_pitch.dll = direct absolute world pitch, gaze_yaw.dll = eye-in-socket yaw)
 //      -> abs_yaw = rel_yaw + head_yaw, rel_pitch = abs_pitch - head_pitch (raw, bypassing C++ EMA for DSP)
 // Like the Python: during calibration (state -1) and with no face (state 0) all four angles are NaN (the Python's
@@ -18,6 +19,7 @@
 #include <limits>
 #include <string>
 #include <vector>
+#include "blink_adaptive.hpp"
 #include "forest.hpp"
 #include "tracking_types.hpp"
 
@@ -179,7 +181,8 @@ namespace core {
         return std::string(line);
     }
 
-    enum class BlinkMode { Hybrid = 0, LegacyForest = 1 };
+    // AdaptiveMl without a model, or on a frame without blendshapes, runs the hybrid detector (AdaptiveBlinkDetector).
+    enum class BlinkMode { Hybrid = 0, LegacyForest = 1, AdaptiveMl = 2 };
 
     class GazeNative {
     public:
@@ -194,8 +197,8 @@ namespace core {
 
         GazeNative(IForest* wink, IRegressor* pitch, IRegressor* yaw,
                    int calibration_frames = 30, int window = 10,
-                   BlinkMode blink_mode = BlinkMode::Hybrid)
-            : wink_(wink), pitch_(pitch), yaw_(yaw), calib_target_(calibration_frames),
+                   BlinkMode blink_mode = BlinkMode::Hybrid, IProbClassifier* adaptive = nullptr)
+            : wink_(wink), pitch_(pitch), yaw_(yaw), adaptive_(adaptive), calib_target_(calibration_frames),
               window_(static_cast<size_t>(window)), blink_mode_(blink_mode) {}
 
         bool calibrated() const { return calibrated_; }
@@ -204,8 +207,11 @@ namespace core {
         double baselineRightEar() const { return base_r_; }
         double baselineBsLeft() const { return base_bs_l_; }
         double baselineBsRight() const { return base_bs_r_; }
-        double lastScoreL() const { return score_l_; }
-        double lastScoreR() const { return score_r_; }
+        // Scores of the detector that produced the last frame (AdaptiveMl switches to hybrid on fallback frames).
+        double lastScoreL() const { return adaptive_frame_ ? adaptive_score_l_ : score_l_; }
+        double lastScoreR() const { return adaptive_frame_ ? adaptive_score_r_ : score_r_; }
+        // The adaptive classifier's smoothed probabilities [neutral, left, right, closure].
+        const double* adaptiveEma() const { return adaptive_hysteresis_.ema(); }
 
         void recalibrate() {
             calibrated_ = false;
@@ -219,6 +225,7 @@ namespace core {
             cal_bs_l_.clear();
             cal_bs_r_.clear();
             cal_sy_.clear();
+            adaptive_features_.reset();
             resetTrackingState();
         }
 
@@ -312,7 +319,7 @@ namespace core {
 
             // 3. Startup calibration phase (returns state == -1 and NaN angles, incl. completing frame)
             if (!calibrated_) {
-                if (blink_mode_ == BlinkMode::Hybrid) {
+                if (blink_mode_ != BlinkMode::LegacyForest) {          // AdaptiveMl calibrates exactly like Hybrid
                     updateHybridCalibration(raw_l, raw_r, head_pitch, sy, has_bs, bs);
                 } else {
                     if (raw_l > kCalibEarEps && raw_r > kCalibEarEps) {
@@ -391,6 +398,9 @@ namespace core {
             if (blink_mode_ == BlinkMode::Hybrid) {
                 out.state = stepHybridBlink(raw_l, raw_r, head_pitch, sy, ts_ms, capture_s, has_bs, bs,
                                             norm_l, norm_r, out_score_l, out_score_r, det_mode);
+            } else if (blink_mode_ == BlinkMode::AdaptiveMl) {
+                out.state = stepAdaptiveBlink(raw_l, raw_r, head_pitch, head_yaw, sy, ts_ms, capture_s, has_bs, bs,
+                                              norm_l, norm_r, out_score_l, out_score_r, det_mode);
             } else {
                 const double left = base_l_ > 0.0 ? raw_l / base_l_ : 0.0;
                 const double right = base_r_ > 0.0 ? raw_r / base_r_ : 0.0;
@@ -750,6 +760,43 @@ namespace core {
             return state;
         }
 
+        // AdaptiveBlinkDetector.step(). The hybrid detector's own state (prev_state_, scores, clock, baselines) is not
+        // touched on a classifier frame: the Python keeps a separate fallback detector, so a fallback frame must
+        // continue from the last FALLBACK frame, not from the classifier's state.
+        int stepAdaptiveBlink(double raw_l, double raw_r, double head_pitch_deg, double head_yaw_deg, double sy,
+                              int64_t ts_ms, double capture_s,
+                              bool has_bs, const double bs[8],
+                              double& out_norm_l, double& out_norm_r,
+                              double& out_score_l, double& out_score_r,
+                              const char*& out_mode) {
+            adaptive_frame_ = adaptive_ && has_bs;
+            if (!adaptive_frame_) {
+                const int state = stepHybridBlink(raw_l, raw_r, head_pitch_deg, sy, ts_ms, capture_s, has_bs, bs,
+                                                  out_norm_l, out_norm_r, out_score_l, out_score_r, out_mode);
+                out_mode = has_bs ? "adaptive_fallback_hybrid_bs_ear" : "adaptive_fallback_hybrid_ear_only";
+                return state;
+            }
+            out_norm_l = base_l_ > 0.0 ? raw_l / base_l_ : 0.0;
+            out_norm_r = base_r_ > 0.0 ? raw_r / base_r_ : 0.0;
+
+            const double now_s = (std::isfinite(capture_s) && capture_s >= 0.0) ? capture_s
+                               : (ts_ms >= 0)                                   ? double(ts_ms) / 1000.0
+                               : (adaptive_time_s_ >= 0.0)                      ? adaptive_time_s_ + kDefaultDtS
+                                                                                : 0.0;
+            adaptive_time_s_ = now_s;
+
+            float features[kAdaptiveBlinkFeatures];
+            double probs[kBlinkClasses];
+            adaptive_features_.step(now_s, out_norm_l, out_norm_r, bs, sy, head_pitch_deg, head_yaw_deg, features);
+            adaptive_->predictProba(features, probs);                  // false = the safe neutral answer, already in probs
+            const int state = adaptive_hysteresis_.step(probs, now_s);
+            const double* ema = adaptive_hysteresis_.ema();
+            out_score_l = adaptive_score_l_ = clampUnit(ema[1] + ema[3]);
+            out_score_r = adaptive_score_r_ = clampUnit(ema[2] + ema[3]);
+            out_mode = "adaptive_ml_dll";
+            return state;
+        }
+
         // The Python's INVALID_ANGLE sentinel: NaN (-1 deg is a valid angle). x = y = -1 keeps detected() false.
         static void markInvalid(ModuleOut& o) {
             constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
@@ -776,6 +823,10 @@ namespace core {
             eye_closed_l_ = false;
             eye_closed_r_ = false;
             prev_state_ = 0;
+            adaptive_features_.resetTemporalWindows();                 // keeps the learned open-eye baseline
+            adaptive_hysteresis_.reset();
+            adaptive_time_s_ = -1.0;
+            adaptive_frame_ = false;
             if (!calibrated_) {
                 calib_frames_ = 0;
                 sum_l_ = 0.0;
@@ -863,6 +914,7 @@ namespace core {
 
         IForest* wink_;
         IRegressor* pitch_, * yaw_;
+        IProbClassifier* adaptive_;                                     // may be null: hybrid fallback
         int calib_target_;
         size_t window_;
         BlinkMode blink_mode_ = BlinkMode::Hybrid;
@@ -878,6 +930,11 @@ namespace core {
         double score_l_ = 0.0, score_r_ = 0.0;
         bool eye_closed_l_ = false, eye_closed_r_ = false;
         int prev_state_ = 0;
+        Adaptive51StreamExtractor adaptive_features_;
+        MulticlassProbHysteresis adaptive_hysteresis_;
+        double adaptive_time_s_ = -1.0;
+        double adaptive_score_l_ = 0.0, adaptive_score_r_ = 0.0;
+        bool adaptive_frame_ = false;
         std::deque<double> hist_l_, hist_r_;
     };
 

@@ -39,13 +39,16 @@ if (-not (Test-Path $venvPython)) { throw "No Python environment at $Venv. Run s
 $pyHome = (& $venvPython -c "import sys; print(sys.base_prefix)").Trim()
 $pySite = "$Venv\Lib\site-packages"
 
+# Visual Studio 2022 (17.x) or newer, any edition, with the C++ tools.
+$vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+$vs = if (Test-Path $vswhere) {
+    & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -version '[17.0,)' -property installationPath
+}
+if (-not $vs) { throw 'Visual Studio 2022 or newer with "Desktop development with C++" was not found.' }
+
 # ---------------------------------------------------------------- build
 if (-not $SkipBuild) {
     Step 'Configure'
-    $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-    $vs = if (Test-Path $vswhere) { & $vswhere -latest -version '[17.0,18.0)' -property installationPath }
-    if (-not $vs) { $vs = "$env:ProgramFiles\Microsoft Visual Studio\2022\Community" }
-    if (-not (Test-Path "$vs\VC\Auxiliary\Build\vcvars64.bat")) { throw 'Visual Studio 2022 with C++ was not found.' }
     & cmd.exe /d /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul 2>&1 && set" | ForEach-Object {
         if ($_ -match '^([^=]+)=(.*)$') { Set-Item -Path "env:$($matches[1])" -Value $matches[2] }
     }
@@ -84,9 +87,11 @@ if (Test-Path $Stage) { Remove-Item -Recurse -Force $Stage }
 New-Item -ItemType Directory -Force $Stage | Out-Null
 
 $osi = "$Build\core_engine\os_integration"
-Copy-Item "$Build\core_engine.exe", "$Build\*.dll", "$osi\HandEye.exe", "$osi\HandEyeTester.exe", "$osi\os_integration_capi.dll" $Stage
+# Python's debug libraries (python311_d.dll) are there when the build PC has them installed; nothing here uses them.
+Copy-Item "$Build\*.dll" $Stage -Exclude '*_d.dll'
+Copy-Item "$Build\core_engine.exe", "$osi\HandEye.exe", "$osi\HandEyeTester.exe", "$osi\os_integration_capi.dll" $Stage
 
-$crt = Get-ChildItem "$env:ProgramFiles\Microsoft Visual Studio\2022\*\VC\Redist\MSVC\*\x64\Microsoft.VC143.CRT" -Directory |
+$crt = Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC14*.CRT" -Directory |
        Sort-Object { [version]$_.Parent.Parent.Name } | Select-Object -Last 1
 if (-not $crt) { throw 'The Visual C++ runtime files were not found in Visual Studio.' }
 Copy-Item "$($crt.FullName)\*.dll" $Stage
@@ -95,21 +100,16 @@ Copy-Item "$($crt.FullName)\*.dll" $Stage
 $python = "$Stage\runtime\python"
 Copy-Tree $pyHome $python @("$pyHome\Doc", "$pyHome\include", "$pyHome\libs", "$pyHome\Scripts", "$pyHome\Tools",
     "$pyHome\Lib\site-packages", "$pyHome\Lib\test", "$pyHome\Lib\idlelib", "$pyHome\Lib\ensurepip",
-    "$pyHome\Lib\lib2to3", "$pyHome\Lib\turtledemo") @('NEWS.txt')
+    "$pyHome\Lib\lib2to3", "$pyHome\Lib\turtledemo") @('NEWS.txt', '*_d.dll', '*_d.pyd', '*_d.exe', '*.pdb')
 Copy-Item "$($crt.FullName)\*.dll" $python
 
 # tl2cgen (used by the tester) insists that this folder exists.
 New-Item -ItemType Directory -Force "$python\Library\bin" | Out-Null
 
-# Packages: runtime dependencies only (no pip, test tools or build tools).
-$exclude = @('pip', 'pip-*', 'setuptools', 'setuptools-*', 'pkg_resources', '_distutils_hack', 'pytest', 'pytest-*', '_pytest',
-             'iniconfig*', 'pluggy*', 'pybind11', 'pybind11-*', 'pygments', 'Pygments-*', 'pygments-*')
-$skip = Get-ChildItem $pySite | Where-Object { $n = $_.Name; $exclude | Where-Object { $n -like $_ } } | ForEach-Object FullName
-# "tests" folders belong to the scientific packages' own test suites.
-$skip += Get-ChildItem "$pySite\scipy", "$pySite\sklearn", "$pySite\numpy", "$pySite\matplotlib", "$pySite\joblib" -Recurse -Directory -Filter 'tests' -ErrorAction SilentlyContinue |
-         Where-Object Name -in 'tests', 'test' | ForEach-Object FullName
-$skip += "$pySite\mediapipe\tasks\python\test"
-Copy-Tree $pySite "$python\Lib\site-packages" $skip @('distutils-precedence.pth', 'py.py')
+# Packages: an allow list. The project environment may also hold notebooks, torch and other training tools.
+Invoke-Native 'Copying the Python packages' {
+    & $venvPython "$PSScriptRoot\bundle_packages.py" "$PSScriptRoot\requirements-runtime.txt" "$python\Lib\site-packages"
+}
 
 # The AI scripts and models the engine and the tester load. No datasets, notebooks or training code.
 foreach ($file in @(
@@ -140,7 +140,9 @@ Copy-Item "$pyHome\LICENSE.txt" "$Stage\licenses\python.txt"
 
 # Compile the scripts now: the install folder is read-only for normal users. Hash-based files ignore timestamps.
 $env:PYTHONHOME = $null; $env:PYTHONPATH = $null
-& "$python\python.exe" -I -m compileall -q -j 4 --invalidation-mode unchecked-hash "$python\Lib" "$Stage\ai_pipeline" "$Stage\core_engine" 2>&1 | Select-Object -Last 3
+Invoke-Native 'Compiling the Python files' {
+    & "$python\python.exe" -I -m compileall -q -j 4 --invalidation-mode unchecked-hash "$python\Lib" "$Stage\ai_pipeline" "$Stage\core_engine"
+}
 
 # ---------------------------------------------------------------- verify
 Step 'Verify'
@@ -186,7 +188,13 @@ try {
     $code = $LASTEXITCODE
     $ErrorActionPreference = 'Stop'
     if ($code -ne 0) { throw 'The packaged Python cannot run the trackers.' }
-} finally { Pop-Location; $env:AI_PIPELINE_ROOT = $null }
+} finally {
+    Pop-Location
+    $env:AI_PIPELINE_ROOT = $null
+    Remove-Item "$Repo\out\package\probe.py"
+}
+$debug = Get-ChildItem $Stage -Recurse -Include '*.pdb', '*_d.dll', '*_d.pyd', '*_d.exe'
+if ($debug) { throw "Debug files in the package: $($debug[0].FullName)" }
 
 $files = Get-ChildItem $Stage -Recurse -File
 '{0} files, {1:N0} MB' -f $files.Count, (($files | Measure-Object Length -Sum).Sum / 1MB)

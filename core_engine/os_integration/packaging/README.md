@@ -7,7 +7,7 @@ Visual Studio or repository.
 powershell -ExecutionPolicy Bypass -File core_engine\os_integration\packaging\build_package.ps1
 ```
 
-* Needs the normal project setup (`setup.bat`, Visual Studio 2022) and [Inno Setup 6 or 7](https://jrsoftware.org/isinfo.php).
+* Needs the normal project setup (`setup.bat`, Visual Studio 2022 or newer with C++) and [Inno Setup 6 or 7](https://jrsoftware.org/isinfo.php).
 * `-VcpkgInstalled <folder>` reuses an existing `vcpkg_installed`; `-SkipBuild` only assembles again.
 * Output: `out\package\HandEye` (the program folder) and `out\package\HandEye-Setup-<version>.exe`.
 
@@ -43,8 +43,10 @@ once, and explain a failed start. `HandEyeTester.exe` also works from a build fo
   that *generated* header in its own build folder with paths relative to the install folder. No source file changes.
   `HandEye.exe` starts the engine from the install folder, which is what makes the paths resolve, so
   `core_engine.exe` must not be started from another folder.
-* **Bundled Python.** `runtime\python` is the build PC's Python 3.11 standard library plus the runtime packages.
-  pip, test tools, training code, datasets and notebooks are left out.
+* **Bundled Python.** `runtime\python` is the build PC's Python 3.11 standard library plus the packages in
+  `requirements-runtime.txt` and what those need (`bundle_packages.py`). Anything else in `.venv`, such as torch or
+  Jupyter, stays out, so the package has the same content on every build PC. matplotlib is in because MediaPipe imports it.
+  A new import in the engine or the tester must be added to that file.
 * **Blink detection.** `HandEye.exe` starts the engine with `--blink-mode adaptive_ml` (`blink_adaptive_et.dll`, the
   adaptive model). The engine checks the file's SHA-256 and uses the hybrid detector if it is missing or changed;
   `engine.log` then has a `[warning]` line. To compare or go back: `HandEye.exe --blink-mode hybrid`. The engine's own

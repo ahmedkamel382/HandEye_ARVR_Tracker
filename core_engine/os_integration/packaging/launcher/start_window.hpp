@@ -61,6 +61,7 @@ public:
         detail_ = detail;
         rows_ = std::move(rows);
         if (hwnd_ != nullptr) {
+            KillTimer(hwnd_, 1); // only the loading bar moves
             place();
             repaint();
         }

@@ -414,9 +414,11 @@ class GazeSource:
 
     def process(self, rgb_mirrored: np.ndarray) -> GazeObs:
         start = time.perf_counter()
-        ts = max(int((start - self._start) * 1000.0), self._last_ms + 1)   # strictly increasing for MediaPipe
+        capture_s = start - self._start         # exact time for the blink detector, as in core_engine
+        ts = max(int(capture_s * 1000.0), self._last_ms + 1)   # strictly increasing for MediaPipe
         self._last_ms = ts
-        yaw, pitch, head_yaw, head_pitch, state, landmarks = self.tracker.process_frame(rgb_mirrored, ts)
+        yaw, pitch, head_yaw, head_pitch, state, landmarks = self.tracker.process_frame(
+            rgb_mirrored, ts, capture_s=capture_s)
         obs = GazeObs(state=int(state), yaw=yaw, pitch=pitch, head_yaw=head_yaw, head_pitch=head_pitch,
                       landmarks=landmarks, face=landmarks is not None)
         if self.module.is_valid_output(yaw, pitch):

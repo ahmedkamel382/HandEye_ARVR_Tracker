@@ -1,0 +1,646 @@
+{
+  "csv": "/kaggle/input/hand7-features/hand7_features.csv",
+  "python_version": "3.13.18",
+  "sklearn_version": "1.6.1",
+  "split_subjects": {
+    "train": 19045,
+    "val": 2381,
+    "test": 2381
+  },
+  "models": {
+    "A": {
+      "val": {
+        "macro_f1": 0.9182228032602918,
+        "accuracy": 0.9169856835701925,
+        "confusion_matrix": [
+          [
+            3192,
+            34,
+            42,
+            43,
+            144,
+            12,
+            16
+          ],
+          [
+            32,
+            2671,
+            2,
+            8,
+            1,
+            10,
+            3
+          ],
+          [
+            149,
+            6,
+            2209,
+            85,
+            9,
+            6,
+            22
+          ],
+          [
+            93,
+            49,
+            73,
+            2323,
+            53,
+            5,
+            10
+          ],
+          [
+            147,
+            9,
+            10,
+            47,
+            2315,
+            1,
+            12
+          ],
+          [
+            65,
+            11,
+            9,
+            9,
+            4,
+            2478,
+            92
+          ],
+          [
+            68,
+            2,
+            84,
+            41,
+            11,
+            54,
+            2298
+          ]
+        ],
+        "classification_report": {
+          "no_gesture": {
+            "precision": 0.8521089161772557,
+            "recall": 0.9164513350559862,
+            "f1-score": 0.8831096970535344,
+            "support": 3483.0
+          },
+          "palm": {
+            "precision": 0.9601006470165349,
+            "recall": 0.9794646131279795,
+            "f1-score": 0.9696859684153204,
+            "support": 2727.0
+          },
+          "fist": {
+            "precision": 0.9094277480444627,
+            "recall": 0.8885760257441674,
+            "f1-score": 0.8988809766022381,
+            "support": 2486.0
+          },
+          "dislike": {
+            "precision": 0.9088419405320813,
+            "recall": 0.8914044512663085,
+            "f1-score": 0.9000387446726075,
+            "support": 2606.0
+          },
+          "like": {
+            "precision": 0.9124950729207726,
+            "recall": 0.9110586383313656,
+            "f1-score": 0.9117762898779047,
+            "support": 2541.0
+          },
+          "peace": {
+            "precision": 0.965705378020265,
+            "recall": 0.9287856071964018,
+            "f1-score": 0.9468857470385939,
+            "support": 2668.0
+          },
+          "one": {
+            "precision": 0.9368120668569099,
+            "recall": 0.8983580922595777,
+            "f1-score": 0.917182199161844,
+            "support": 2558.0
+          },
+          "accuracy": 0.9169856835701925,
+          "macro avg": {
+            "precision": 0.9207845385097545,
+            "recall": 0.9162998232831123,
+            "f1-score": 0.9182228032602918,
+            "support": 19069.0
+          },
+          "weighted avg": {
+            "precision": 0.9180809950177953,
+            "recall": 0.9169856835701925,
+            "f1-score": 0.917173977570441,
+            "support": 19069.0
+          }
+        }
+      },
+      "params": {
+        "n_estimators": 200,
+        "min_samples_leaf": 2,
+        "max_features": "sqrt",
+        "max_depth": 16,
+        "class_weight": null
+      },
+      "rows": {
+        "train": 158864,
+        "val": 19069,
+        "test": 17088,
+        "search_users": 9407,
+        "total_train_users": 15679
+      }
+    },
+    "B": {
+      "val": {
+        "macro_f1": 0.9118042212005816,
+        "accuracy": 0.9100184065211675,
+        "confusion_matrix": [
+          [
+            2994,
+            24,
+            44,
+            32,
+            119,
+            164,
+            52
+          ],
+          [
+            41,
+            2660,
+            1,
+            12,
+            3,
+            7,
+            3
+          ],
+          [
+            127,
+            3,
+            2232,
+            89,
+            11,
+            4,
+            20
+          ],
+          [
+            79,
+            52,
+            73,
+            2334,
+            53,
+            4,
+            11
+          ],
+          [
+            115,
+            10,
+            12,
+            46,
+            2342,
+            1,
+            15
+          ],
+          [
+            87,
+            9,
+            12,
+            11,
+            3,
+            2456,
+            90
+          ],
+          [
+            77,
+            3,
+            92,
+            41,
+            9,
+            50,
+            2286
+          ]
+        ],
+        "classification_report": {
+          "no_gesture": {
+            "precision": 0.8505681818181818,
+            "recall": 0.8731408573928259,
+            "f1-score": 0.8617067203914233,
+            "support": 3429.0
+          },
+          "palm": {
+            "precision": 0.9634190510684535,
+            "recall": 0.9754308764209755,
+            "f1-score": 0.9693877551020408,
+            "support": 2727.0
+          },
+          "fist": {
+            "precision": 0.9051094890510949,
+            "recall": 0.8978278358809332,
+            "f1-score": 0.901453957996769,
+            "support": 2486.0
+          },
+          "dislike": {
+            "precision": 0.9099415204678363,
+            "recall": 0.8956254796623178,
+            "f1-score": 0.9027267453103849,
+            "support": 2606.0
+          },
+          "like": {
+            "precision": 0.9220472440944882,
+            "recall": 0.9216843762298308,
+            "f1-score": 0.9218657744538477,
+            "support": 2541.0
+          },
+          "peace": {
+            "precision": 0.9143708116157856,
+            "recall": 0.9205397301349325,
+            "f1-score": 0.9174449010085917,
+            "support": 2668.0
+          },
+          "one": {
+            "precision": 0.9228905934598305,
+            "recall": 0.893666927286943,
+            "f1-score": 0.9080436941410129,
+            "support": 2558.0
+          },
+          "accuracy": 0.9100184065211675,
+          "macro avg": {
+            "precision": 0.9126209845108102,
+            "recall": 0.9111308690012513,
+            "f1-score": 0.9118042212005816,
+            "support": 19015.0
+          },
+          "weighted avg": {
+            "precision": 0.9102534499365595,
+            "recall": 0.9100184065211675,
+            "f1-score": 0.9100611563836523,
+            "support": 19015.0
+          }
+        }
+      },
+      "params": {
+        "n_estimators": 200,
+        "min_samples_leaf": 2,
+        "max_features": "sqrt",
+        "max_depth": 16,
+        "class_weight": null
+      },
+      "rows": {
+        "train": 158608,
+        "val": 19015,
+        "test": 17398,
+        "search_users": 10254,
+        "total_train_users": 17090
+      }
+    }
+  },
+  "winner": "A",
+  "winner_test": {
+    "macro_f1": 0.9055492794548835,
+    "accuracy": 0.9042602996254682,
+    "confusion_matrix": [
+      [
+        2416,
+        32,
+        33,
+        33,
+        120,
+        13,
+        13
+      ],
+      [
+        44,
+        2434,
+        0,
+        18,
+        6,
+        3,
+        0
+      ],
+      [
+        133,
+        9,
+        2100,
+        71,
+        11,
+        3,
+        16
+      ],
+      [
+        117,
+        43,
+        79,
+        2185,
+        36,
+        5,
+        11
+      ],
+      [
+        193,
+        5,
+        5,
+        47,
+        2024,
+        5,
+        17
+      ],
+      [
+        66,
+        15,
+        8,
+        13,
+        9,
+        2169,
+        96
+      ],
+      [
+        91,
+        2,
+        89,
+        51,
+        8,
+        67,
+        2124
+      ]
+    ],
+    "classification_report": {
+      "no_gesture": {
+        "precision": 0.7895424836601307,
+        "recall": 0.9082706766917293,
+        "f1-score": 0.8447552447552448,
+        "support": 2660.0
+      },
+      "palm": {
+        "precision": 0.9582677165354331,
+        "recall": 0.9716566866267465,
+        "f1-score": 0.9649157581764123,
+        "support": 2505.0
+      },
+      "fist": {
+        "precision": 0.9075194468452895,
+        "recall": 0.8962868117797695,
+        "f1-score": 0.9018681554648915,
+        "support": 2343.0
+      },
+      "dislike": {
+        "precision": 0.9036393713813069,
+        "recall": 0.8824717285945073,
+        "f1-score": 0.8929301185124643,
+        "support": 2476.0
+      },
+      "like": {
+        "precision": 0.9141824751580849,
+        "recall": 0.8815331010452961,
+        "f1-score": 0.8975609756097561,
+        "support": 2296.0
+      },
+      "peace": {
+        "precision": 0.9576158940397351,
+        "recall": 0.9128787878787878,
+        "f1-score": 0.9347123464770524,
+        "support": 2376.0
+      },
+      "one": {
+        "precision": 0.932806324110672,
+        "recall": 0.8733552631578947,
+        "f1-score": 0.9021023571883627,
+        "support": 2432.0
+      },
+      "accuracy": 0.9042602996254682,
+      "macro avg": {
+        "precision": 0.9090819588186646,
+        "recall": 0.9037790079678187,
+        "f1-score": 0.9055492794548835,
+        "support": 17088.0
+      },
+      "weighted avg": {
+        "precision": 0.9074915783821609,
+        "recall": 0.9042602996254682,
+        "f1-score": 0.9049464217511435,
+        "support": 17088.0
+      }
+    }
+  },
+  "threshold": {
+    "sweep": [
+      {
+        "threshold": 0.0,
+        "false_gesture_rate": 0.09172932330827067,
+        "gesture_recall": 0.9553645688938176,
+        "macro_f1": 0.9055492794548835
+      },
+      {
+        "threshold": 0.3,
+        "false_gesture_rate": 0.08609022556390977,
+        "gesture_recall": 0.9514832270584974,
+        "macro_f1": 0.9054944173135911
+      },
+      {
+        "threshold": 0.4,
+        "false_gesture_rate": 0.07067669172932331,
+        "gesture_recall": 0.9347102855558636,
+        "macro_f1": 0.9025023546535482
+      },
+      {
+        "threshold": 0.5,
+        "false_gesture_rate": 0.0518796992481203,
+        "gesture_recall": 0.9089270862212365,
+        "macro_f1": 0.8951471295055776
+      },
+      {
+        "threshold": 0.6,
+        "false_gesture_rate": 0.034210526315789476,
+        "gesture_recall": 0.880024951483227,
+        "macro_f1": 0.8839570737052614
+      },
+      {
+        "threshold": 0.7,
+        "false_gesture_rate": 0.01992481203007519,
+        "gesture_recall": 0.847588023288051,
+        "macro_f1": 0.8684204026972011
+      },
+      {
+        "threshold": 0.8,
+        "false_gesture_rate": 0.010902255639097745,
+        "gesture_recall": 0.8099528694205711,
+        "macro_f1": 0.8474448341004589
+      }
+    ],
+    "chosen": {
+      "threshold": 0.6,
+      "false_gesture_rate": 0.034210526315789476,
+      "gesture_recall": 0.880024951483227,
+      "macro_f1": 0.8839570737052614
+    }
+  },
+  "balancing": {
+    "A": {
+      "avg_target_per_class": 26899.5,
+      "class0_target_total": 33624,
+      "real_no_gesture_kept": 33624,
+      "folded_per_label_cap": 0,
+      "final_rows": 195021,
+      "final_by_class": {
+        "0": 33624,
+        "1": 27986,
+        "2": 25658,
+        "3": 27104,
+        "4": 26212,
+        "5": 27169,
+        "6": 27268
+      },
+      "final_by_source_class": {
+        "cls150": {
+          "0": 5369,
+          "1": 88,
+          "2": 548,
+          "3": 309,
+          "4": 292,
+          "5": 227,
+          "6": 230
+        },
+        "det120k": {
+          "0": 91
+        },
+        "det30k": {
+          "0": 16
+        },
+        "zip500": {
+          "0": 28148,
+          "1": 27898,
+          "2": 25110,
+          "3": 26795,
+          "4": 25920,
+          "5": 26942,
+          "6": 27038
+        }
+      },
+      "final_by_source_label": {
+        "cls150": {
+          "dislike": 309,
+          "fist": 548,
+          "like": 292,
+          "no_gesture": 5369,
+          "one": 230,
+          "palm": 88,
+          "peace": 227
+        },
+        "det120k": {
+          "no_gesture": 91
+        },
+        "det30k": {
+          "no_gesture": 16
+        },
+        "zip500": {
+          "dislike": 26795,
+          "fist": 25110,
+          "like": 25920,
+          "no_gesture": 28148,
+          "one": 27038,
+          "palm": 27898,
+          "peace": 26942
+        }
+      },
+      "strata": [
+        "source",
+        "Session"
+      ]
+    },
+    "B": {
+      "avg_target_per_class": 26899.5,
+      "class0_target_total": 33624,
+      "real_no_gesture_kept": 16812,
+      "folded_per_label_cap": 1401,
+      "final_rows": 195021,
+      "final_by_class": {
+        "0": 33624,
+        "1": 27986,
+        "2": 25658,
+        "3": 27104,
+        "4": 26212,
+        "5": 27169,
+        "6": 27268
+      },
+      "final_by_source_class": {
+        "cls150": {
+          "0": 19890,
+          "1": 88,
+          "2": 548,
+          "3": 309,
+          "4": 292,
+          "5": 227,
+          "6": 230
+        },
+        "det120k": {
+          "0": 77
+        },
+        "det30k": {
+          "0": 14
+        },
+        "zip500": {
+          "0": 13643,
+          "1": 27898,
+          "2": 25110,
+          "3": 26795,
+          "4": 25920,
+          "5": 26942,
+          "6": 27038
+        }
+      },
+      "final_by_source_label": {
+        "cls150": {
+          "call": 1401,
+          "dislike": 309,
+          "fist": 548,
+          "four": 1401,
+          "like": 292,
+          "mute": 1401,
+          "no_gesture": 3078,
+          "ok": 1401,
+          "one": 230,
+          "palm": 88,
+          "peace": 227,
+          "peace_inverted": 1401,
+          "rock": 1401,
+          "stop": 1401,
+          "stop_inverted": 1401,
+          "three": 1401,
+          "three2": 1401,
+          "two_up": 1401,
+          "two_up_inverted": 1401
+        },
+        "det120k": {
+          "no_gesture": 77
+        },
+        "det30k": {
+          "no_gesture": 14
+        },
+        "zip500": {
+          "dislike": 26795,
+          "fist": 25110,
+          "like": 25920,
+          "no_gesture": 13643,
+          "one": 27038,
+          "palm": 27898,
+          "peace": 26942
+        }
+      },
+      "strata": [
+        "source",
+        "Session"
+      ]
+    }
+  },
+  "saved": {
+    "A": {
+      "pkl": "/kaggle/working/model_A.pkl",
+      "parity": "/kaggle/working/parity_A.csv",
+      "vectors": 300
+    },
+    "B": {
+      "pkl": "/kaggle/working/model_B.pkl",
+      "parity": "/kaggle/working/parity_B.csv",
+      "vectors": 300
+    }
+  },
+  "notice": "Local DLL export must use the SAME sklearn version as recorded here."
+}

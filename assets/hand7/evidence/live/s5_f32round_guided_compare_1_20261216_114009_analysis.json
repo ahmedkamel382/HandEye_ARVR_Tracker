@@ -1,0 +1,1324 @@
+{
+  "csv": "s5_f32round_guided_compare_1_20261216_114009.csv",
+  "steps": [
+    "fist",
+    "palm",
+    "dislike",
+    "like",
+    "peace",
+    "one",
+    "RELAXED",
+    "foreign_ok",
+    "foreign_stop",
+    "foreign_rock",
+    "NO_HAND"
+  ],
+  "no_hand_fraction_by_step": {
+    "fist": 0.0,
+    "palm": 0.0,
+    "dislike": 0.0,
+    "like": 0.0,
+    "peace": 0.49230769230769234,
+    "one": 0.0,
+    "RELAXED": 0.5625,
+    "foreign_ok": 0.03773584905660377,
+    "foreign_stop": 0.0,
+    "foreign_rock": 0.0,
+    "NO_HAND": 1.0
+  },
+  "thresholds": {
+    "0.50": {
+      "confusion_matrix": [
+        [
+          178,
+          1,
+          0,
+          0,
+          4,
+          0,
+          0
+        ],
+        [
+          0,
+          52,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          52,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          0,
+          51,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          51,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          32,
+          1
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          52
+        ]
+      ],
+      "per_gesture_recall": {
+        "palm": 1.0,
+        "fist": 1.0,
+        "dislike": 0.9807692307692307,
+        "like": 1.0,
+        "peace": 0.9696969696969697,
+        "one": 1.0
+      },
+      "target_macro_recall": 0.9917443667443667,
+      "false_gesture_rate_relaxed_foreign": 0.0273224043715847,
+      "false_gesture_rate_by_step": {
+        "RELAXED": 0.17857142857142858,
+        "foreign_ok": 0.0,
+        "foreign_stop": 0.0,
+        "foreign_rock": 0.0
+      }
+    },
+    "0.55": {
+      "confusion_matrix": [
+        [
+          179,
+          0,
+          0,
+          0,
+          4,
+          0,
+          0
+        ],
+        [
+          0,
+          52,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          52,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          0,
+          51,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          51,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          32,
+          1
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          52
+        ]
+      ],
+      "per_gesture_recall": {
+        "palm": 1.0,
+        "fist": 1.0,
+        "dislike": 0.9807692307692307,
+        "like": 1.0,
+        "peace": 0.9696969696969697,
+        "one": 1.0
+      },
+      "target_macro_recall": 0.9917443667443667,
+      "false_gesture_rate_relaxed_foreign": 0.02185792349726776,
+      "false_gesture_rate_by_step": {
+        "RELAXED": 0.14285714285714285,
+        "foreign_ok": 0.0,
+        "foreign_stop": 0.0,
+        "foreign_rock": 0.0
+      }
+    },
+    "0.60": {
+      "confusion_matrix": [
+        [
+          180,
+          0,
+          0,
+          0,
+          3,
+          0,
+          0
+        ],
+        [
+          0,
+          52,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          52,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          0,
+          51,
+          0,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          0,
+          0,
+          50,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          32,
+          1
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          52
+        ]
+      ],
+      "per_gesture_recall": {
+        "palm": 1.0,
+        "fist": 1.0,
+        "dislike": 0.9807692307692307,
+        "like": 0.9803921568627451,
+        "peace": 0.9696969696969697,
+        "one": 1.0
+      },
+      "target_macro_recall": 0.9884763928881576,
+      "false_gesture_rate_relaxed_foreign": 0.01639344262295082,
+      "false_gesture_rate_by_step": {
+        "RELAXED": 0.10714285714285714,
+        "foreign_ok": 0.0,
+        "foreign_stop": 0.0,
+        "foreign_rock": 0.0
+      }
+    },
+    "0.65": {
+      "confusion_matrix": [
+        [
+          180,
+          0,
+          0,
+          0,
+          3,
+          0,
+          0
+        ],
+        [
+          0,
+          52,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          52,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          0,
+          51,
+          0,
+          0,
+          0
+        ],
+        [
+          6,
+          0,
+          0,
+          0,
+          45,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          32,
+          1
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          52
+        ]
+      ],
+      "per_gesture_recall": {
+        "palm": 1.0,
+        "fist": 1.0,
+        "dislike": 0.9807692307692307,
+        "like": 0.8823529411764706,
+        "peace": 0.9696969696969697,
+        "one": 1.0
+      },
+      "target_macro_recall": 0.9721365236071119,
+      "false_gesture_rate_relaxed_foreign": 0.01639344262295082,
+      "false_gesture_rate_by_step": {
+        "RELAXED": 0.10714285714285714,
+        "foreign_ok": 0.0,
+        "foreign_stop": 0.0,
+        "foreign_rock": 0.0
+      }
+    },
+    "0.70": {
+      "confusion_matrix": [
+        [
+          181,
+          0,
+          0,
+          0,
+          2,
+          0,
+          0
+        ],
+        [
+          0,
+          52,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          51,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          0,
+          51,
+          0,
+          0,
+          0
+        ],
+        [
+          13,
+          0,
+          0,
+          0,
+          38,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          32,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          52
+        ]
+      ],
+      "per_gesture_recall": {
+        "palm": 1.0,
+        "fist": 0.9807692307692307,
+        "dislike": 0.9807692307692307,
+        "like": 0.7450980392156863,
+        "peace": 0.9696969696969697,
+        "one": 1.0
+      },
+      "target_macro_recall": 0.9460555784085196,
+      "false_gesture_rate_relaxed_foreign": 0.01092896174863388,
+      "false_gesture_rate_by_step": {
+        "RELAXED": 0.07142857142857142,
+        "foreign_ok": 0.0,
+        "foreign_stop": 0.0,
+        "foreign_rock": 0.0
+      }
+    },
+    "0.75": {
+      "confusion_matrix": [
+        [
+          182,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0
+        ],
+        [
+          0,
+          52,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          51,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          0,
+          51,
+          0,
+          0,
+          0
+        ],
+        [
+          29,
+          0,
+          0,
+          0,
+          22,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          32,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          52
+        ]
+      ],
+      "per_gesture_recall": {
+        "palm": 1.0,
+        "fist": 0.9807692307692307,
+        "dislike": 0.9807692307692307,
+        "like": 0.43137254901960786,
+        "peace": 0.9696969696969697,
+        "one": 1.0
+      },
+      "target_macro_recall": 0.8937679967091733,
+      "false_gesture_rate_relaxed_foreign": 0.00546448087431694,
+      "false_gesture_rate_by_step": {
+        "RELAXED": 0.03571428571428571,
+        "foreign_ok": 0.0,
+        "foreign_stop": 0.0,
+        "foreign_rock": 0.0
+      }
+    },
+    "0.80": {
+      "confusion_matrix": [
+        [
+          183,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          52,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          51,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          0,
+          51,
+          0,
+          0,
+          0
+        ],
+        [
+          38,
+          0,
+          0,
+          0,
+          13,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          32,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          52
+        ]
+      ],
+      "per_gesture_recall": {
+        "palm": 1.0,
+        "fist": 0.9807692307692307,
+        "dislike": 0.9807692307692307,
+        "like": 0.2549019607843137,
+        "peace": 0.9696969696969697,
+        "one": 1.0
+      },
+      "target_macro_recall": 0.8643562320032908,
+      "false_gesture_rate_relaxed_foreign": 0.0,
+      "false_gesture_rate_by_step": {
+        "RELAXED": 0.0,
+        "foreign_ok": 0.0,
+        "foreign_stop": 0.0,
+        "foreign_rock": 0.0
+      }
+    },
+    "0.85": {
+      "confusion_matrix": [
+        [
+          183,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          1,
+          51,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          51,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          0,
+          51,
+          0,
+          0,
+          0
+        ],
+        [
+          44,
+          0,
+          0,
+          0,
+          7,
+          0,
+          0
+        ],
+        [
+          2,
+          0,
+          0,
+          0,
+          0,
+          31,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          52
+        ]
+      ],
+      "per_gesture_recall": {
+        "palm": 0.9807692307692307,
+        "fist": 0.9807692307692307,
+        "dislike": 0.9807692307692307,
+        "like": 0.13725490196078433,
+        "peace": 0.9393939393939394,
+        "one": 1.0
+      },
+      "target_macro_recall": 0.8364927556104026,
+      "false_gesture_rate_relaxed_foreign": 0.0,
+      "false_gesture_rate_by_step": {
+        "RELAXED": 0.0,
+        "foreign_ok": 0.0,
+        "foreign_stop": 0.0,
+        "foreign_rock": 0.0
+      }
+    },
+    "0.90": {
+      "confusion_matrix": [
+        [
+          183,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          1,
+          51,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          51,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          0,
+          51,
+          0,
+          0,
+          0
+        ],
+        [
+          48,
+          0,
+          0,
+          0,
+          3,
+          0,
+          0
+        ],
+        [
+          2,
+          0,
+          0,
+          0,
+          0,
+          31,
+          0
+        ],
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          51
+        ]
+      ],
+      "per_gesture_recall": {
+        "palm": 0.9807692307692307,
+        "fist": 0.9807692307692307,
+        "dislike": 0.9807692307692307,
+        "like": 0.058823529411764705,
+        "peace": 0.9393939393939394,
+        "one": 0.9807692307692307
+      },
+      "target_macro_recall": 0.8202157319804377,
+      "false_gesture_rate_relaxed_foreign": 0.0,
+      "false_gesture_rate_by_step": {
+        "RELAXED": 0.0,
+        "foreign_ok": 0.0,
+        "foreign_stop": 0.0,
+        "foreign_rock": 0.0
+      }
+    }
+  },
+  "debounce": {
+    "0.50_3": {
+      "threshold": 0.5,
+      "n": 3,
+      "foreign_triggers": 0,
+      "foreign_triggers_per_min": 0.0,
+      "time_to_trigger_s": {
+        "palm": 2.5813710000000007,
+        "fist": 2.5020919999999998,
+        "dislike": 2.623822999999998,
+        "like": 2.592378,
+        "peace": 3.474097499999999,
+        "one": 2.5198859999999996
+      },
+      "median_time_to_trigger_s": 2.5868745000000004
+    },
+    "0.50_5": {
+      "threshold": 0.5,
+      "n": 5,
+      "foreign_triggers": 0,
+      "foreign_triggers_per_min": 0.0,
+      "time_to_trigger_s": {
+        "palm": 2.6306575,
+        "fist": 2.5460149999999997,
+        "dislike": 2.667649499999998,
+        "like": 2.6314100000000007,
+        "peace": 3.7172069999999984,
+        "one": 2.5683989999999994
+      },
+      "median_time_to_trigger_s": 2.6310337500000003
+    },
+    "0.50_8": {
+      "threshold": 0.5,
+      "n": 8,
+      "foreign_triggers": 0,
+      "foreign_triggers_per_min": 0.0,
+      "time_to_trigger_s": {
+        "palm": 2.6764245000000004,
+        "fist": 2.5981555,
+        "dislike": 2.7196149999999992,
+        "like": 2.6737070000000003,
+        "peace": 3.9056624999999983,
+        "one": 2.615983
+      },
+      "median_time_to_trigger_s": 2.6750657500000004
+    },
+    "0.50_10": {
+      "threshold": 0.5,
+      "n": 10,
+      "foreign_triggers": 0,
+      "foreign_triggers_per_min": 0.0,
+      "time_to_trigger_s": {
+        "palm": 2.8666979999999995,
+        "fist": 2.785135,
+        "dislike": 2.9054189999999984,
+        "like": 2.873393,
+        "peace": 4.1909494999999986,
+        "one": 2.803970999999997
+      },
+      "median_time_to_trigger_s": 2.8700455
+    },
+    "0.55_3": {
+      "threshold": 0.55,
+      "n": 3,
+      "foreign_triggers": 0,
+      "foreign_triggers_per_min": 0.0,
+      "time_to_trigger_s": {
+        "palm": 2.5813710000000007,
+        "fist": 2.5020919999999998,
+        "dislike": 2.623822999999998,
+        "like": 2.592378,
+        "peace": 3.474097499999999,
+        "one": 2.5198859999999996
+      },
+      "median_time_to_trigger_s": 2.5868745000000004
+    },
+    "0.55_5": {
+      "threshold": 0.55,
+      "n": 5,
+      "foreign_triggers": 0,
+      "foreign_triggers_per_min": 0.0,
+      "time_to_trigger_s": {
+        "palm": 2.6306575,
+        "fist": 2.5460149999999997,
+        "dislike": 2.667649499999998,
+        "like": 2.6314100000000007,
+        "peace": 3.7172069999999984,
+        "one": 2.5683989999999994
+      },
+      "median_time_to_trigger_s": 2.6310337500000003
+    },
+    "0.55_8": {
+      "threshold": 0.55,
+      "n": 8,
+      "foreign_triggers": 0,
+      "foreign_triggers_per_min": 0.0,
+      "time_to_trigger_s": {
+        "palm": 2.6764245000000004,
+        "fist": 2.5981555,
+        "dislike": 2.7196149999999992,
+        "like": 2.6737070000000003,
+        "peace": 3.9056624999999983,
+        "one": 2.615983
+      },
+      "median_time_to_trigger_s": 2.6750657500000004
+    },
+    "0.55_10": {
+      "threshold": 0.55,
+      "n": 10,
+      "foreign_triggers": 0,
+      "foreign_triggers_per_min": 0.0,
+      "time_to_trigger_s": {
+        "palm": 2.8666979999999995,
+        "fist": 2.785135,
+        "dislike": 2.9054189999999984,
+        "like": 2.873393,
+        "peace": 4.1909494999999986,
+        "one": 2.803970999999997
+      },
+      "median_time_to_trigger_s": 2.8700455
+    },
+    "0.60_3": {
+      "threshold": 0.6,
+      "n": 3,
+      "foreign_triggers": 0,
+      "foreign_triggers_per_min": 0.0,
+      "time_to_trigger_s": {
+        "palm": 2.5813710000000007,
+        "fist": 2.5020919999999998,
+        "dislike": 2.623822999999998,
+        "like": 2.4356665,
+        "peace": 3.474097499999999,
+        "one": 2.5198859999999996
+      },
+      "median_time_to_trigger_s": 2.5506285
+    },
+    "0.60_5": {
+      "threshold": 0.6,
+      "n": 5,
+      "foreign_triggers": 0,
+      "foreign_triggers_per_min": 0.0,
+      "time_to_trigger_s": {
+        "palm": 2.6306575,
+        "fist": 2.5460149999999997,
+        "dislike": 2.667649499999998,
+        "like": 2.3894270000000013,
+        "peace": 3.7172069999999984,
+        "one": 2.5683989999999994
+      },
+      "median_time_to_trigger_s": 2.5995282499999997
+    },
+    "0.60_8": {
+      "threshold": 0.6,
+      "n": 8,
+      "foreign_triggers": 0,
+      "foreign_triggers_per_min": 0.0,
+      "time_to_trigger_s": {
+        "palm": 2.6764245000000004,
+        "fist": 2.5981555,
+        "dislike": 2.7196149999999992,
+        "like": 2.278955,
+        "peace": 3.9056624999999983,
+        "one": 2.615983
+      },
+      "median_time_to_trigger_s": 2.64620375
+    },
+    "0.60_10": {
+      "threshold": 0.6,
+      "n": 10,
+      "foreign_triggers": 0,
+      "foreign_triggers_per_min": 0.0,
+      "time_to_trigger_s": {
+        "palm": 2.8666979999999995,
+        "fist": 2.785135,
+        "dislike": 2.9054189999999984,
+        "like": 2.3790855000000004,
+        "peace": 4.1909494999999986,
+        "one": 2.803970999999997
+      },
+      "median_time_to_trigger_s": 2.8353344999999983
+    },
+    "0.65_3": {
+      "threshold": 0.65,
+      "n": 3,
+      "foreign_triggers": 0,
+      "foreign_triggers_per_min": 0.0,
+      "time_to_trigger_s": {
+        "palm": 2.5813710000000007,
+        "fist": 2.5020919999999998,
+        "dislike": 2.623822999999998,
+        "like": 1.9799760000000006,
+        "peace": 3.474097499999999,
+        "one": 2.5198859999999996
+      },
+      "median_time_to_trigger_s": 2.5506285
+    },
+    "0.65_5": {
+      "threshold": 0.65,
+      "n": 5,
+      "foreign_triggers": 0,
+      "foreign_triggers_per_min": 0.0,
+      "time_to_trigger_s": {
+        "palm": 2.6306575,
+        "fist": 2.5460149999999997,
+        "dislike": 2.667649499999998,
+        "like": 2.429006000000001,
+        "peace": 3.7172069999999984,
+        "one": 2.5683989999999994
+      },
+      "median_time_to_trigger_s": 2.5995282499999997
+    },
+    "0.65_8": {
+      "threshold": 0.65,
+      "n": 8,
+      "foreign_triggers": 0,
+      "foreign_triggers_per_min": 0.0,
+      "time_to_trigger_s": {
+        "palm": 2.6764245000000004,
+        "fist": 2.5981555,
+        "dislike": 2.7196149999999992,
+        "like": 1.4887109999999986,
+        "peace": 3.9056624999999983,
+        "one": 2.615983
+      },
+      "median_time_to_trigger_s": 2.64620375
+    },
+    "0.65_10": {
+      "threshold": 0.65,
+      "n": 10,
+      "foreign_triggers": 0,
+      "foreign_triggers_per_min": 0.0,
+      "time_to_trigger_s": {
+        "palm": 2.8666979999999995,
+        "fist": 2.785135,
+        "dislike": 2.9054189999999984,
+        "like": 1.8847780000000007,
+        "peace": 4.1909494999999986,
+        "one": 2.803970999999997
+      },
+      "median_time_to_trigger_s": 2.8353344999999983
+    },
+    "0.70_3": {
+      "threshold": 0.7,
+      "n": 3,
+      "foreign_triggers": 0,
+      "foreign_triggers_per_min": 0.0,
+      "time_to_trigger_s": {
+        "palm": 2.5813710000000007,
+        "fist": 2.5969510000000002,
+        "dislike": 2.623822999999998,
+        "like": 1.5431549999999987,
+        "peace": 3.474097499999999,
+        "one": 2.5198859999999996
+      },
+      "median_time_to_trigger_s": 2.5891610000000007
+    },
+    "0.70_5": {
+      "threshold": 0.7,
+      "n": 5,
+      "foreign_triggers": 0,
+      "foreign_triggers_per_min": 0.0,
+      "time_to_trigger_s": {
+        "palm": 2.6306575,
+        "fist": 2.6430715,
+        "dislike": 2.667649499999998,
+        "like": 1.1445179999999997,
+        "peace": 3.7172069999999984,
+        "one": 2.5683989999999994
+      },
+      "median_time_to_trigger_s": 2.6368644999999997
+    },
+    "0.70_8": {
+      "threshold": 0.7,
+      "n": 8,
+      "foreign_triggers": 0,
+      "foreign_triggers_per_min": 0.0,
+      "time_to_trigger_s": {
+        "palm": 2.6764245000000004,
+        "fist": 2.6941794999999997,
+        "dislike": 2.7196149999999992,
+        "like": 1.4887109999999986,
+        "peace": 3.9056624999999983,
+        "one": 2.615983
+      },
+      "median_time_to_trigger_s": 2.685302
+    },
+    "0.70_10": {
+      "threshold": 0.7,
+      "n": 10,
+      "foreign_triggers": 0,
+      "foreign_triggers_per_min": 0.0,
+      "time_to_trigger_s": {
+        "palm": 2.8666979999999995,
+        "fist": 2.884095,
+        "dislike": 2.9054189999999984,
+        "like": 0.891414000000001,
+        "peace": 4.1909494999999986,
+        "one": 2.803970999999997
+      },
+      "median_time_to_trigger_s": 2.8753965
+    },
+    "0.75_3": {
+      "threshold": 0.75,
+      "n": 3,
+      "foreign_triggers": 0,
+      "foreign_triggers_per_min": 0.0,
+      "time_to_trigger_s": {
+        "palm": 2.5813710000000007,
+        "fist": 2.5969510000000002,
+        "dislike": 2.623822999999998,
+        "like": 0.7944700000000005,
+        "peace": 3.474097499999999,
+        "one": 2.5198859999999996
+      },
+      "median_time_to_trigger_s": 2.5891610000000007
+    },
+    "0.75_5": {
+      "threshold": 0.75,
+      "n": 5,
+      "foreign_triggers": 0,
+      "foreign_triggers_per_min": 0.0,
+      "time_to_trigger_s": {
+        "palm": 2.6306575,
+        "fist": 2.6430715,
+        "dislike": 2.667649499999998,
+        "like": 0.39254000000000033,
+        "peace": 3.7172069999999984,
+        "one": 2.5683989999999994
+      },
+      "median_time_to_trigger_s": 2.6368644999999997
+    },
+    "0.75_8": {
+      "threshold": 0.75,
+      "n": 8,
+      "foreign_triggers": 0,
+      "foreign_triggers_per_min": 0.0,
+      "time_to_trigger_s": {
+        "palm": 2.6764245000000004,
+        "fist": 2.6941794999999997,
+        "dislike": 2.7196149999999992,
+        "like": 0.6891770000000008,
+        "peace": 3.9056624999999983,
+        "one": 2.615983
+      },
+      "median_time_to_trigger_s": 2.685302
+    },
+    "0.75_10": {
+      "threshold": 0.75,
+      "n": 10,
+      "foreign_triggers": 0,
+      "foreign_triggers_per_min": 0.0,
+      "time_to_trigger_s": {
+        "palm": 2.8666979999999995,
+        "fist": 2.884095,
+        "dislike": 2.9054189999999984,
+        "like": null,
+        "peace": 4.1909494999999986,
+        "one": 2.803970999999997
+      },
+      "median_time_to_trigger_s": 2.884095
+    },
+    "0.80_3": {
+      "threshold": 0.8,
+      "n": 3,
+      "foreign_triggers": 0,
+      "foreign_triggers_per_min": 0.0,
+      "time_to_trigger_s": {
+        "palm": 2.5813710000000007,
+        "fist": 2.5969510000000002,
+        "dislike": 2.623822999999998,
+        "like": 0.4898510000000016,
+        "peace": 3.474097499999999,
+        "one": 2.5198859999999996
+      },
+      "median_time_to_trigger_s": 2.5891610000000007
+    },
+    "0.80_5": {
+      "threshold": 0.8,
+      "n": 5,
+      "foreign_triggers": 0,
+      "foreign_triggers_per_min": 0.0,
+      "time_to_trigger_s": {
+        "palm": 2.6306575,
+        "fist": 2.6430715,
+        "dislike": 2.667649499999998,
+        "like": 0.6891770000000008,
+        "peace": 3.7172069999999984,
+        "one": 2.5683989999999994
+      },
+      "median_time_to_trigger_s": 2.6368644999999997
+    },
+    "0.80_8": {
+      "threshold": 0.8,
+      "n": 8,
+      "foreign_triggers": 0,
+      "foreign_triggers_per_min": 0.0,
+      "time_to_trigger_s": {
+        "palm": 2.6764245000000004,
+        "fist": 2.6941794999999997,
+        "dislike": 2.7196149999999992,
+        "like": null,
+        "peace": 3.9056624999999983,
+        "one": 2.615983
+      },
+      "median_time_to_trigger_s": 2.6941794999999997
+    },
+    "0.80_10": {
+      "threshold": 0.8,
+      "n": 10,
+      "foreign_triggers": 0,
+      "foreign_triggers_per_min": 0.0,
+      "time_to_trigger_s": {
+        "palm": 2.8666979999999995,
+        "fist": 2.884095,
+        "dislike": 2.9054189999999984,
+        "like": null,
+        "peace": 4.1909494999999986,
+        "one": 2.803970999999997
+      },
+      "median_time_to_trigger_s": 2.884095
+    },
+    "0.85_3": {
+      "threshold": 0.85,
+      "n": 3,
+      "foreign_triggers": 0,
+      "foreign_triggers_per_min": 0.0,
+      "time_to_trigger_s": {
+        "palm": 2.6758559999999996,
+        "fist": 2.5969510000000002,
+        "dislike": 2.623822999999998,
+        "like": 0.4898510000000016,
+        "peace": 3.623186999999998,
+        "one": 2.5198859999999996
+      },
+      "median_time_to_trigger_s": 2.6103869999999993
+    },
+    "0.85_5": {
+      "threshold": 0.85,
+      "n": 5,
+      "foreign_triggers": 0,
+      "foreign_triggers_per_min": 0.0,
+      "time_to_trigger_s": {
+        "palm": 2.72663,
+        "fist": 2.6430715,
+        "dislike": 2.667649499999998,
+        "like": null,
+        "peace": 3.7172069999999984,
+        "one": 2.5683989999999994
+      },
+      "median_time_to_trigger_s": 2.667649499999998
+    },
+    "0.85_8": {
+      "threshold": 0.85,
+      "n": 8,
+      "foreign_triggers": 0,
+      "foreign_triggers_per_min": 0.0,
+      "time_to_trigger_s": {
+        "palm": 2.7784815,
+        "fist": 2.6941794999999997,
+        "dislike": 2.7196149999999992,
+        "like": null,
+        "peace": 3.9056624999999983,
+        "one": 2.615983
+      },
+      "median_time_to_trigger_s": 2.7196149999999992
+    },
+    "0.85_10": {
+      "threshold": 0.85,
+      "n": 10,
+      "foreign_triggers": 0,
+      "foreign_triggers_per_min": 0.0,
+      "time_to_trigger_s": {
+        "palm": 2.9651870000000002,
+        "fist": 2.884095,
+        "dislike": 2.9054189999999984,
+        "like": null,
+        "peace": 4.1909494999999986,
+        "one": 2.803970999999997
+      },
+      "median_time_to_trigger_s": 2.9054189999999984
+    },
+    "0.90_3": {
+      "threshold": 0.9,
+      "n": 3,
+      "foreign_triggers": 0,
+      "foreign_triggers_per_min": 0.0,
+      "time_to_trigger_s": {
+        "palm": 2.6758559999999996,
+        "fist": 2.5969510000000002,
+        "dislike": 2.623822999999998,
+        "like": null,
+        "peace": 3.623186999999998,
+        "one": 2.6166669999999996
+      },
+      "median_time_to_trigger_s": 2.623822999999998
+    },
+    "0.90_5": {
+      "threshold": 0.9,
+      "n": 5,
+      "foreign_triggers": 0,
+      "foreign_triggers_per_min": 0.0,
+      "time_to_trigger_s": {
+        "palm": 2.72663,
+        "fist": 2.6430715,
+        "dislike": 2.667649499999998,
+        "like": null,
+        "peace": 3.7172069999999984,
+        "one": 2.6618394999999992
+      },
+      "median_time_to_trigger_s": 2.667649499999998
+    },
+    "0.90_8": {
+      "threshold": 0.9,
+      "n": 8,
+      "foreign_triggers": 0,
+      "foreign_triggers_per_min": 0.0,
+      "time_to_trigger_s": {
+        "palm": 2.7784815,
+        "fist": 2.6941794999999997,
+        "dislike": 2.7196149999999992,
+        "like": null,
+        "peace": 3.9056624999999983,
+        "one": 2.7108820000000016
+      },
+      "median_time_to_trigger_s": 2.7196149999999992
+    },
+    "0.90_10": {
+      "threshold": 0.9,
+      "n": 10,
+      "foreign_triggers": 0,
+      "foreign_triggers_per_min": 0.0,
+      "time_to_trigger_s": {
+        "palm": 2.9651870000000002,
+        "fist": 2.884095,
+        "dislike": 2.9054189999999984,
+        "like": null,
+        "peace": 4.1909494999999986,
+        "one": 2.8988310000000013
+      },
+      "median_time_to_trigger_s": 2.9054189999999984
+    }
+  },
+  "recommendation": {
+    "key": null,
+    "note": "No combination met time-to-trigger <= 1 s."
+  }
+}

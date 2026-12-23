@@ -104,6 +104,11 @@ public:
     virtual void classify(const double* features, int& cls, double& confidence) = 0;
     virtual const char* name() const = 0;
     virtual uint64_t errors() const { return 0; }
+    // Clear any internal temporal state (debounce). Called on a genuine hand loss.
+    virtual void reset() {}
+    // True when classify() already applies its own threshold/debounce, so the
+    // 0.55 confidence gate and the extra majority vote must not run again.
+    virtual bool self_gating() const { return false; }
 };
 
 class LambdaHandModel : public IHandModel {
@@ -189,6 +194,7 @@ public:
             if (missed_ < 1000000) ++missed_;
             if (!has_track_ || missed_ > p_.grace_frames) {    // startup (never observed) or genuine hand loss
                 votes_.clear();
+                model_->reset();                               // drop any debounce state (no phantom gesture)
                 confidence_ = 0.0;
                 has_track_ = false;
                 last_ = make(-1.0f, -1.0f, 0, TrackingState::Lost, missed_);
@@ -214,12 +220,19 @@ public:
         double conf = 0.0;
         model_->classify(feats, cls, conf);
         confidence_ = conf;
-        const int state = (conf >= p_.min_confidence) ? cls : 0;
+        const bool self_gating = model_->self_gating();
+        // A self-gating model (hand7) already applied its own threshold + debounce,
+        // so the 0.55 gate must not override its stable state.
+        const int state = (self_gating || conf >= p_.min_confidence) ? cls : 0;
 
-        votes_.push_back(state);
-        if (int(votes_.size()) > p_.smoothing_frames) votes_.pop_front();
-        last_ = make(float(std::max(0.0, std::min(1.0, cx))), float(std::max(0.0, std::min(1.0, cy))), vote(),
-                     TrackingState::Tracked, 0);
+        if (self_gating) {
+            votes_.clear();                                // no second 5-frame vote
+        } else {
+            votes_.push_back(state);
+            if (int(votes_.size()) > p_.smoothing_frames) votes_.pop_front();
+        }
+        last_ = make(float(std::max(0.0, std::min(1.0, cx))), float(std::max(0.0, std::min(1.0, cy))),
+                     self_gating ? state : vote(), TrackingState::Tracked, 0);
         return last_;
     }
 

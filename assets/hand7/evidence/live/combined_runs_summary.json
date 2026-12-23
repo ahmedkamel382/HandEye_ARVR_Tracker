@@ -1,0 +1,826 @@
+{
+  "source": "live_combined_test.py CSVs",
+  "runs": 35,
+  "total_frames": 12281,
+  "ground_truth_available": false,
+  "note": "Recorded live runs have no ground-truth column; only frame counts, validity/detection rates and predicted labels are reported. One user, one webcam, 2026-12-18 to 2026-12-21.",
+  "per_run": [
+    {
+      "file": "combined_live_20261218_140225.csv",
+      "frames": 2418,
+      "duration_s": 139.694,
+      "gesture_valid_frames": 2048,
+      "gesture_valid_rate": 0.847,
+      "pointer_valid_frames": 2109,
+      "pointer_valid_rate": 0.8722,
+      "mean_confidence_when_valid": 0.8763,
+      "predicted_label_counts": {
+        "dislike": 103,
+        "fist": 724,
+        "like": 301,
+        "no_gesture": 256,
+        "one": 160,
+        "palm": 866,
+        "peace": 8
+      },
+      "gesture_hand_counts": {
+        "0": 370,
+        "1": 2048
+      },
+      "tracking_hand_counts": {
+        "0": 309,
+        "2": 2109
+      },
+      "has_ground_truth": false
+    },
+    {
+      "file": "combined_live_20261218_141153.csv",
+      "frames": 1126,
+      "duration_s": 68.407,
+      "gesture_valid_frames": 1037,
+      "gesture_valid_rate": 0.921,
+      "pointer_valid_frames": 929,
+      "pointer_valid_rate": 0.825,
+      "mean_confidence_when_valid": 0.7975,
+      "predicted_label_counts": {
+        "NO HAND": 111,
+        "dislike": 193,
+        "fist": 337,
+        "like": 83,
+        "no_gesture": 27,
+        "one": 154,
+        "palm": 221
+      },
+      "gesture_hand_counts": {
+        "0": 89,
+        "1": 1037
+      },
+      "tracking_hand_counts": {
+        "0": 197,
+        "2": 929
+      },
+      "has_ground_truth": false
+    },
+    {
+      "file": "combined_live_20261218_141353.csv",
+      "frames": 975,
+      "duration_s": 73.357,
+      "gesture_valid_frames": 905,
+      "gesture_valid_rate": 0.9282,
+      "pointer_valid_frames": 935,
+      "pointer_valid_rate": 0.959,
+      "mean_confidence_when_valid": 0.8289,
+      "predicted_label_counts": {
+        "NO HAND": 76,
+        "dislike": 53,
+        "fist": 109,
+        "like": 50,
+        "no_gesture": 16,
+        "one": 134,
+        "palm": 415,
+        "peace": 122
+      },
+      "gesture_hand_counts": {
+        "0": 70,
+        "1": 905
+      },
+      "tracking_hand_counts": {
+        "0": 40,
+        "2": 935
+      },
+      "has_ground_truth": false
+    },
+    {
+      "file": "combined_live_20261218_141531.csv",
+      "frames": 779,
+      "duration_s": 58.768,
+      "gesture_valid_frames": 745,
+      "gesture_valid_rate": 0.9564,
+      "pointer_valid_frames": 761,
+      "pointer_valid_rate": 0.9769,
+      "mean_confidence_when_valid": 0.8549,
+      "predicted_label_counts": {
+        "NO HAND": 42,
+        "dislike": 81,
+        "fist": 217,
+        "like": 60,
+        "no_gesture": 26,
+        "palm": 290,
+        "peace": 63
+      },
+      "gesture_hand_counts": {
+        "0": 34,
+        "2": 745
+      },
+      "tracking_hand_counts": {
+        "0": 18,
+        "1": 761
+      },
+      "has_ground_truth": false
+    },
+    {
+      "file": "combined_live_20261221_101249.csv",
+      "frames": 240,
+      "duration_s": 7.444,
+      "gesture_valid_frames": 0,
+      "gesture_valid_rate": 0.0,
+      "pointer_valid_frames": 0,
+      "pointer_valid_rate": 0.0,
+      "mean_confidence_when_valid": 0.0,
+      "predicted_label_counts": {
+        "NO HAND": 240
+      },
+      "gesture_hand_counts": {
+        "0": 240
+      },
+      "tracking_hand_counts": {
+        "0": 240
+      },
+      "has_ground_truth": false
+    },
+    {
+      "file": "combined_live_20261221_101346.csv",
+      "frames": 398,
+      "duration_s": 23.081,
+      "gesture_valid_frames": 8,
+      "gesture_valid_rate": 0.0201,
+      "pointer_valid_frames": 167,
+      "pointer_valid_rate": 0.4196,
+      "mean_confidence_when_valid": 0.0007,
+      "predicted_label_counts": {
+        "NO HAND": 397,
+        "no_gesture": 1
+      },
+      "gesture_hand_counts": {
+        "0": 390,
+        "1": 8
+      },
+      "tracking_hand_counts": {
+        "0": 231,
+        "2": 167
+      },
+      "has_ground_truth": false
+    },
+    {
+      "file": "combined_live_20261221_101416.csv",
+      "frames": 190,
+      "duration_s": 12.756,
+      "gesture_valid_frames": 104,
+      "gesture_valid_rate": 0.5474,
+      "pointer_valid_frames": 92,
+      "pointer_valid_rate": 0.4842,
+      "mean_confidence_when_valid": 0.3571,
+      "predicted_label_counts": {
+        "NO HAND": 113,
+        "no_gesture": 7,
+        "one": 70
+      },
+      "gesture_hand_counts": {
+        "0": 86,
+        "1": 104
+      },
+      "tracking_hand_counts": {
+        "0": 98,
+        "2": 92
+      },
+      "has_ground_truth": false
+    },
+    {
+      "file": "combined_live_20261221_101434.csv",
+      "frames": 671,
+      "duration_s": 40.77,
+      "gesture_valid_frames": 479,
+      "gesture_valid_rate": 0.7139,
+      "pointer_valid_frames": 328,
+      "pointer_valid_rate": 0.4888,
+      "mean_confidence_when_valid": 0.5362,
+      "predicted_label_counts": {
+        "NO HAND": 219,
+        "null": 2,
+        "like": 13,
+        "no_gesture": 70,
+        "one": 156,
+        "peace": 211
+      },
+      "gesture_hand_counts": {
+        "0": 190,
+        "1": 479,
+        "null": 2
+      },
+      "tracking_hand_counts": {
+        "0": 341,
+        "2": 328,
+        "null": 2
+      },
+      "has_ground_truth": false
+    },
+    {
+      "file": "combined_live_20261221_101655.csv",
+      "frames": 266,
+      "duration_s": 18.042,
+      "gesture_valid_frames": 248,
+      "gesture_valid_rate": 0.9323,
+      "pointer_valid_frames": 71,
+      "pointer_valid_rate": 0.2669,
+      "mean_confidence_when_valid": 0.8758,
+      "predicted_label_counts": {
+        "NO HAND": 27,
+        "one": 239
+      },
+      "gesture_hand_counts": {
+        "0": 18,
+        "1": 248
+      },
+      "tracking_hand_counts": {
+        "0": 195,
+        "2": 71
+      },
+      "has_ground_truth": false
+    },
+    {
+      "file": "combined_live_20261221_101719.csv",
+      "frames": 180,
+      "duration_s": 10.832,
+      "gesture_valid_frames": 175,
+      "gesture_valid_rate": 0.9722,
+      "pointer_valid_frames": 87,
+      "pointer_valid_rate": 0.4833,
+      "mean_confidence_when_valid": 0.8273,
+      "predicted_label_counts": {
+        "NO HAND": 14,
+        "no_gesture": 12,
+        "one": 154
+      },
+      "gesture_hand_counts": {
+        "0": 5,
+        "1": 175
+      },
+      "tracking_hand_counts": {
+        "0": 93,
+        "2": 87
+      },
+      "has_ground_truth": false
+    },
+    {
+      "file": "combined_live_20261221_101757.csv",
+      "frames": 479,
+      "duration_s": 29.76,
+      "gesture_valid_frames": 150,
+      "gesture_valid_rate": 0.3132,
+      "pointer_valid_frames": 211,
+      "pointer_valid_rate": 0.4405,
+      "mean_confidence_when_valid": 0.1539,
+      "predicted_label_counts": {
+        "NO HAND": 371,
+        "no_gesture": 25,
+        "one": 83
+      },
+      "gesture_hand_counts": {
+        "0": 329,
+        "1": 150
+      },
+      "tracking_hand_counts": {
+        "0": 268,
+        "2": 211
+      },
+      "has_ground_truth": false
+    },
+    {
+      "file": "combined_live_20261221_101835.csv",
+      "frames": 319,
+      "duration_s": 22.116,
+      "gesture_valid_frames": 134,
+      "gesture_valid_rate": 0.4201,
+      "pointer_valid_frames": 188,
+      "pointer_valid_rate": 0.5893,
+      "mean_confidence_when_valid": 0.2883,
+      "predicted_label_counts": {
+        "NO HAND": 223,
+        "one": 96
+      },
+      "gesture_hand_counts": {
+        "0": 185,
+        "1": 134
+      },
+      "tracking_hand_counts": {
+        "0": 131,
+        "2": 188
+      },
+      "has_ground_truth": false
+    },
+    {
+      "file": "combined_live_20261221_102253.csv",
+      "frames": 367,
+      "duration_s": 24.777,
+      "gesture_valid_frames": 165,
+      "gesture_valid_rate": 0.4496,
+      "pointer_valid_frames": 353,
+      "pointer_valid_rate": 0.9619,
+      "mean_confidence_when_valid": 0.2608,
+      "predicted_label_counts": {
+        "NO HAND": 235,
+        "dislike": 66,
+        "like": 26,
+        "no_gesture": 40
+      },
+      "gesture_hand_counts": {
+        "0": 202,
+        "1": 165
+      },
+      "tracking_hand_counts": {
+        "0": 14,
+        "2": 353
+      },
+      "has_ground_truth": false
+    },
+    {
+      "file": "combined_live_20261221_102327.csv",
+      "frames": 585,
+      "duration_s": 34.775,
+      "gesture_valid_frames": 448,
+      "gesture_valid_rate": 0.7658,
+      "pointer_valid_frames": 573,
+      "pointer_valid_rate": 0.9795,
+      "mean_confidence_when_valid": 0.6254,
+      "predicted_label_counts": {
+        "NO HAND": 170,
+        "dislike": 123,
+        "fist": 22,
+        "like": 181,
+        "one": 20,
+        "palm": 22,
+        "peace": 47
+      },
+      "gesture_hand_counts": {
+        "0": 137,
+        "1": 448
+      },
+      "tracking_hand_counts": {
+        "0": 12,
+        "2": 573
+      },
+      "has_ground_truth": false
+    },
+    {
+      "file": "combined_live_20261221_102446.csv",
+      "frames": 50,
+      "duration_s": 4.447,
+      "gesture_valid_frames": 0,
+      "gesture_valid_rate": 0.0,
+      "pointer_valid_frames": 40,
+      "pointer_valid_rate": 0.8,
+      "mean_confidence_when_valid": 0.0,
+      "predicted_label_counts": {
+        "NO HAND": 50
+      },
+      "gesture_hand_counts": {
+        "0": 50
+      },
+      "tracking_hand_counts": {
+        "0": 10,
+        "2": 40
+      },
+      "has_ground_truth": false
+    },
+    {
+      "file": "combined_live_20261221_102456.csv",
+      "frames": 6,
+      "duration_s": 1.334,
+      "gesture_valid_frames": 0,
+      "gesture_valid_rate": 0.0,
+      "pointer_valid_frames": 6,
+      "pointer_valid_rate": 1.0,
+      "mean_confidence_when_valid": 0.0,
+      "predicted_label_counts": {
+        "NO HAND": 6
+      },
+      "gesture_hand_counts": {
+        "0": 6
+      },
+      "tracking_hand_counts": {
+        "2": 6
+      },
+      "has_ground_truth": false
+    },
+    {
+      "file": "combined_live_20261221_102506.csv",
+      "frames": 171,
+      "duration_s": 11.094,
+      "gesture_valid_frames": 84,
+      "gesture_valid_rate": 0.4912,
+      "pointer_valid_frames": 171,
+      "pointer_valid_rate": 1.0,
+      "mean_confidence_when_valid": 0.3743,
+      "predicted_label_counts": {
+        "NO HAND": 94,
+        "fist": 72,
+        "no_gesture": 5
+      },
+      "gesture_hand_counts": {
+        "0": 87,
+        "1": 84
+      },
+      "tracking_hand_counts": {
+        "2": 171
+      },
+      "has_ground_truth": false
+    },
+    {
+      "file": "combined_live_20261221_102523.csv",
+      "frames": 142,
+      "duration_s": 9.34,
+      "gesture_valid_frames": 54,
+      "gesture_valid_rate": 0.3803,
+      "pointer_valid_frames": 142,
+      "pointer_valid_rate": 1.0,
+      "mean_confidence_when_valid": 0.1783,
+      "predicted_label_counts": {
+        "NO HAND": 95,
+        "fist": 18,
+        "no_gesture": 29
+      },
+      "gesture_hand_counts": {
+        "0": 88,
+        "1": 54
+      },
+      "tracking_hand_counts": {
+        "2": 142
+      },
+      "has_ground_truth": false
+    },
+    {
+      "file": "combined_live_20261221_102642.csv",
+      "frames": 99,
+      "duration_s": 7.756,
+      "gesture_valid_frames": 1,
+      "gesture_valid_rate": 0.0101,
+      "pointer_valid_frames": 97,
+      "pointer_valid_rate": 0.9798,
+      "mean_confidence_when_valid": 0.0,
+      "predicted_label_counts": {
+        "NO HAND": 99
+      },
+      "gesture_hand_counts": {
+        "0": 98,
+        "1": 1
+      },
+      "tracking_hand_counts": {
+        "0": 2,
+        "2": 97
+      },
+      "has_ground_truth": false
+    },
+    {
+      "file": "combined_live_20261221_102708.csv",
+      "frames": 109,
+      "duration_s": 6.848,
+      "gesture_valid_frames": 45,
+      "gesture_valid_rate": 0.4128,
+      "pointer_valid_frames": 3,
+      "pointer_valid_rate": 0.0275,
+      "mean_confidence_when_valid": 0.2067,
+      "predicted_label_counts": {
+        "NO HAND": 78,
+        "no_gesture": 8,
+        "one": 23
+      },
+      "gesture_hand_counts": {
+        "0": 64,
+        "1": 45
+      },
+      "tracking_hand_counts": {
+        "0": 106,
+        "2": 3
+      },
+      "has_ground_truth": false
+    },
+    {
+      "file": "combined_live_20261221_102722.csv",
+      "frames": 230,
+      "duration_s": 13.803,
+      "gesture_valid_frames": 218,
+      "gesture_valid_rate": 0.9478,
+      "pointer_valid_frames": 136,
+      "pointer_valid_rate": 0.5913,
+      "mean_confidence_when_valid": 0.8925,
+      "predicted_label_counts": {
+        "NO HAND": 17,
+        "one": 213
+      },
+      "gesture_hand_counts": {
+        "0": 12,
+        "1": 218
+      },
+      "tracking_hand_counts": {
+        "0": 94,
+        "2": 136
+      },
+      "has_ground_truth": false
+    },
+    {
+      "file": "combined_live_20261221_102802.csv",
+      "frames": 208,
+      "duration_s": 12.341,
+      "gesture_valid_frames": 168,
+      "gesture_valid_rate": 0.8077,
+      "pointer_valid_frames": 11,
+      "pointer_valid_rate": 0.0529,
+      "mean_confidence_when_valid": 0.67,
+      "predicted_label_counts": {
+        "NO HAND": 55,
+        "one": 153
+      },
+      "gesture_hand_counts": {
+        "0": 40,
+        "1": 168
+      },
+      "tracking_hand_counts": {
+        "0": 197,
+        "2": 11
+      },
+      "has_ground_truth": false
+    },
+    {
+      "file": "combined_live_20261221_102819.csv",
+      "frames": 0,
+      "duration_s": null,
+      "gesture_valid_frames": 0,
+      "gesture_valid_rate": null,
+      "pointer_valid_frames": 0,
+      "pointer_valid_rate": null,
+      "mean_confidence_when_valid": null,
+      "predicted_label_counts": {},
+      "gesture_hand_counts": {},
+      "tracking_hand_counts": {},
+      "has_ground_truth": false
+    },
+    {
+      "file": "combined_live_20261221_102830.csv",
+      "frames": 398,
+      "duration_s": 20.926,
+      "gesture_valid_frames": 207,
+      "gesture_valid_rate": 0.5201,
+      "pointer_valid_frames": 21,
+      "pointer_valid_rate": 0.0528,
+      "mean_confidence_when_valid": 0.4612,
+      "predicted_label_counts": {
+        "NO HAND": 208,
+        "one": 190
+      },
+      "gesture_hand_counts": {
+        "0": 191,
+        "1": 207
+      },
+      "tracking_hand_counts": {
+        "0": 377,
+        "2": 21
+      },
+      "has_ground_truth": false
+    },
+    {
+      "file": "combined_live_20261221_102900.csv",
+      "frames": 141,
+      "duration_s": 8.65,
+      "gesture_valid_frames": 76,
+      "gesture_valid_rate": 0.539,
+      "pointer_valid_frames": 51,
+      "pointer_valid_rate": 0.3617,
+      "mean_confidence_when_valid": 0.3936,
+      "predicted_label_counts": {
+        "NO HAND": 65,
+        "no_gesture": 12,
+        "one": 64
+      },
+      "gesture_hand_counts": {
+        "0": 65,
+        "1": 76
+      },
+      "tracking_hand_counts": {
+        "0": 90,
+        "2": 51
+      },
+      "has_ground_truth": false
+    },
+    {
+      "file": "combined_live_20261221_102941.csv",
+      "frames": 134,
+      "duration_s": 10.716,
+      "gesture_valid_frames": 3,
+      "gesture_valid_rate": 0.0224,
+      "pointer_valid_frames": 134,
+      "pointer_valid_rate": 1.0,
+      "mean_confidence_when_valid": 0.0,
+      "predicted_label_counts": {
+        "NO HAND": 134
+      },
+      "gesture_hand_counts": {
+        "0": 131,
+        "1": 3
+      },
+      "tracking_hand_counts": {
+        "2": 134
+      },
+      "has_ground_truth": false
+    },
+    {
+      "file": "combined_live_20261221_103802.csv",
+      "frames": 115,
+      "duration_s": 3.695,
+      "gesture_valid_frames": 0,
+      "gesture_valid_rate": 0.0,
+      "pointer_valid_frames": 0,
+      "pointer_valid_rate": 0.0,
+      "mean_confidence_when_valid": 0.0,
+      "predicted_label_counts": {
+        "NO HAND": 115
+      },
+      "gesture_hand_counts": {
+        "0": 115
+      },
+      "tracking_hand_counts": {
+        "0": 115
+      },
+      "has_ground_truth": false
+    },
+    {
+      "file": "combined_live_20261221_103826.csv",
+      "frames": 166,
+      "duration_s": 4.774,
+      "gesture_valid_frames": 0,
+      "gesture_valid_rate": 0.0,
+      "pointer_valid_frames": 0,
+      "pointer_valid_rate": 0.0,
+      "mean_confidence_when_valid": 0.0,
+      "predicted_label_counts": {
+        "NO HAND": 166
+      },
+      "gesture_hand_counts": {
+        "0": 166
+      },
+      "tracking_hand_counts": {
+        "0": 166
+      },
+      "has_ground_truth": false
+    },
+    {
+      "file": "combined_live_20261221_103839.csv",
+      "frames": 186,
+      "duration_s": 10.83,
+      "gesture_valid_frames": 78,
+      "gesture_valid_rate": 0.4194,
+      "pointer_valid_frames": 176,
+      "pointer_valid_rate": 0.9462,
+      "mean_confidence_when_valid": 0.2076,
+      "predicted_label_counts": {
+        "NO HAND": 122,
+        "no_gesture": 64
+      },
+      "gesture_hand_counts": {
+        "0": 108,
+        "1": 78
+      },
+      "tracking_hand_counts": {
+        "0": 10,
+        "2": 176
+      },
+      "has_ground_truth": false
+    },
+    {
+      "file": "combined_live_20261221_103911.csv",
+      "frames": 155,
+      "duration_s": 10.37,
+      "gesture_valid_frames": 132,
+      "gesture_valid_rate": 0.8516,
+      "pointer_valid_frames": 27,
+      "pointer_valid_rate": 0.1742,
+      "mean_confidence_when_valid": 0.3758,
+      "predicted_label_counts": {
+        "NO HAND": 36,
+        "fist": 7,
+        "no_gesture": 46,
+        "one": 66
+      },
+      "gesture_hand_counts": {
+        "0": 23,
+        "1": 132
+      },
+      "tracking_hand_counts": {
+        "0": 128,
+        "2": 27
+      },
+      "has_ground_truth": false
+    },
+    {
+      "file": "combined_live_20261221_103928.csv",
+      "frames": 39,
+      "duration_s": 2.976,
+      "gesture_valid_frames": 32,
+      "gesture_valid_rate": 0.8205,
+      "pointer_valid_frames": 0,
+      "pointer_valid_rate": 0.0,
+      "mean_confidence_when_valid": 0.6068,
+      "predicted_label_counts": {
+        "NO HAND": 14,
+        "one": 25
+      },
+      "gesture_hand_counts": {
+        "0": 7,
+        "1": 32
+      },
+      "tracking_hand_counts": {
+        "0": 39
+      },
+      "has_ground_truth": false
+    },
+    {
+      "file": "combined_live_20261221_103937.csv",
+      "frames": 203,
+      "duration_s": 12.695,
+      "gesture_valid_frames": 5,
+      "gesture_valid_rate": 0.0246,
+      "pointer_valid_frames": 203,
+      "pointer_valid_rate": 1.0,
+      "mean_confidence_when_valid": 0.0,
+      "predicted_label_counts": {
+        "NO HAND": 203
+      },
+      "gesture_hand_counts": {
+        "0": 198,
+        "1": 5
+      },
+      "tracking_hand_counts": {
+        "2": 203
+      },
+      "has_ground_truth": false
+    },
+    {
+      "file": "combined_live_20261221_103955.csv",
+      "frames": 134,
+      "duration_s": 7.917,
+      "gesture_valid_frames": 11,
+      "gesture_valid_rate": 0.0821,
+      "pointer_valid_frames": 134,
+      "pointer_valid_rate": 1.0,
+      "mean_confidence_when_valid": 0.0,
+      "predicted_label_counts": {
+        "NO HAND": 134
+      },
+      "gesture_hand_counts": {
+        "0": 123,
+        "1": 11
+      },
+      "tracking_hand_counts": {
+        "2": 134
+      },
+      "has_ground_truth": false
+    },
+    {
+      "file": "combined_live_20261221_104605.csv",
+      "frames": 311,
+      "duration_s": 15.219,
+      "gesture_valid_frames": 47,
+      "gesture_valid_rate": 0.1511,
+      "pointer_valid_frames": 9,
+      "pointer_valid_rate": 0.0289,
+      "mean_confidence_when_valid": 0.0555,
+      "predicted_label_counts": {
+        "NO HAND": 283,
+        "no_gesture": 10,
+        "one": 18
+      },
+      "gesture_hand_counts": {
+        "0": 264,
+        "1": 47
+      },
+      "tracking_hand_counts": {
+        "0": 302,
+        "2": 9
+      },
+      "has_ground_truth": false
+    },
+    {
+      "file": "combined_live_20261221_104656.csv",
+      "frames": 291,
+      "duration_s": 16.947,
+      "gesture_valid_frames": 253,
+      "gesture_valid_rate": 0.8694,
+      "pointer_valid_frames": 269,
+      "pointer_valid_rate": 0.9244,
+      "mean_confidence_when_valid": 0.4708,
+      "predicted_label_counts": {
+        "NO HAND": 42,
+        "no_gesture": 176,
+        "peace": 73
+      },
+      "gesture_hand_counts": {
+        "0": 38,
+        "1": 253
+      },
+      "tracking_hand_counts": {
+        "0": 22,
+        "2": 269
+      },
+      "has_ground_truth": false
+    }
+  ]
+}

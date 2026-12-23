@@ -1,0 +1,8 @@
+# Committed binary artifacts in assets/hand7 (verify inside this folder)
+f7509e56e482c30f390a02aea513e32f812f50aaa8b0c8ff0344af4373fbdee2  hand_gesture_7class_s5.dll
+6ffb62e02a255465391735fcf9d7f875e661be6834cb9410d6b12a51e3f2ee74  model_s5.pkl
+af63d1966e10ed25f36803f11137782cdb1d6e7f887b7333afc069c96115c1ef  model_c10.pkl
+
+# Release-only assets (NOT in git; download from hand7-assets-v1 into this folder first)
+155fd14d81ab2d539f08e021b0f0744228350acd4f24ec3e6bf08d9bf9c833d9  hand_gesture_7class_c10.dll
+5cf6b011d56028109eba65d11e294a90e7ab757f4eecc4293585e3932fc52508  hand_combined_tracker.dll

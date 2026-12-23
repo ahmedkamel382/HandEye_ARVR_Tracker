@@ -1,0 +1,307 @@
+{
+  "candidate": "S5_f32round",
+  "threshold_source": "VAL-selected in step2_results.json; TEST measured once, no re-tuning",
+  "val": {
+    "threshold": 0.75,
+    "macro_f1": 0.8738539834779699,
+    "accuracy": null,
+    "folded_fgr": 0.047862156987874924,
+    "real_fgr": 0.027188465499485066,
+    "target_macro_recall": 0.8082561399842093,
+    "per_class_recall": {
+      "palm": 0.9130913091309131,
+      "fist": 0.7497988736926791,
+      "dislike": 0.7455871066768994,
+      "like": 0.799685163321527,
+      "peace": 0.8305847076461769,
+      "one": 0.8107896794370602
+    },
+    "folded_per_label": {}
+  },
+  "test": {
+    "threshold": 0.75,
+    "macro_f1": 0.8617763856272884,
+    "accuracy": 0.8772888110206465,
+    "folded_fgr": 0.0452,
+    "real_fgr": 0.025066146776215013,
+    "target_macro_recall": 0.7874626508068499,
+    "per_class_recall": {
+      "palm": 0.9033932135728543,
+      "fist": 0.7490396927016645,
+      "dislike": 0.7273828756058158,
+      "like": 0.7456445993031359,
+      "peace": 0.8131313131313131,
+      "one": 0.7861842105263158
+    },
+    "per_class_precision": {
+      "no_gesture": 0.8317378281552827,
+      "palm": 0.9839130434782609,
+      "fist": 0.975,
+      "dislike": 0.9677592692101021,
+      "like": 0.9155080213903743,
+      "peace": 0.8687050359712231,
+      "one": 0.9432659102121361
+    },
+    "folded_per_label": {
+      "call": {
+        "rows": 627,
+        "false_gesture_rate": 0.004784688995215311,
+        "leaks_to": {
+          "like": 3
+        }
+      },
+      "four": {
+        "rows": 660,
+        "false_gesture_rate": 0.0,
+        "leaks_to": {}
+      },
+      "mute": {
+        "rows": 615,
+        "false_gesture_rate": 0.0910569105691057,
+        "leaks_to": {
+          "dislike": 3,
+          "like": 2,
+          "one": 51
+        }
+      },
+      "ok": {
+        "rows": 678,
+        "false_gesture_rate": 0.0,
+        "leaks_to": {}
+      },
+      "peace_inverted": {
+        "rows": 574,
+        "false_gesture_rate": 0.010452961672473868,
+        "leaks_to": {
+          "peace": 6
+        }
+      },
+      "rock": {
+        "rows": 600,
+        "false_gesture_rate": 0.013333333333333334,
+        "leaks_to": {
+          "peace": 1,
+          "one": 7
+        }
+      },
+      "stop": {
+        "rows": 625,
+        "false_gesture_rate": 0.0048,
+        "leaks_to": {
+          "palm": 3
+        }
+      },
+      "stop_inverted": {
+        "rows": 640,
+        "false_gesture_rate": 0.0015625,
+        "leaks_to": {
+          "peace": 1
+        }
+      },
+      "three": {
+        "rows": 599,
+        "false_gesture_rate": 0.008347245409015025,
+        "leaks_to": {
+          "peace": 5
+        }
+      },
+      "three2": {
+        "rows": 615,
+        "false_gesture_rate": 0.008130081300813009,
+        "leaks_to": {
+          "peace": 5
+        }
+      },
+      "two_up": {
+        "rows": 630,
+        "false_gesture_rate": 0.3984126984126984,
+        "leaks_to": {
+          "fist": 1,
+          "peace": 248,
+          "one": 2
+        }
+      },
+      "two_up_inverted": {
+        "rows": 637,
+        "false_gesture_rate": 0.0015698587127158557,
+        "leaks_to": {
+          "peace": 1
+        }
+      }
+    },
+    "confusion_matrix": [
+      [
+        14162,
+        17,
+        12,
+        14,
+        143,
+        271,
+        62
+      ],
+      [
+        241,
+        2263,
+        0,
+        1,
+        0,
+        0,
+        0
+      ],
+      [
+        570,
+        0,
+        1755,
+        14,
+        1,
+        0,
+        3
+      ],
+      [
+        632,
+        17,
+        8,
+        1801,
+        14,
+        0,
+        4
+      ],
+      [
+        564,
+        0,
+        1,
+        14,
+        1712,
+        1,
+        4
+      ],
+      [
+        399,
+        2,
+        0,
+        1,
+        0,
+        1932,
+        42
+      ],
+      [
+        459,
+        1,
+        24,
+        16,
+        0,
+        20,
+        1912
+      ]
+    ],
+    "measured_on_test": true
+  },
+  "c10_test_at_0_75": {
+    "threshold": 0.75,
+    "macro_f1": 0.8683477457330435,
+    "accuracy": 0.8826136246521694,
+    "folded_fgr": 0.046533333333333336,
+    "real_fgr": 0.025344659518172958,
+    "target_macro_recall": 0.7991148784350309,
+    "per_class_recall": {
+      "palm": 0.911377245508982,
+      "fist": 0.7597097737942808,
+      "dislike": 0.7403069466882067,
+      "like": 0.7652439024390244,
+      "peace": 0.8232323232323232,
+      "one": 0.7948190789473685
+    },
+    "folded_per_label": {
+      "call": {
+        "rows": 627,
+        "false_gesture_rate": 0.006379585326953748,
+        "leaks_to": {
+          "like": 4
+        }
+      },
+      "four": {
+        "rows": 660,
+        "false_gesture_rate": 0.0,
+        "leaks_to": {}
+      },
+      "mute": {
+        "rows": 615,
+        "false_gesture_rate": 0.0959349593495935,
+        "leaks_to": {
+          "dislike": 3,
+          "like": 2,
+          "one": 54
+        }
+      },
+      "ok": {
+        "rows": 678,
+        "false_gesture_rate": 0.0,
+        "leaks_to": {}
+      },
+      "peace_inverted": {
+        "rows": 574,
+        "false_gesture_rate": 0.010452961672473868,
+        "leaks_to": {
+          "peace": 6
+        }
+      },
+      "rock": {
+        "rows": 600,
+        "false_gesture_rate": 0.011666666666666667,
+        "leaks_to": {
+          "peace": 1,
+          "one": 6
+        }
+      },
+      "stop": {
+        "rows": 625,
+        "false_gesture_rate": 0.0048,
+        "leaks_to": {
+          "palm": 3
+        }
+      },
+      "stop_inverted": {
+        "rows": 640,
+        "false_gesture_rate": 0.0015625,
+        "leaks_to": {
+          "peace": 1
+        }
+      },
+      "three": {
+        "rows": 599,
+        "false_gesture_rate": 0.00667779632721202,
+        "leaks_to": {
+          "peace": 4
+        }
+      },
+      "three2": {
+        "rows": 615,
+        "false_gesture_rate": 0.011382113821138212,
+        "leaks_to": {
+          "peace": 7
+        }
+      },
+      "two_up": {
+        "rows": 630,
+        "false_gesture_rate": 0.40634920634920635,
+        "leaks_to": {
+          "fist": 1,
+          "peace": 253,
+          "one": 2
+        }
+      },
+      "two_up_inverted": {
+        "rows": 637,
+        "false_gesture_rate": 0.0031397174254317113,
+        "leaks_to": {
+          "peace": 2
+        }
+      }
+    }
+  },
+  "split_users": {
+    "train": 19045,
+    "val": 2381,
+    "test": 2381
+  }
+}

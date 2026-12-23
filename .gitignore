@@ -24,3 +24,6 @@ build/
 !ai_pipeline/gaze_intent/models/*.dll
 # Hand forest test cases used by core_engine --selftest-hand-forest
 !core_engine/generated/hand_forest/parity_cases.csv
+# 7-class S5 hand gesture DLL required at runtime by the optional --hand7 backend
+# (larger C10 and combined DLLs are GitHub Release assets, not committed)
+!assets/hand7/hand_gesture_7class_s5.dll

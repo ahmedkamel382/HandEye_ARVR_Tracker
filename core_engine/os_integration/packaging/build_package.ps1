@@ -102,6 +102,9 @@ Copy-Tree $pyHome $python @("$pyHome\Doc", "$pyHome\include", "$pyHome\libs", "$
     "$pyHome\Lib\site-packages", "$pyHome\Lib\test", "$pyHome\Lib\idlelib", "$pyHome\Lib\ensurepip",
     "$pyHome\Lib\lib2to3", "$pyHome\Lib\turtledemo") @('NEWS.txt', '*_d.dll', '*_d.pyd', '*_d.exe', '*.pdb')
 Copy-Item "$($crt.FullName)\*.dll" $python
+# The OpenMP runtime, for tl2cgen (gaze in the tester). Windows itself does not have it.
+Copy-Item "$($crt.Parent.FullName)\Microsoft.VC14*.OpenMP\vcomp140.dll" $python
+if (-not (Test-Path "$python\vcomp140.dll")) { throw 'vcomp140.dll was not found in Visual Studio.' }
 
 # tl2cgen (used by the tester) insists that this folder exists.
 New-Item -ItemType Directory -Force "$python\Library\bin" | Out-Null
@@ -177,6 +180,23 @@ import tkinter, cv2, sklearn, joblib, tl2cgen, PIL.ImageTk
 outside = sorted({m.__file__ for m in list(sys.modules.values()) if m is not sys.modules["__main__"] and getattr(m, "__file__", None)
                   and os.path.isabs(m.__file__) and not os.path.normcase(m.__file__).startswith(os.path.normcase(root))})
 if outside: sys.exit("Loaded from outside the package: " + ", ".join(outside[:5]))
+# Same for the Visual C++ runtime: this PC has its own copy in System32, a clean one does not.
+import ctypes
+from ctypes import wintypes
+kernel32, psapi = ctypes.WinDLL("kernel32"), ctypes.WinDLL("psapi")
+kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+kernel32.GetModuleFileNameW.argtypes = [wintypes.HMODULE, wintypes.LPWSTR, wintypes.DWORD]
+psapi.EnumProcessModules.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+handles, size, path = (wintypes.HMODULE * 4096)(), wintypes.DWORD(), ctypes.create_unicode_buffer(1024)
+if not psapi.EnumProcessModules(kernel32.GetCurrentProcess(), handles, ctypes.sizeof(handles), ctypes.byref(size)):
+    sys.exit("The loaded DLLs cannot be listed.")
+loaded = []
+for handle in handles[:size.value // ctypes.sizeof(wintypes.HMODULE)]:
+    kernel32.GetModuleFileNameW(handle, path, 1024)
+    loaded.append(os.path.normcase(path.value))
+runtime = [p for p in loaded if os.path.basename(p).startswith(("vcomp", "msvcp1", "vcruntime", "concrt"))]
+outside = [p for p in runtime if not p.startswith(os.path.normcase(root))]
+if outside or not any("vcomp" in p for p in runtime): sys.exit("Visual C++ runtime from outside the package: " + ", ".join(outside))
 print("everything was loaded from inside the package")
 '@
 [IO.File]::WriteAllText("$Repo\out\package\probe.py", $probe)

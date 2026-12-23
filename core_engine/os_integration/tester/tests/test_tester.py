@@ -870,6 +870,66 @@ def test_destroyed_windows_leave_no_tk_garbage_for_a_worker_thread(lib, tk_root,
     finally:
         gc.enable()
 
+
+# ---------------------------------------------------------------- layout and start-up
+
+@pytest.mark.parametrize("size", ["1100x680", "1360x860"])
+def test_start_and_pause_stay_on_screen_on_every_tab(make_app, size):
+    app = make_app()
+    app.root.geometry(size + "+4000+4000")      # outside the screen: only the layout matters
+    app.root.deiconify()
+    width, height = map(int, size.split("x"))
+    for tab in range(app.tabs.index("end")):
+        app.tabs.select(tab)
+        app.root.update()
+        for button in (app.run_button, app.active_button, app.record_button):
+            x = button.winfo_rootx() - app.root.winfo_rootx()
+            y = button.winfo_rooty() - app.root.winfo_rooty()
+            assert button.winfo_viewable()
+            assert 0 <= x and x + button.winfo_width() <= width
+            assert 0 <= y and y + button.winfo_height() <= height
+    assert app.video.winfo_width() > app.tabs.winfo_width()      # the camera gets the larger part
+
+
+@pytest.mark.parametrize("installed, remedy", [(True, "Reinstall HandEye"), (False, "setup.bat")])
+def test_a_failed_start_is_explained_once(monkeypatch, tmp_path, installed, remedy):
+    import handeye_tester
+    shown = []
+    monkeypatch.setattr(handeye_tester, "LOG_PATH", tmp_path / "tester.log")
+    monkeypatch.setattr(handeye_tester, "INSTALLED", installed)
+    monkeypatch.setattr(handeye_tester, "show_fatal", shown.append)
+    monkeypatch.setattr(handeye_tester, "setup_logging", lambda: __import__("logging").getLogger("test"))
+    monkeypatch.setattr(handeye_tester, "use_own_taskbar_button", lambda: None)
+
+    def broken():
+        raise RuntimeError("library is broken")
+    monkeypatch.setattr(osi_capi, "OsiLibrary", broken)
+    # HandEyeTester.exe shows its own message for every other exit code.
+    assert handeye_tester.main() == handeye_tester.REASON_SHOWN == 10
+    assert len(shown) == 1 and "library is broken" in shown[0] and remedy in shown[0]
+
+
+# ---------------------------------------------------------------- packaging
+
+class FakePackage:
+    def __init__(self, *requires):
+        self.requires = list(requires)
+
+
+def test_the_package_gets_only_runtime_packages():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packaging"))
+    import bundle_packages as b
+    installed = {"media-pipe": FakePackage("Mat_plotlib>=3", "jax; extra == 'gpu'", "uvloop; sys_platform == 'linux'"),
+                 "mat-plotlib": FakePackage("media.pipe"), "torch": FakePackage(), "jax": FakePackage()}
+    assert set(b.closure(["Media.Pipe"], installed)) == {"media-pipe", "mat-plotlib"}      # also ends on a circle
+    with pytest.raises(SystemExit, match="scipy.*setup.bat"):
+        b.closure(["scipy"], installed)
+    kept = [p for p in ("cv2/cv2.pyd", "numpy/testing/_private.py", "numpy/core/tests/test_a.py", "../../Scripts/f2py.exe",
+                        "scipy/__pycache__/a.pyc", "mediapipe/tasks/python/test/a.py", "tl2cgen/VERSION")
+            if b.wanted(b.PurePosixPath(p))]
+    assert kept == ["cv2/cv2.pyd", "numpy/testing/_private.py", "tl2cgen/VERSION"]
+
+
 # ---------------------------------------------------------------- Space shortcut
 
 @pytest.mark.parametrize("widget, active, toggles", [
@@ -1211,14 +1271,16 @@ def test_gaze_source_matches_engine_vertical_sign_and_directions(monkeypatch):
     import gaze_intent as gi
 
     class FakeTracker:
-        def __init__(self):
+        def __init__(self, blink_mode):
+            assert blink_mode == "adaptive_ml"            # what HandEye.exe passes to core_engine
             self.detector = object()
             self.outputs = iter([
                 (-12.0, 10.0, 0.0, 0.0, 0, [object()]),   # UP-LEFT: negative yaw, positive pitch
                 (12.0, -10.0, 0.0, 0.0, 0, [object()]),   # DOWN-RIGHT: positive yaw, negative pitch
             ])
 
-        def process_frame(self, rgb, ts):
+        def process_frame(self, rgb, ts, capture_s=None):
+            assert 0.0 <= capture_s and ts >= int(capture_s * 1000.0)      # exact time, as core_engine passes it
             return next(self.outputs)
 
         def shutdown(self):

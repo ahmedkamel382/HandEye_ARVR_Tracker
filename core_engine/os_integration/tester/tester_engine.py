@@ -404,16 +404,21 @@ class GazeSource:
         prepare_ai_imports()
         import gaze_intent
         self.module = gaze_intent
-        self.tracker = gaze_intent.GazeIntent()
+        # The detector HandEye.exe starts core_engine with. GazeIntent falls back to the hybrid one by itself
+        # if blink_adaptive_et.dll cannot be loaded; blink_fallback then says why.
+        self.tracker = gaze_intent.GazeIntent(blink_mode="adaptive_ml")
+        self.blink_fallback = getattr(getattr(self.tracker, "adaptive_blink", None), "fallback_reason", None)
         self._guards = _guard(self.tracker, ("detector",), _face_accepted, _NO_FACE)
         self._start = time.perf_counter()
         self._last_ms = -1
 
     def process(self, rgb_mirrored: np.ndarray) -> GazeObs:
         start = time.perf_counter()
-        ts = max(int((start - self._start) * 1000.0), self._last_ms + 1)   # strictly increasing for MediaPipe
+        capture_s = start - self._start         # exact time for the blink detector, as in core_engine
+        ts = max(int(capture_s * 1000.0), self._last_ms + 1)   # strictly increasing for MediaPipe
         self._last_ms = ts
-        yaw, pitch, head_yaw, head_pitch, state, landmarks = self.tracker.process_frame(rgb_mirrored, ts)
+        yaw, pitch, head_yaw, head_pitch, state, landmarks = self.tracker.process_frame(
+            rgb_mirrored, ts, capture_s=capture_s)
         obs = GazeObs(state=int(state), yaw=yaw, pitch=pitch, head_yaw=head_yaw, head_pitch=head_pitch,
                       landmarks=landmarks, face=landmarks is not None)
         if self.module.is_valid_output(yaw, pitch):
@@ -784,6 +789,9 @@ class TesterEngine:
                 self._publish(status="Loading gaze tracker...")
                 state.gaze = GazeSource()
                 self.event("Gaze tracker loaded (GazeIntent) - keep both eyes open for the first second")
+                if getattr(state.gaze, "blink_fallback", None):
+                    self.event(f"Adaptive blink model not used ({state.gaze.blink_fallback}); "
+                               "blinks and winks use the hybrid detector")
         # Controller (recreated when the output changes)
         if state.controller is None or old is None or (config.real_mouse, config.all_monitors) != (
                 old.real_mouse, old.all_monitors):

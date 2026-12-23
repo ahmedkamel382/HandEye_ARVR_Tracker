@@ -270,7 +270,8 @@ struct GazeRig {
     LambdaRegressor pitch{ [this](const float* f) { for (int i = 0; i < kPoseFeatures; ++i) pose_in[i] = f[i]; return pitch_out; } };
     LambdaRegressor yaw{ [this](const float*) { return yaw_out; } };
     GazeNative g;
-    explicit GazeRig(BlinkMode mode = BlinkMode::Hybrid) : g(&wink, &pitch, &yaw, 30, 10, mode) {}
+    explicit GazeRig(BlinkMode mode = BlinkMode::Hybrid, IProbClassifier* adaptive = nullptr)
+        : g(&wink, &pitch, &yaw, 30, 10, mode, adaptive) {}
     ModuleOut run(const FacePts& f, int64_t ts_ms = -1, BlinkDiagRow* bdiag = nullptr, double capture_s = -1.0) {
         return g.process(f.p.data(), f.count(), FacePts::W, FacePts::H, nullptr, ts_ms, bdiag, capture_s);
     }
@@ -1330,6 +1331,183 @@ static void t_hybrid_blink_v2_safety_and_state_machine() {
     }
 }
 
+// ======================================================================= adaptive ML blink stage
+// Eyes and matching blendshapes: 1 = open, 0 = shut.
+static FacePts adaptive_face(double open_l, double open_r) {
+    FacePts f(0.07 + 0.23 * open_l, 0.07 + 0.23 * open_r);
+    const float bs[8] = { float(0.05 + 0.80 * (1 - open_l)), float(0.05 + 0.80 * (1 - open_r)), 0.10f, 0.10f,
+                          float(0.04 + 0.20 * (1 - open_l)), float(0.04 + 0.20 * (1 - open_r)), 0.02f, 0.02f };
+    f.setBlendshapes(bs);
+    return f;
+}
+// Answers with a fixed distribution and records the features it was given.
+struct FakeAdaptive {
+    std::vector<float> in = std::vector<float>(kAdaptiveBlinkFeatures, -1.f);
+    double p[kBlinkClasses] = { 1, 0, 0, 0 };
+    int calls = 0;
+    LambdaProbClassifier model{ [this](const float* f, double* out) {
+        std::copy(f, f + kAdaptiveBlinkFeatures, in.begin());
+        std::copy(p, p + kBlinkClasses, out);
+        ++calls;
+        return true;
+    } };
+    void answer(int cls) { for (int i = 0; i < kBlinkClasses; ++i) p[i] = i == cls ? 1.0 : 0.0; }
+};
+static void t_adaptive_without_model_equals_hybrid() {
+    GazeRig hybrid, adaptive(BlinkMode::AdaptiveMl);                       // no model given
+    std::mt19937 rng(7);
+    std::uniform_real_distribution<double> u(0.0, 1.0);
+    double l = 1, r = 1;
+    for (int i = 0; i < 400; ++i) {
+        if (i > 40 && i % 9 == 0) { l = u(rng) < 0.4 ? 0.0 : 1.0; r = u(rng) < 0.4 ? 0.0 : 1.0; }
+        FacePts f = adaptive_face(l, r);
+        const bool ear_only = i % 50 > 35;
+        if (ear_only) f.p.resize(GazeNative::kPacked * 3);
+        BlinkDiagRow h, a;
+        const ModuleOut oh = hybrid.run(f, 33 * (i + 1), &h), oa = adaptive.run(f, 33 * (i + 1), &a);
+        CHECK(module_out_bit_eq(oh, oa));
+        CHECK(double_bits_eq(h.score_l, a.score_l) && double_bits_eq(h.score_r, a.score_r));
+        if (i > 40) {
+            CHECK(std::string(a.detector_mode) == (ear_only ? "adaptive_fallback_hybrid_ear_only" : "adaptive_fallback_hybrid_bs_ear"));
+            CHECK_NEAR(adaptive.g.lastScoreL(), a.score_l, 0.0);
+        }
+    }
+}
+static void t_adaptive_uses_the_classifier() {
+    FakeAdaptive fake;
+    GazeRig r(BlinkMode::AdaptiveMl, &fake.model);
+    const FacePts open = adaptive_face(1, 1);
+    r.calibrate(open);
+    CHECK(r.g.calibrated() && fake.calls == 0);                            // calibration never asks the model
+    BlinkDiagRow row;
+    CHECK(r.run(open, 1033, &row).state == 0 && fake.calls == 1 && r.wink_calls == 0);
+    CHECK(std::string(row.detector_mode) == "adaptive_ml_dll");
+    CHECK(split_csv(formatBlinkDiagCsvRow(row)).size() == 22);
+    CHECK_NEAR(fake.in[0], 1.0, 1e-4);                                     // normalised EAR
+    CHECK_NEAR(fake.in[8], 0.05, 1e-6);                                    // bs_blink_l as it is
+
+    for (int cls : { 1, 2, 3 }) {                                          // each class reaches its state, then releases
+        fake.answer(cls);
+        int64_t ts = 2000 * cls;
+        ModuleOut o;
+        for (int i = 0; i < 12; ++i) o = r.run(open, ts += 33, &row);
+        CHECK(o.state == cls);
+        CHECK_NEAR(row.score_l, cls == 2 ? 0.0 : 1.0, 0.01);
+        CHECK_NEAR(row.score_r, cls == 1 ? 0.0 : 1.0, 0.01);
+        CHECK_NEAR(r.g.lastScoreL(), row.score_l, 0.0);
+        CHECK(r.run(open, ts + 251).state == cls);                         // a stall tests the entry again from scratch ...
+        fake.answer(0);
+        CHECK(r.run(open, ts + 251 + 251).state == 0);                     // ... and nothing survives it
+    }
+}
+static void t_adaptive_fallback_state_is_separate() {
+    // The fallback detector must not inherit "shut" from the classifier: feed both rigs the same fallback frames.
+    // Half-shut eyes (score 0.4) count as closed only after a closure, so a leaked state 3 would show here.
+    FakeAdaptive fake;
+    GazeRig mixed(BlinkMode::AdaptiveMl, &fake.model), plain(BlinkMode::AdaptiveMl);
+    const FacePts open = adaptive_face(1, 1);
+    mixed.calibrate(open);
+    plain.calibrate(open);
+    fake.answer(3);
+    int64_t ts = 1000;
+    for (int i = 0; i < 10; ++i) mixed.run(open, ts += 33);                // classifier says closed
+    CHECK(mixed.run(open, ts += 33).state == 3);
+    for (double level : { 0.61, 0.61, 0.0, 0.61, 1.0 }) {
+        FacePts f = adaptive_face(level, level);
+        f.p.resize(GazeNative::kPacked * 3);                               // no blendshapes
+        ts += 33;
+        BlinkDiagRow a, b;
+        CHECK(mixed.run(f, ts, &a).state == plain.run(f, ts, &b).state);
+        CHECK_NEAR(a.score_l, b.score_l, 0.0);
+        if (ts == 1000 + 12 * 33) CHECK(a.state == 0 && a.score_l > 0.30 && a.score_l < 0.48);
+    }
+    CHECK(fake.calls == 11);
+}
+static void t_adaptive_face_loss_and_recalibrate() {
+    FakeAdaptive fake;
+    GazeRig r(BlinkMode::AdaptiveMl, &fake.model);
+    const FacePts open = adaptive_face(1, 1), half = adaptive_face(0.8, 0.8);
+    r.calibrate(open);
+    int64_t ts = 1000;
+    for (int i = 0; i < 100; ++i) r.run(half, ts += 33);                   // learns that this face rests at 0.8 (3.3 s)
+    CHECK_NEAR(fake.in[2], 1.0, 1e-3);                                     // EAR relative to the learned level
+    const double norm = fake.in[0];
+    CHECK(norm < 0.9);
+    fake.answer(3);
+    for (int i = 0; i < 12; ++i) r.run(half, ts += 33);
+    fake.answer(0);
+    r.g.process(nullptr, 0, 640, 480);                                     // face lost
+    const ModuleOut back = r.run(open, ts += 33);
+    CHECK(back.state == 0);                                                // the closure is forgotten
+    CHECK_NEAR(fake.in[2], 1.0 / norm, 0.01);                              // the learned level is not ...
+    CHECK_NEAR(fake.in[32], 0.0, 1e-9);                                    // ... and the windows restarted (velocity 0)
+    r.g.recalibrate();
+    CHECK(!r.g.calibrated() && r.run(open, ts += 33).state == -1);
+    for (int i = 0; i < 29; ++i) r.run(open, ts += 33);
+    r.run(half, ts += 33);
+    CHECK_NEAR(fake.in[2], 1.0, 1e-6);                                     // recalibration forgot the old level: first frame = baseline
+}
+static void t_adaptive_hysteresis() {
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double left[4] = { 0, 1, 0, 0 }, none[4] = { 1, 0, 0, 0 }, shut[4] = { 0, 0, 0, 1 };
+    MulticlassProbHysteresis h;
+    CHECK(h.step(left, 1.0) == 1);                                         // the first frame is taken as it is
+    CHECK(h.step(none, 1.033) == 1);                                       // one bad frame does not end a wink
+    CHECK(h.step(none, 1.066) == 0);                                       // 0.33 < 0.38
+    CHECK(h.step(left, 1.0) == 1);                                         // clock went back: start again
+    const double bad[4] = { 0, nan, 0, 0 };
+    CHECK(h.step(bad, 1.01) == 0 && h.ema()[0] == 1.0);
+    CHECK(h.step(shut, 1.02) == 3);
+    MulticlassProbHysteresis tie;
+    const double both[4] = { 0, 0.62, 0.62, 0 };
+    CHECK(tie.step(both, 0.0) == 0);                                       // left == right: no click
+}
+static void t_adaptive_real_model() {
+    const std::string dir = resolve_gaze_models_dir();
+    const std::string file = dir + "/" + TlAdaptiveBlink::kFileName;
+    if (dir.empty() || !std::filesystem::exists(file)) { CHECK(!"blink_adaptive_et.dll not found"); return; }
+    TlAdaptiveBlink model(file);
+    std::vector<float> f(kAdaptiveBlinkFeatures, 0.5f);
+    double p[kBlinkClasses] = {};
+    CHECK(model.predictProba(f.data(), p));
+    CHECK_NEAR(p[0] + p[1] + p[2] + p[3], 1.0, 1e-9);
+    for (float v : { std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity() }) {
+        f[50] = v;
+        CHECK(!model.predictProba(f.data(), p) && p[0] == 1.0 && p[1] == 0.0 && p[2] == 0.0 && p[3] == 0.0);
+    }
+    CHECK(!model.predictProba(nullptr, p) && p[0] == 1.0);
+
+    // Whole stage with the shipped model: open eyes stay neutral, each gesture gives its state.
+    GazeRig r(BlinkMode::AdaptiveMl, &model);
+    r.calibrate(adaptive_face(1, 1));
+    int64_t ts = 1000;
+    for (int i = 0; i < 90; ++i) CHECK(r.run(adaptive_face(1, 1), ts += 33).state == 0);
+    const double open_l[] = { 0, 1, 0 }, open_r[] = { 1, 0, 0 };
+    for (int g = 0; g < 3; ++g) {
+        ModuleOut o;
+        for (int i = 0; i < 20; ++i) o = r.run(adaptive_face(open_l[g], open_r[g]), ts += 33);
+        CHECK(o.state == g + 1);
+        for (int i = 0; i < 20; ++i) o = r.run(adaptive_face(1, 1), ts += 33);
+        CHECK(o.state == 0);
+    }
+
+    // A missing or altered file is refused with a reason instead of being loaded.
+    auto refused = [](const std::string& path, const char* why) {
+        try { TlAdaptiveBlink m(path); } catch (const std::exception& e) { return std::strstr(e.what(), why) != nullptr; }
+        return false;
+    };
+    CHECK(refused("__nonexistent_gaze_models__/blink_adaptive_et.dll", "cannot be read"));
+    CHECK(refused(dir + "/gesture_model.dll", "SHA-256 differs"));
+
+#ifdef _WIN32
+    // A model that loads but does not fit (7 features asked, it has 6) is unloaded again.
+    CHECK(GetModuleHandleW(L"gesture_model.dll") == nullptr);
+    bool threw = false;
+    try { TlModel wrong(dir + "/gesture_model.dll", 7, true); } catch (const std::exception&) { threw = true; }
+    CHECK(threw && GetModuleHandleW(L"gesture_model.dll") == nullptr);
+#endif
+}
+
 int main() {
     struct T { const char* name; void (*fn)(); };
     const T tests[] = {
@@ -1352,6 +1530,12 @@ int main() {
         { "gate: chain == observation-only filter", t_gate_chain_matches_observation_only_filter },
         { "gate: filter outcomes (Rejected / Invalid)", t_gate_filter_outcomes },
         { "clock: capture_s exact, ts_ms strictly increasing", t_frame_times_exact_and_strictly_increasing },
+        { "adaptive: no model = hybrid, bit for bit", t_adaptive_without_model_equals_hybrid },
+        { "adaptive: classifier frames", t_adaptive_uses_the_classifier },
+        { "adaptive: fallback state is separate", t_adaptive_fallback_state_is_separate },
+        { "adaptive: face loss + recalibrate", t_adaptive_face_loss_and_recalibrate },
+        { "adaptive: hysteresis", t_adaptive_hysteresis },
+        { "adaptive: shipped model + refused files", t_adaptive_real_model },
         { "gaze: ratio follows the iris", t_gaze_ratio_follows_iris },
         { "gaze: head pose angles", t_head_pose_angles },
         { "gaze: head pose added, raw absolute", t_gaze_adds_head_pose_and_outputs_raw },

@@ -107,6 +107,7 @@ private:
     CursorLock hand_lock_;
     CursorLock gaze_lock_;
     SteadyZone gaze_steady_;
+    double last_gaze_ = 0.0; // when gaze last had a position
     std::array<bool, kMouseButtonCount> held_{};            // down in Windows, as far as we know
     std::array<bool, kMouseButtonCount> release_pending_{}; // held, and a release was refused
     // A button-up waiting a moment for the move to where the drag ended.

@@ -336,6 +336,7 @@ void TrayApp::submit_frame(const FramePayload& frame) noexcept {
         live_.hand = controller_->confirmed_hand();
         live_.eye = controller_->confirmed_eye();
         live_.gaze = frame.gaze.state == static_cast<std::int32_t>(EyeState::Neutral) ? fresh_point(frame.gaze) : std::nullopt;
+        live_.gaze_seconds = frame.timestamp_seconds;
         // Set and cleared only under mutex_, so the flag matches the controller state it was read from.
         post_release_blocked = report.release_pending && !release_event_posted_.exchange(true);
 

@@ -26,7 +26,9 @@ struct LiveView {
     ScreenRect screen{0, 0, 1920, 1080};
     HandGesture hand = HandGesture::Neutral;
     EyeState eye = EyeState::Neutral;
-    std::optional<NormalizedPoint> gaze; // a new observation with the eyes open, for centring; not compared
+    // An observation with the eyes open, and its frame's time, for centring. Not compared.
+    std::optional<NormalizedPoint> gaze;
+    double gaze_seconds = 0.0;
 };
 bool operator==(const LiveView& a, const LiveView& b) noexcept;
 
@@ -120,6 +122,7 @@ private:
     ULONGLONG reset_armed_until_ = 0;
     ULONGLONG centring_until_ = 0; // 0 = not centring
     std::vector<NormalizedPoint> centre_samples_;
+    double centre_last_ = 0.0; // frame time of the last sample
     std::wstring note_; // replaces the page's introduction
 };
 

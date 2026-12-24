@@ -659,6 +659,27 @@ int main() {
         }
         require(last.x == -1, "edge not reached");
     });
+    run_test("steady_zone_starts_afresh_after_the_face_was_away", [] {
+        Settings settings = unit_regions();
+        settings.mapping.cursor_source = CursorSourceMode::GazeOnly;
+        settings.stabilization.gaze_steady_px = 30.0;
+        RecordingInputSink sink;
+        OsController c(settings, kFullHd, sink);
+        double t = 0.0;
+        const auto look = [&](std::optional<NormalizedPoint> point, int frames) {
+            FrameReport report;
+            for (int i = 0; i < frames; ++i, t += kDt) {
+                report = c.update(gaze_frame(t, point));
+            }
+            return report.cursor;
+        };
+        const auto pixel = [](double x, double y) { return ScreenMapper(kFullHd).map({0.0, 0.0, 1.0, 1.0}, {x, y}); };
+        const auto rest = look(kCentre, 5);
+        look(std::nullopt, 2);
+        require_pixel(look(NormalizedPoint{0.51, 0.5}, 1), *rest, "a missed frame made a resting cursor jump");
+        look(std::nullopt, 20);
+        require_pixel(look(NormalizedPoint{0.3, 0.4}, 1), pixel(0.3, 0.4), "pulled towards the place from before");
+    });
     run_test("lock_without_history_passes_through", [] {
         CursorLock lock({0.1, 0.15, 30.0});
         require(!lock.update(std::nullopt, true, false, 0.0), "invented a position");

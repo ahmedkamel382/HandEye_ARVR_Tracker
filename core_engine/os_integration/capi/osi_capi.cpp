@@ -319,9 +319,14 @@ int32_t osi_cursor_position(int32_t* x, int32_t* y) {
 }
 
 void* osi_filter_create(double min_cutoff_hz, double beta, double derivative_cutoff_hz) {
+    return osi_filter_create_ex(min_cutoff_hz, beta, derivative_cutoff_hz, 0.0);
+}
+
+void* osi_filter_create_ex(double min_cutoff_hz, double beta, double derivative_cutoff_hz,
+                           double speed_deadzone) {
 #if defined(OSI_CAPI_WITH_DSP)
     try {
-        return new Filter(dsp::FilterConfig{min_cutoff_hz, beta, derivative_cutoff_hz});
+        return new Filter(dsp::FilterConfig{min_cutoff_hz, beta, derivative_cutoff_hz, speed_deadzone});
     } catch (...) {
         return nullptr;
     }
@@ -329,6 +334,7 @@ void* osi_filter_create(double min_cutoff_hz, double beta, double derivative_cut
     (void)min_cutoff_hz;
     (void)beta;
     (void)derivative_cutoff_hz;
+    (void)speed_deadzone;
     return nullptr;
 #endif
 }

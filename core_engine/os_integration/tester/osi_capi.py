@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 
 DLL_NAME = "os_integration_capi.dll"
-EXPECTED_VERSION = 3
+EXPECTED_VERSION = 4
 MAX_ACTIONS = 8
 
 OUTPUT_RECORD = 0
@@ -146,6 +146,8 @@ class OsiLibrary:
             raise RuntimeError(f"{DLL_NAME} version {self.version}, tester expects {EXPECTED_VERSION}: rebuild it")
         # Bound after the version check: an older DLL does not export these.
         d.osi_set_clicks_enabled.argtypes = [ctypes.c_void_p, ctypes.c_int32]
+        d.osi_filter_create_ex.argtypes = [ctypes.c_double, ctypes.c_double, ctypes.c_double, ctypes.c_double]
+        d.osi_filter_create_ex.restype = ctypes.c_void_p
         d.osi_filter_update.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_double),
                                         ctypes.POINTER(ctypes.c_double), ctypes.c_double]
         d.osi_filter_update.restype = ctypes.c_int32
@@ -166,8 +168,12 @@ class OsiLibrary:
     def controller(self, settings_ini: str, all_monitors: bool, real_mouse: bool) -> "Controller":
         return Controller(self, settings_ini, all_monitors, real_mouse)
 
-    def smoothing_filter(self, min_cutoff: float, beta: float, d_cutoff: float) -> Optional["SmoothingFilter"]:
-        handle = self._dll.osi_filter_create(min_cutoff, beta, d_cutoff)
+    def smoothing_filter(self, min_cutoff: float, beta: float, d_cutoff: float,
+                         speed_deadzone: float = 0.0) -> Optional["SmoothingFilter"]:
+        if speed_deadzone == 0.0:
+            handle = self._dll.osi_filter_create(min_cutoff, beta, d_cutoff)
+        else:
+            handle = self._dll.osi_filter_create_ex(min_cutoff, beta, d_cutoff, speed_deadzone)
         return SmoothingFilter(self, handle) if handle else None
 
 

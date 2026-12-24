@@ -222,10 +222,22 @@ This is the "Look here / Blink now" step from the plan.
    wink and the user's typical deliberate wink.
 4. It sets the pause (eyes-closed) time well above the user's natural blinks.
 
-**Filter sensitivity.** *Smoothing* in the main window scales Engineer 4's minimum
-cutoff: ×2 Quick, ×1 Balanced (their defaults), ×0.5 Steady. The settings
-store the values in `[hand_filter]` / `[gaze_filter]`, ready for the core loop
-to build its `dsp::FilterConfig`.
+**Filter sensitivity.** *Smoothing* in the main window chooses between three
+presets stored in `[hand_filter]` / `[gaze_filter]`, ready for the core loop to
+build its `dsp::FilterConfig`:
+
+* Hand (`[hand_filter]`): scales `min_cutoff_hz` (`2.4 Hz` Quick, `1.2 Hz`
+  Balanced, `0.6 Hz` Steady) with `beta = 4.0`, `derivative_cutoff_hz = 1.0 Hz`,
+  `speed_deadzone = 0.0`.
+* Gaze (`[gaze_filter]`): sets `min_cutoff_hz`, `beta`, and `speed_deadzone`
+  together (`derivative_cutoff_hz = 1.5 Hz`) — Quick (`0.8 Hz`, `beta = 10.0`,
+  `speed_deadzone = 0.08`), Balanced (`0.4 Hz`, `beta = 8.0`,
+  `speed_deadzone = 0.15`), Steady (`0.25 Hz`, `beta = 6.0`,
+  `speed_deadzone = 0.22`).
+
+Older settings files that already have `[gaze_filter]` values and no
+`speed_deadzone` key keep `speed_deadzone = 0.0` until a preset or reset is
+chosen.
 
 ## Build and test
 

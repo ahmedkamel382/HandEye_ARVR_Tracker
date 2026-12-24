@@ -23,8 +23,9 @@ from PIL import Image, ImageTk
 
 import osi_capi
 from tester_engine import (ENGINE_MATCH, EYE_STATES, HAND_STATES, MODES, REPO, TRACKING_NAMES, IniDoc, TesterConfig,
-                           TesterEngine, engine_differences, format_value, gaze_is_uncalibrated, prepare_ai_imports,
-                           read_settings, saved_all_monitors, user_settings_path)
+                           TesterEngine, effective_speed_deadzone_default, engine_differences, format_value,
+                           gaze_is_uncalibrated, prepare_ai_imports, read_settings, saved_all_monitors,
+                           user_settings_path)
 
 # ----------------------------------------------------------------------------- theme
 
@@ -157,8 +158,9 @@ VALUE_CONTROLS = {
     "closure": ("gestures", "closure_onset_seconds", 1.0, 3),
     "h_cut": ("hand_filter", "min_cutoff_hz", 1.2, 3),
     "h_beta": ("hand_filter", "beta", 4.0, 2),
-    "g_cut": ("gaze_filter", "min_cutoff_hz", 0.8, 3),
-    "g_beta": ("gaze_filter", "beta", 6.0, 2),
+    "g_cut": ("gaze_filter", "min_cutoff_hz", 0.4, 3),
+    "g_beta": ("gaze_filter", "beta", 8.0, 2),
+    "g_dz": ("gaze_filter", "speed_deadzone", 0.15, 2),
 }
 DEFAULT_REGIONS = {"hand_region": (0.15, 0.15, 0.85, 0.85), "gaze_region": (0.25, 0.58, 0.75, 0.82)}
 # slider: (region key, axis 0 = x / 1 = y, slider units per unit of region span)
@@ -471,6 +473,8 @@ class TesterApp:
         s["h_beta"] = Slider(g, "Hand beta", 0.0, 20.0, "{:.1f}", ch)
         s["g_cut"] = Slider(g, "Gaze minimum cutoff", 0.1, 5.0, "{:.2f} Hz", ch)
         s["g_beta"] = Slider(g, "Gaze beta", 0.0, 20.0, "{:.1f}", ch)
+        s["g_dz"] = Slider(g, "Gaze speed deadzone", 0.0, 0.5, "{:.2f}", ch,
+                           "Ignores small velocity jitter below this noise floor so fixation stays steady.")
         self.sliders: Dict[str, Slider] = s
         buttons = section(b, "Settings")
         for text, command in [("Reset to defaults", self.reset_tuning),
@@ -733,7 +737,9 @@ class TesterApp:
                 values = _region(doc.get("mapping", key), DEFAULT_REGIONS[key])
                 self.sliders[name].set(abs(values[axis + 2] - values[axis]) * scale)
             for name, (section_name, key, default, _) in VALUE_CONTROLS.items():
-                self.sliders[name].set(doc.get_float(section_name, key, default))
+                eff_default = (effective_speed_deadzone_default(doc, section_name, default)
+                               if key == "speed_deadzone" else default)
+                self.sliders[name].set(doc.get_float(section_name, key, eff_default))
             self.source_var.set(doc.get("mapping", "cursor_source") or "hand_preferred")
             self.fist_var.set(doc.get("gestures", "fist_action") or "right_click")
             wink = (doc.get("gestures", "wink_clicks") or "true").strip()

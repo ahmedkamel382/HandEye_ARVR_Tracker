@@ -713,7 +713,7 @@ void usage() {
 "                       back to hybrid when it cannot be loaded; legacy uses gesture_model.dll)\n"
 "hand:     --hand-anchor tip|knuckle|mid   (pointer source, margins and calibration: tray app / os_integration.ini)\n"
 "filter:   --filter auto|dsp|builtin (auto = Eng 4's dsp_filter when compiled in) | --no-filter\n"
-"          --hand-filter MIN,BETA,DCUT | --gaze-filter MIN,BETA,DCUT   (Hz, -, Hz; tune with real recordings)\n"
+"          --hand-filter MIN,BETA,DCUT[,DZ] | --gaze-filter MIN,BETA,DCUT[,DZ]   (Hz, -, Hz, u/s; 3 values sets DZ=0)\n"
 "output:   --os log|win32 (default log = dry run) | --control (same as --os win32) | --start-active\n"
 "paths:    --ai-root DIR | --site DIR\n"
 "checks:   --check (diagnose Python, packages, models, forest and camera; sends nothing to the OS)\n"
@@ -966,7 +966,7 @@ bool openSource(const Config& cfg, cv::VideoCapture& cap) {
     return true;
 }
 
-bool parseTriple(const std::string& s, std::vector<double>& out) {
+bool parseFilterArgs(const std::string& s, std::vector<double>& out) {
     out.clear();
     std::stringstream ss(s);
     std::string tok;
@@ -975,7 +975,7 @@ bool parseTriple(const std::string& s, std::vector<double>& out) {
         out.push_back(std::strtod(tok.c_str(), &end));
         if (end == tok.c_str() || *end != '\0') { out.clear(); return false; }
     }
-    if (out.size() != 3) { out.clear(); return false; }
+    if (out.size() != 3 && out.size() != 4) { out.clear(); return false; }
     return true;
 }
 
@@ -1036,8 +1036,8 @@ Config parseArgs(int argc, char** argv, bool& ok) {
         else if (a == "--start-active")   c.start_active = true;
         else if (a == "--no-filter")      c.use_filter = false;
         else if (a == "--filter")         c.filter = next();
-        else if (a == "--hand-filter")    { if (!parseTriple(next(), c.hand_filter)) { std::fprintf(stderr, "--hand-filter needs MIN,BETA,DCUT\n"); ok = false; } }
-        else if (a == "--gaze-filter")    { if (!parseTriple(next(), c.gaze_filter)) { std::fprintf(stderr, "--gaze-filter needs MIN,BETA,DCUT\n"); ok = false; } }
+        else if (a == "--hand-filter")    { if (!parseFilterArgs(next(), c.hand_filter)) { std::fprintf(stderr, "--hand-filter needs MIN,BETA,DCUT[,DZ]\n"); ok = false; } }
+        else if (a == "--gaze-filter")    { if (!parseFilterArgs(next(), c.gaze_filter)) { std::fprintf(stderr, "--gaze-filter needs MIN,BETA,DCUT[,DZ]\n"); ok = false; } }
         else if (a == "--dsp-record-dir") {
             c.dsp_record_dir = next();
             if (c.dsp_record_dir.empty()) { std::fprintf(stderr, "--dsp-record-dir needs a new output directory\n"); ok = false; }

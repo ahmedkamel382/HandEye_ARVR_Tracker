@@ -137,6 +137,15 @@ def user_settings_path() -> Path:
     return Path(os.environ.get("APPDATA", str(Path.home()))) / "HandEyeTracker" / "os_integration.ini"
 
 
+def effective_speed_deadzone_default(doc: IniDoc, section: str, default: float) -> float:
+    """Matches settings.cpp: older [gaze_filter] sections without speed_deadzone keep 0.0."""
+    has_explicit = any(doc.get(section, k) is not None
+                       for k in ("min_cutoff_hz", "beta", "derivative_cutoff_hz"))
+    if has_explicit and doc.get(section, "speed_deadzone") is None:
+        return 0.0
+    return default
+
+
 # ----------------------------------------------------------------------------- configuration
 
 @dataclass
@@ -1106,11 +1115,13 @@ class _WorkerState:
             probe.close()
         if config.smoothing and self.smoothing_available:
             def make(section, d):
+                dz_default = effective_speed_deadzone_default(doc, section, d[3])
                 return lib.smoothing_filter(doc.get_float(section, "min_cutoff_hz", d[0]),
                                             doc.get_float(section, "beta", d[1]),
-                                            doc.get_float(section, "derivative_cutoff_hz", d[2]))
-            self.hand_smoother = Smoother(make("hand_filter", (1.2, 4.0, 1.0)))
-            self.gaze_smoother = Smoother(make("gaze_filter", (0.8, 6.0, 1.5)))
+                                            doc.get_float(section, "derivative_cutoff_hz", d[2]),
+                                            doc.get_float(section, "speed_deadzone", dz_default))
+            self.hand_smoother = Smoother(make("hand_filter", (1.2, 4.0, 1.0, 0.0)))
+            self.gaze_smoother = Smoother(make("gaze_filter", (0.4, 8.0, 1.5, 0.15)))
         else:
             self.hand_smoother = Smoother(None)
             self.gaze_smoother = Smoother(None)

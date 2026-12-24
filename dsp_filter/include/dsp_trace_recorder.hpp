@@ -133,7 +133,11 @@ public:
                << " beta=" << config_.beta
                << " derivative_cutoff=" << config_.derivative_cutoff_hz
                << " min_dt=" << timing_.min_dt_seconds
-               << " reset_gap=" << timing_.reset_gap_seconds << '\n';
+               << " reset_gap=" << timing_.reset_gap_seconds;
+        if (config_.speed_deadzone > 0.0) {
+            stream << " speed_deadzone=" << config_.speed_deadzone;
+        }
+        stream << '\n';
         for (std::size_t i = 0; i < size_; ++i) {
             const FrameRecord& r = records_[i];
             const Observation& d = r.dsp;

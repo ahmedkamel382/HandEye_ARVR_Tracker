@@ -1819,6 +1819,49 @@ def test_library_uses_the_dll_named_by_the_launcher(lib, monkeypatch, tmp_path):
     assert osi_capi.find_dll(tmp_path) is None                      # no out/build under tmp_path either
 
 
+def test_library_smoothing_filter_ex_speed_deadzone(lib):
+    assert lib.smoothing_filter(0.4, 8.0, 1.5, -0.1) is None
+    f_dz = lib.smoothing_filter(0.4, 8.0, 1.5, 0.15)
+    f_zero = lib.smoothing_filter(0.4, 8.0, 1.5, 0.0)
+    assert f_dz is not None and f_zero is not None
+    try:
+        assert f_dz.apply((0.5, 0.5), 0.0) == (0.5, 0.5)
+        assert f_zero.apply((0.5, 0.5), 0.0) == (0.5, 0.5)
+        # Small jitter step (~0.09 u/s < 0.15 deadzone): deadzone filter stays strictly steadier
+        out_dz = f_dz.apply((0.503, 0.5), 1.0 / 30.0)
+        out_zero = f_zero.apply((0.503, 0.5), 1.0 / 30.0)
+        assert out_dz is not None and out_zero is not None
+        assert out_dz[0] < out_zero[0]
+    finally:
+        f_dz.close()
+        f_zero.close()
+
+
+def test_gaze_speed_deadzone_slider_matches_legacy_fresh_and_explicit_ini(make_app):
+    # 1. Older INI with [gaze_filter] and no speed_deadzone: slider shows 0.0 and produces zero diff until moved
+    legacy_ini = "[gaze_filter]\nmin_cutoff_hz = 0.8\nbeta = 6\nderivative_cutoff_hz = 1.5\n"
+    app = make_app()
+    app.engine.set_settings_text(legacy_ini)
+    app._load_tuning_from_settings()
+    assert app.sliders["g_dz"].get() == pytest.approx(0.0)
+    assert app._apply_edits(legacy_ini) == legacy_ini
+
+    # 2. Fresh INI without [gaze_filter] keys (and Reset): slider shows 0.15
+    fresh_ini = "[mapping]\ncursor_source = hand_preferred\n"
+    app.engine.set_settings_text(fresh_ini)
+    app._load_tuning_from_settings()
+    assert app.sliders["g_dz"].get() == pytest.approx(0.15)
+    app.reset_tuning()
+    assert app.sliders["g_dz"].get() == pytest.approx(0.15)
+
+    # 3. Explicit speed_deadzone = 0.22 in INI: slider shows 0.22
+    explicit_ini = "[gaze_filter]\nmin_cutoff_hz = 0.25\nbeta = 6\nderivative_cutoff_hz = 1.5\nspeed_deadzone = 0.22\n"
+    app.engine.set_settings_text(explicit_ini)
+    app._load_tuning_from_settings()
+    assert app.sliders["g_dz"].get() == pytest.approx(0.22)
+    assert app._apply_edits(explicit_ini) == explicit_ini
+
+
 def test_library_reports_a_missing_dll_clearly(monkeypatch, tmp_path):
     monkeypatch.setattr(osi_capi, "find_dll", lambda start=None: None)
     with pytest.raises(FileNotFoundError, match="os_integration_capi.dll"):

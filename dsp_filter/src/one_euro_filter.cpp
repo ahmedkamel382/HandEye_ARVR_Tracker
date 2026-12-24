@@ -58,6 +58,7 @@ OneEuroFilter1D::OneEuroFilter1D(FilterConfig config, TimingConfig timing)
     if (!positive_finite(config.min_cutoff_hz) ||
         !positive_finite(config.derivative_cutoff_hz) ||
         !std::isfinite(config.beta) || config.beta < 0.0 ||
+        !std::isfinite(config.speed_deadzone) || config.speed_deadzone < 0.0 ||
         !positive_finite(timing.min_dt_seconds) ||
         !positive_finite(timing.reset_gap_seconds) ||
         timing.reset_gap_seconds <= timing.min_dt_seconds) {
@@ -127,12 +128,16 @@ ScalarResult OneEuroFilter1D::update(double value, double timestamp_seconds) noe
     const double filtered_derivative = low_pass(
         derivative, previous_filtered_derivative_, derivative_alpha);
     const double speed = std::abs(filtered_derivative);
+    const double effective_speed =
+        config_.speed_deadzone > 0.0
+            ? (speed > config_.speed_deadzone ? speed - config_.speed_deadzone : 0.0)
+            : speed;
     if (!std::isfinite(filtered_derivative) ||
-        (config_.beta > 1.0 && speed > max_value / config_.beta)) {
+        (config_.beta > 1.0 && effective_speed > max_value / config_.beta)) {
         reset();
         return {std::nullopt, FilterStatus::NumericalError};
     }
-    const double adaptive_increment = config_.beta * speed;
+    const double adaptive_increment = config_.beta * effective_speed;
     if (adaptive_increment > max_value - config_.min_cutoff_hz) {
         reset();
         return {std::nullopt, FilterStatus::NumericalError};

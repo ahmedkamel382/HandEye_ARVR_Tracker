@@ -23,7 +23,7 @@
 extern "C" {
 #endif
 
-#define OSI_CAPI_VERSION 3 /* 3: osi_set_clicks_enabled; 2: osi_filter_update, osi_filter_reset */
+#define OSI_CAPI_VERSION 4 /* 4: osi_filter_create_ex; 3: osi_set_clicks_enabled; 2: osi_filter_update/reset */
 #define OSI_MAX_ACTIONS 8
 #define OSI_MAX_EVENTS 256
 
@@ -136,6 +136,8 @@ OSI_API int32_t osi_cursor_position(int32_t* x, int32_t* y);
  * tester can feed OsController the same kind of stabilised points as the
  * engine. Returns NULL when the library was built without dsp_filter. */
 OSI_API void* osi_filter_create(double min_cutoff_hz, double beta, double derivative_cutoff_hz);
+OSI_API void* osi_filter_create_ex(double min_cutoff_hz, double beta, double derivative_cutoff_hz,
+                                   double speed_deadzone);
 OSI_API void osi_filter_destroy(void* filter);
 /* Filters one observation in place and says what happened (OSI_FILTER_*).
  * NaN and infinity are invalid; finite values are clamped to 0..1, as the

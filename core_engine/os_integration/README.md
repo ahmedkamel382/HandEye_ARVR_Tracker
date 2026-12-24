@@ -24,7 +24,7 @@ folder; the teammates' code is used, never edited.
 adds this folder and links `os_integration_tray` into `core_engine.exe`.
 `core_engine/include/os_bridge.hpp` (Engineer 1) hosts the `TrayApp`, submits
 one `FramePayload` per frame with `TrayApp::submit_frame()` and rebuilds the DSP
-filters when the tray's Smoothing menu changes (`TrayOptions::on_settings_changed`).
+filters when the Smoothing setting changes (`TrayOptions::on_settings_changed`).
 
 ## What is in the folder
 
@@ -32,10 +32,10 @@ filters when the tray's Smoothing menu changes (`TrayOptions::on_settings_change
 | --- | --- |
 | `include/os_integration/`, `src/` | The library. Portable C++17 core plus a small Win32 layer. |
 | `tools/os_demo.cpp` | Phase 1 deliverable: proves the program controls the Windows cursor. |
-| `app/` | `handeye_tray.exe`: system-tray app, settings, and calibration wizard. |
+| `app/` | The app around the library: tray icon, main window with all settings, calibration wizard. Runs inside `core_engine.exe`, and on its own as `handeye_tray.exe`. |
 | `capi/` | `os_integration_capi.dll`: a plain-C interface to `OsController` (used by the tester). |
 | `tester/` | **HandEye Tester**: `HandEyeTester.exe` + a test-bench UI for every part of the system. |
-| `tests/` | 130 library and tray tests, 10 C-interface tests and a latency benchmark (no GoogleTest needed). |
+| `tests/` | 140 library, tray and window tests, 10 C-interface tests and a latency benchmark (no GoogleTest needed). |
 
 ### Library files
 
@@ -44,7 +44,7 @@ filters when the tray's Smoothing menu changes (`TrayOptions::on_settings_change
 | `types.hpp` | The hand-off contract: `FramePayload`, state enums, points, actions. |
 | `screen_mapper.hpp` | Normalized camera space → screen pixels → SendInput's 0..65535. |
 | `gesture_interpreter.hpp` | Debounces per-frame states and emits edge-triggered actions. |
-| `cursor_stabilizer.hpp` | Click lock (anchor/drag), position history, hand/gaze source selection. |
+| `cursor_stabilizer.hpp` | Click lock (anchor/drag), steady zone for the gaze cursor, position history, hand/gaze source selection. |
 | `os_controller.hpp` | **The one entry point**: `update(FramePayload)` once per frame. |
 | `input_sink.hpp` | Output interface, plus a recording sink for tests and dry runs. |
 | `win32_input.hpp` | `SendInput` injector, monitor enumeration, DPI awareness (Windows only). |
@@ -88,9 +88,9 @@ struct FramePayload {
 | --- | --- |
 | Pinch starts / ends | Left button down / up, so pinch-and-move is a **drag** |
 | Fist (held 0.30 s) | Right click. Configurable: none, middle click, pause. |
-| Left wink (held 0.25 s) | Left click |
+| Left wink (held 0.25 s) | Left click. Winks can be switched off. |
 | Right wink (held 0.25 s) | Right click |
-| Eyes closed (held 1.0 s) | Pause. A gesture never resumes control: use Ctrl+Alt+P, the tray menu, or Activate in the tester. |
+| Eyes closed (held 1.0 s) | Pause. A gesture never resumes control: use Ctrl+Alt+P, Start in the main window, the tray menu, or Activate in the tester. |
 | Gaze state −1 (calibrating) | Gaze cursor holds still, as `gaze_intent.py` requests |
 
 ## How it works
@@ -222,8 +222,8 @@ This is the "Look here / Blink now" step from the plan.
    wink and the user's typical deliberate wink.
 4. It sets the pause (eyes-closed) time well above the user's natural blinks.
 
-**Filter sensitivity.** The tray's *Smoothing* menu scales Engineer 4's minimum
-cutoff: ×2 Responsive, ×1 Balanced (their defaults), ×0.5 Smooth. The settings
+**Filter sensitivity.** *Smoothing* in the main window scales Engineer 4's minimum
+cutoff: ×2 Quick, ×1 Balanced (their defaults), ×0.5 Steady. The settings
 store the values in `[hand_filter]` / `[gaze_filter]`, ready for the core loop
 to build its `dsp::FilterConfig`.
 
@@ -286,14 +286,22 @@ Pressing Esc or moving the real mouse stops `trace` and `selftest`.
    * `--dry-run` logs clicks instead of performing them. This is a safe first run.
    * `--simulate` feeds a synthetic hand cursor (a slow circle that never
      clicks), standing in for the core engine until it sends real frames.
-2. Right-click the icon to see the menu: cursor source, screen, smoothing, and
-   **Calibrate** (hand range, gaze range, blink & wink timing). You can also
-   launch with `--calibrate hand|gaze|eyes`. Calibration needs real tracking
-   frames from the core engine.
-3. Press **Ctrl+Alt+P** to take or release control.
+2. Click the icon to open the **main window**: what HandEye is doing, Start and
+   Pause, a live preview, and every setting on the pages Cursor, Hand and Eyes.
+   * The preview shows where the cursor would go and which gesture is
+     recognised, also while paused, so settings can be tried safely.
+   * A change applies at once and is saved. *Reset this page* asks once more.
+   * *Centre my eyes* (3 seconds, look at the middle of the screen) moves the
+     gaze range without the full calibration.
+   * Closing the window leaves HandEye running.
+   * The settings and their texts are one list in `app/settings_model.cpp`.
+3. Calibration (hand range, gaze range, blink & wink timing) starts from those
+   pages, from the icon's right-click menu or with `--calibrate hand|gaze|eyes`.
+   It needs real tracking frames from the core engine.
+4. Press **Ctrl+Alt+P** to take or release control.
 
 Settings live in `%APPDATA%\HandEyeTracker\os_integration.ini`, which can be
-opened and reloaded from the menu. The log is at
+opened and reloaded from the menu (*Advanced*). The log is at
 `%LOCALAPPDATA%\HandEyeTracker\handeye_tray.log`.
 
 ### HandEye Tester

@@ -1,5 +1,6 @@
 #include "os_integration/cursor_stabilizer.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 namespace osi {
@@ -9,7 +10,24 @@ double distance(PixelPoint a, PixelPoint b) noexcept {
     return std::hypot(static_cast<double>(a.x) - b.x, static_cast<double>(a.y) - b.y);
 }
 
+std::int32_t steady_axis(std::int32_t position, std::int32_t live, double radius, std::int32_t origin,
+                         std::int32_t length) noexcept {
+    const std::int32_t to_edge = std::min(live - origin, origin + length - 1 - live);
+    const std::int32_t slack = std::max(0, std::min(static_cast<std::int32_t>(radius), to_edge));
+    return std::min(live + slack, std::max(live - slack, position));
+}
+
 } // namespace
+
+std::optional<PixelPoint> SteadyZone::update(std::optional<PixelPoint> live, const ScreenRect& screen) noexcept {
+    if (!live) {
+        return std::nullopt;
+    }
+    const PixelPoint from = position_.value_or(*live);
+    position_ = PixelPoint{steady_axis(from.x, live->x, radius_px_, screen.left, screen.width),
+                           steady_axis(from.y, live->y, radius_px_, screen.top, screen.height)};
+    return position_;
+}
 
 void PositionHistory::push(double timestamp_seconds, PixelPoint position) noexcept {
     entries_[head_] = {timestamp_seconds, position};

@@ -221,6 +221,14 @@ const std::vector<Field>& fields() {
                                   [](Settings& s) -> double& {
                                       return s.stabilization.anchor_lookback_seconds;
                                   }, 1.0));
+        f.push_back(seconds_field("stabilization", "gaze_lookback_seconds",
+                                  [](Settings& s) -> double& {
+                                      return s.stabilization.gaze_lookback_seconds;
+                                  }, 1.0));
+        f.push_back(double_field("stabilization", "gaze_steady_px",
+                                 [](Settings& s) -> double& {
+                                     return s.stabilization.gaze_steady_px;
+                                 }, 0.0, 500.0));
         f.push_back(seconds_field("stabilization", "post_click_hold_seconds",
                                   [](Settings& s) -> double& {
                                       return s.stabilization.post_click_hold_seconds;
@@ -254,6 +262,7 @@ const std::vector<Field>& fields() {
                  {FistAction::RightClick, "right_click"},
                  {FistAction::MiddleClick, "middle_click"},
                  {FistAction::TogglePause, "toggle_pause"}}}));
+        f.push_back(bool_field("gestures", "wink_clicks", [](Settings& s) -> bool& { return s.gestures.wink_clicks; }));
         f.push_back(seconds_field("gestures", "wink_onset_seconds", [](Settings& s) -> double& {
             return s.gestures.wink_onset_seconds;
         }));

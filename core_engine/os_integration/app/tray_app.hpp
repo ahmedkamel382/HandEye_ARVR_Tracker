@@ -1,6 +1,7 @@
 #pragma once
 
 #include "calibration_wizard.hpp"
+#include "main_window.hpp"
 
 #include "os_integration/os_controller.hpp"
 #include "os_integration/physical_input_guard.hpp"
@@ -32,13 +33,19 @@ struct TrayOptions {
     std::function<void(const Settings&)> on_settings_changed;
 };
 
+// Another program asks for the main window by sending this registered message to the window of class kTrayWindowClass.
+inline constexpr wchar_t kTrayWindowClass[] = L"HandEyeTrayWindow";
+inline constexpr wchar_t kShowWindowMessage[] = L"HandEyeShowWindow";
+
 // System-tray host for the OS layer: drives OsController with the frames
-// the core engine submits, and offers pause/resume, settings and the
-// calibration wizard from the tray menu.
+// the core engine submits, and offers the main window (state, settings,
+// calibration) and a short tray menu.
 //
 // Threads: run() owns every window and blocks in the message loop on its
 // thread. The core engine calls submit_frame() from its own loop thread.
-// `mutex_` guards settings_ and controller_.
+// `mutex_` guards settings_, controller_ and live_. The frame thread holds it
+// while it sends input, and Windows makes that wait for our mouse hook on the
+// UI thread: whatever the UI does regularly must only try the lock.
 class TrayApp {
 public:
     TrayApp(HINSTANCE instance, TrayOptions options);
@@ -59,7 +66,7 @@ public:
 private:
     friend struct TrayAppTestAccess; // tests/test_tray_app.cpp
 
-    enum class Status : int { Waiting, Paused, Active, Yielding, Calibrating, Count };
+    using Status = AppStatus;
 
     static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam);
     static LRESULT CALLBACK mouse_hook(int code, WPARAM wparam, LPARAM lparam);
@@ -70,6 +77,8 @@ private:
 
     // UI thread.
     void show_menu();
+    void show_window();
+    LiveView live_view(); // never waits for the frame thread; then it is the previous view
     void on_command(UINT id);
     void apply_startup_activation();
     void set_active(bool active, const char* reason);
@@ -77,7 +86,7 @@ private:
     void check_stale_input();
     void retry_stuck_buttons();
     void post_event(WPARAM event) noexcept;
-    Status current_status();
+    Status status(bool active) const;
     void notify(const std::wstring& title, const std::wstring& text, bool warning = false);
     bool add_tray_icon();
     bool change_settings(const std::function<void(Settings&)>& edit, const char* what); // true = saved
@@ -93,6 +102,7 @@ private:
     Status shown_status_ = Status::Count;
     std::wstring shown_tip_;
     UINT taskbar_created_ = 0;
+    UINT show_window_message_ = 0;
     HHOOK hook_ = nullptr;
     bool hotkey_registered_ = false;
     bool shut_down_ = false;
@@ -102,6 +112,7 @@ private:
     std::unique_ptr<IInputSink> sink_;
     std::unique_ptr<OsController> controller_;
     std::optional<double> last_frame_timestamp_;
+    LiveView live_; // the tracking part, from the last frame
 
     std::atomic<bool> ready_{false};
     std::atomic<HWND> post_target_{nullptr}; // hwnd_ for other threads; null once shut down
@@ -115,6 +126,10 @@ private:
     bool stuck_button_notified_ = false; // UI thread only
     std::atomic<bool> release_event_posted_{false};
     std::atomic<bool> unknown_state_logged_{false};
+
+    LiveView last_view_; // UI thread only
+    std::unique_ptr<MainWindow> window_;
+    bool closed_notice_shown_ = false;
 
     std::unique_ptr<CalibrationWizard> wizard_;
     WizardKind wizard_kind_ = WizardKind::HandRange;

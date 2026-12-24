@@ -65,10 +65,12 @@ if(WIN32 AND OSI_BUILD_APPS)
     # the tray in-process and feed it frames with TrayApp::submit_frame().
     add_library(os_integration_tray STATIC
         app/tray_app.cpp
+        app/main_window.cpp
+        app/settings_model.cpp
         app/calibration_wizard.cpp
         app/app_log.cpp)
     target_include_directories(os_integration_tray PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/app")
-    target_link_libraries(os_integration_tray PUBLIC os_integration_win32 shell32 gdi32 ole32)
+    target_link_libraries(os_integration_tray PUBLIC os_integration_win32 shell32 gdi32 ole32 dwmapi gdiplus)
 
     add_executable(handeye_tray WIN32 app/tray_main.cpp)
     target_link_libraries(handeye_tray PRIVATE os_integration_tray)
@@ -79,7 +81,7 @@ if(WIN32 AND OSI_BUILD_APPS)
     add_executable(HandEye WIN32 packaging/launcher/handeye_launcher.cpp packaging/launcher/handeye.rc)
     target_compile_definitions(HandEye PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
     target_compile_features(HandEye PRIVATE cxx_std_17)
-    target_link_libraries(HandEye PRIVATE os_integration shell32 ole32 gdi32 dwmapi comctl32)
+    target_link_libraries(HandEye PRIVATE shell32 gdi32 dwmapi comctl32)
     list(APPEND osi_local_targets HandEye)
 
     if(BUILD_TESTING)

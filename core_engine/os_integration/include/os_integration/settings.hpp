@@ -40,7 +40,11 @@ struct MappingSettings {
 };
 
 struct StabilizationSettings {
-    double anchor_lookback_seconds = 0.10;
+    double anchor_lookback_seconds = 0.10; // hand
+    // Gaze: the eyelid moves the estimate before the wink is recognised (0.08 s typical, up to 0.3 s and more in
+    // recorded winks), so the cursor has to go back further than for a pinch.
+    double gaze_lookback_seconds = 0.35;
+    double gaze_steady_px = 30.0; // gaze movements up to this size do not move the cursor; 0 = off
     double post_click_hold_seconds = 0.15;
     double drag_threshold_px = 30.0;
 };

@@ -36,6 +36,10 @@ void invalid_reload_keeps_running_settings();
 void eye_closure_never_resumes_the_tray();
 void saved_start_active_never_starts_control();
 void only_the_command_line_starts_control();
+void settings_window_controls_are_consistent();
+void hand_and_gaze_ranges_keep_their_calibration();
+void how_to_use_follows_the_settings();
+void live_view_works_while_paused();
 } // namespace osi_tray_tests
 #endif
 
@@ -619,6 +623,41 @@ int main() {
             require_pixel(lock.update(PixelPoint{1500, 50}, true, false, t), {300, 300},
                           "wink noise moved the gaze cursor");
         }
+    });
+    run_test("steady_zone_ignores_small_movements", [] {
+        const ScreenRect screen{0, 0, 1920, 1080};
+        SteadyZone zone(30.0);
+        require(!zone.update(std::nullopt, screen), "invented a position");
+        require_pixel(zone.update(PixelPoint{500, 500}, screen), {500, 500}, "first point");
+        for (int i = 0; i < 20; ++i) {
+            require_pixel(zone.update(PixelPoint{500 + (i % 2 ? 30 : -30), 500 + (i % 3) * 15}, screen), {500, 500},
+                          "moved while looking at one spot");
+        }
+        require_pixel(zone.update(PixelPoint{900, 500}, screen), {870, 500}, "follows a real movement");
+        require_pixel(zone.update(PixelPoint{880, 500}, screen), {870, 500}, "still again");
+        zone.reset();
+        require_pixel(zone.update(PixelPoint{100, 200}, screen), {100, 200}, "after reset");
+        SteadyZone off(0.0);
+        off.update(PixelPoint{10, 10}, screen);
+        require_pixel(off.update(PixelPoint{11, 10}, screen), {11, 10}, "0 px = off");
+    });
+    run_test("steady_zone_reaches_every_edge", [] {
+        const ScreenRect screen{-1920, 100, 1920, 1080}; // a monitor left of the primary one
+        for (const PixelPoint corner : {PixelPoint{-1920, 100}, PixelPoint{-1, 100}, PixelPoint{-1920, 1179},
+                                        PixelPoint{-1, 1179}}) {
+            SteadyZone zone(30.0);
+            zone.update(PixelPoint{-960, 640}, screen);
+            require_pixel(zone.update(corner, screen), corner, "corner not reached");
+        }
+        SteadyZone zone(30.0);
+        zone.update(PixelPoint{-960, 640}, screen);
+        PixelPoint last = *zone.update(PixelPoint{-100, 640}, screen);
+        for (int x = -99; x <= -1; ++x) { // no jump on the way to the edge
+            const PixelPoint now = *zone.update(PixelPoint{x, 640}, screen);
+            require(now.x >= last.x && now.x - last.x <= 2, "jumped near the edge");
+            last = now;
+        }
+        require(last.x == -1, "edge not reached");
     });
     run_test("lock_without_history_passes_through", [] {
         CursorLock lock({0.1, 0.15, 30.0});
@@ -1363,6 +1402,91 @@ int main() {
         require(count(sink, SinkEvent::Kind::Click) == 1, "wink did not click");
         require(count(sink, SinkEvent::Kind::Move) == 1, "wink noise moved the cursor");
     });
+    run_test("wink_clicks_can_be_switched_off", [] {
+        GestureSettings s;
+        s.wink_clicks = false;
+        GestureInterpreter gestures(s);
+        std::size_t actions = 0;
+        double t = 0.0;
+        for (const EyeState eye : {EyeState::LeftWink, EyeState::Neutral, EyeState::RightWink, EyeState::Neutral,
+                                   EyeState::SustainedClosure}) {
+            for (int i = 0; i < 40; ++i, t += kDt) {
+                actions += gestures.update(HandGesture::Neutral, eye, t).size();
+            }
+        }
+        require(actions == 1, "only the sustained closure should act, got " + std::to_string(actions));
+    });
+    run_test("new_settings_do_not_repeat_a_gesture_in_progress", [] {
+        // A wink, a fist or a pinch clicks a switch in the settings window: it is still being made when they apply.
+        const auto clicks = [](HandGesture hand, EyeState eye) {
+            RecordingInputSink sink;
+            OsController c(unit_regions(), kFullHd, sink);
+            c.set_active(true);
+            double t = 0.0;
+            const auto run = [&](HandGesture h, EyeState e, int frames) {
+                for (int i = 0; i < frames; ++i, t += kDt) {
+                    FramePayload frame;
+                    frame.timestamp_seconds = t;
+                    frame.hand = {kCentre, static_cast<std::int32_t>(h)};
+                    frame.gaze = {kCentre, static_cast<std::int32_t>(e)};
+                    c.update(frame);
+                }
+            };
+            const auto total = [&sink] {
+                return count(sink, SinkEvent::Kind::Click) + count(sink, SinkEvent::Kind::Down);
+            };
+            run(HandGesture::Neutral, EyeState::Neutral, 3);
+            run(hand, eye, 14);
+            require(total() == 1, "setup: the gesture did not act");
+            c.apply_settings(unit_regions());
+            run(hand, eye, 14);
+            require(total() == 1, "the same gesture acted again after new settings");
+            run(HandGesture::Neutral, EyeState::Neutral, 14);
+            run(hand, eye, 14);
+            require(total() == 2, "the next gesture was lost");
+        };
+        clicks(HandGesture::Neutral, EyeState::LeftWink);
+        clicks(HandGesture::Fist, EyeState::Neutral);
+        clicks(HandGesture::Pinch, EyeState::Neutral);
+    });
+    run_test("controller_wink_ignores_drift_before_it_is_recognised", [] {
+        // Recorded winks: the closing eyelid moves the estimate up to 0.3 s before the state says "wink".
+        Settings settings = unit_regions();
+        settings.mapping.cursor_source = CursorSourceMode::GazeOnly;
+        RecordingInputSink sink;
+        OsController c(settings, kFullHd, sink);
+        c.set_active(true);
+        double t = 0.0;
+        for (int i = 0; i < 20; ++i, t += kDt) {
+            c.update(gaze_frame(t, kCentre));
+        }
+        for (int i = 1; i <= 8; ++i, t += kDt) { // 0.25 s
+            c.update(gaze_frame(t, NormalizedPoint{0.5 + 0.02 * i, 0.5}));
+        }
+        std::optional<PixelPoint> clicked_at;
+        for (int i = 0; i < 12; ++i, t += kDt) {
+            const auto report = c.update(gaze_frame(t, NormalizedPoint{0.7, 0.5}, EyeState::LeftWink));
+            if (report.executed.size() > 0) {
+                clicked_at = report.cursor;
+            }
+        }
+        require_pixel(clicked_at, {960, 540}, "clicked where the eyelid pushed the cursor");
+    });
+    run_test("controller_steadies_gaze_but_not_the_hand", [] {
+        for (const bool gaze : {true, false}) {
+            Settings settings = unit_regions();
+            settings.mapping.cursor_source = gaze ? CursorSourceMode::GazeOnly : CursorSourceMode::HandOnly;
+            RecordingInputSink sink;
+            OsController c(settings, kFullHd, sink);
+            c.set_active(true);
+            double t = 0.0;
+            for (int i = 0; i < 20; ++i, t += kDt) {
+                const NormalizedPoint p{i % 2 ? 0.51 : 0.5, 0.5}; // 19 px
+                c.update(gaze ? gaze_frame(t, p) : hand_frame(t, p));
+            }
+            require(count(sink, SinkEvent::Kind::Move) == (gaze ? 1u : 20u), gaze ? "gaze trembles" : "hand changed");
+        }
+    });
     run_test("controller_no_click_on_held_button", [] {
         RecordingInputSink sink;
         OsController c(unit_regions(), kFullHd, sink);
@@ -1440,8 +1564,11 @@ int main() {
         s.mapping.cursor_source = CursorSourceMode::GazeOnly;
         s.mapping.screen_target = ScreenTarget::VirtualDesktop;
         s.stabilization.drag_threshold_px = 42.5;
+        s.stabilization.gaze_lookback_seconds = 0.28;
+        s.stabilization.gaze_steady_px = 12.5;
         s.gestures.fist_action = FistAction::MiddleClick;
         s.gestures.wink_onset_seconds = 0.1;
+        s.gestures.wink_clicks = false;
         s.gestures.closure_toggles_pause = false;
         s.gaze_filter = {0.4, 7.25, 2.0};
         s.app.start_active = true;
@@ -1454,9 +1581,11 @@ int main() {
         require(r.mapping.cursor_source == CursorSourceMode::GazeOnly, "cursor_source");
         require(r.mapping.screen_target == ScreenTarget::VirtualDesktop, "screen_target");
         require(r.stabilization.drag_threshold_px == 42.5, "drag threshold");
+        require(r.stabilization.gaze_lookback_seconds == 0.28 && r.stabilization.gaze_steady_px == 12.5,
+                "gaze stabilization");
         require(r.gestures.fist_action == FistAction::MiddleClick, "fist action");
         require(r.gestures.wink_onset_seconds == 0.1, "wink onset (exact round trip)");
-        require(!r.gestures.closure_toggles_pause, "closure toggle");
+        require(!r.gestures.wink_clicks && !r.gestures.closure_toggles_pause, "eye switches");
         require(r.gaze_filter.min_cutoff_hz == 0.4 && r.gaze_filter.beta == 7.25 &&
                     r.gaze_filter.derivative_cutoff_hz == 2.0,
                 "gaze filter");
@@ -1782,6 +1911,11 @@ int main() {
     run_test("tray_saved_start_active_never_starts_control",
              osi_tray_tests::saved_start_active_never_starts_control);
     run_test("tray_only_the_command_line_starts_control", osi_tray_tests::only_the_command_line_starts_control);
+    run_test("window_controls_are_consistent", osi_tray_tests::settings_window_controls_are_consistent);
+    run_test("window_hand_and_gaze_ranges_keep_their_calibration",
+             osi_tray_tests::hand_and_gaze_ranges_keep_their_calibration);
+    run_test("window_how_to_use_follows_the_settings", osi_tray_tests::how_to_use_follows_the_settings);
+    run_test("window_live_view_works_while_paused", osi_tray_tests::live_view_works_while_paused);
 #endif
 
     // ================================================================ settings written before the gaze Y-sign fix

@@ -147,6 +147,8 @@ class Pill(tk.Label):
 # slider: (section, key, default, decimals)
 VALUE_CONTROLS = {
     "snap": ("stabilization", "anchor_lookback_seconds", 0.1, 3),
+    "g_snap": ("stabilization", "gaze_lookback_seconds", 0.35, 3),
+    "g_steady": ("stabilization", "gaze_steady_px", 30.0, 1),
     "drag": ("stabilization", "drag_threshold_px", 30.0, 1),
     "pinch": ("gestures", "pinch_onset_seconds", 0.06, 3),
     "release": ("gestures", "pinch_release_seconds", 0.08, 3),
@@ -437,8 +439,12 @@ class TesterApp:
                              state="readonly", width=16)
         combo.pack(side="right")
         combo.bind("<<ComboboxSelected>>", lambda e: ch())
-        s["snap"] = Slider(g, "Click snap-back", 0.0, 0.3, "{:.2f} s", ch,
-                           "How far back in time the cursor jumps when a click starts.")
+        s["snap"] = Slider(g, "Pinch and fist snap-back", 0.0, 0.3, "{:.2f} s", ch,
+                           "How far back in time the hand cursor jumps when a click starts.")
+        s["g_snap"] = Slider(g, "Wink snap-back", 0.0, 0.6, "{:.2f} s", ch,
+                             "The same for gaze. Longer, because the closing eyelid moves the cursor first.")
+        s["g_steady"] = Slider(g, "Gaze steady zone", 0, 100, "{:.0f} px", ch,
+                               "Gaze movements smaller than this do not move the cursor. 0 = off.")
         s["drag"] = Slider(g, "Drag threshold", 0, 120, "{:.0f} px", ch,
                            "How far a held pinch must move before it becomes a drag.")
         g = section(b, "Gestures")

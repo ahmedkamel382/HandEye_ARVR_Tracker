@@ -20,11 +20,12 @@ enum class ScreenTarget : std::uint8_t { PrimaryMonitor, VirtualDesktop };
 inline constexpr int kSettingsVersion = 2;
 
 // Mirrors dsp::FilterConfig so this module does not depend on dsp_filter.
-// The defaults are Engineer 4's kInitialHandConfig / kInitialGazeConfig.
+// Hand defaults match dsp::kInitialHandConfig; gaze defaults match dsp::kTunedGazeConfig.
 struct FilterSettings {
     double min_cutoff_hz;
     double beta;
     double derivative_cutoff_hz;
+    double speed_deadzone = 0.0;
 };
 
 struct MappingSettings {
@@ -60,8 +61,8 @@ struct Settings {
     MappingSettings mapping;
     StabilizationSettings stabilization;
     GestureSettings gestures;
-    FilterSettings hand_filter{1.2, 4.0, 1.0};
-    FilterSettings gaze_filter{0.8, 6.0, 1.5};
+    FilterSettings hand_filter{1.2, 4.0, 1.0, 0.0};
+    FilterSettings gaze_filter{0.4, 8.0, 1.5, 0.15};
     AppSettings app;
 };
 
@@ -90,9 +91,9 @@ SettingsLoadResult load_settings_file(const std::filesystem::path& path);
 bool save_settings_file(const std::filesystem::path& path, const Settings& settings,
                         std::string* error = nullptr);
 
-// Smoothing presets offered by the tray menu. Balanced keeps Engineer 4's
-// initial values; Smooth halves the minimum cutoff (steadier, more lag),
-// Responsive doubles it (less lag, more jitter).
+// Smoothing presets offered by the UI. Balanced uses hand (1.2, 4.0, 1.0, 0.0)
+// and tuned gaze (0.4, 8.0, 1.5, 0.15); Smooth/Steady lowers cutoff & raises
+// gaze speed_deadzone; Responsive/Quick raises cutoff & lowers speed_deadzone.
 enum class SmoothingPreset : std::uint8_t { Responsive, Balanced, Smooth };
 void apply_smoothing_preset(Settings& settings, SmoothingPreset preset) noexcept;
 // The preset the current filter values match, if any.

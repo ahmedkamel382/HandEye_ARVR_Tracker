@@ -1680,12 +1680,72 @@ int main() {
     run_test("smoothing_presets", [] {
         Settings s;
         require(detect_smoothing_preset(s) == SmoothingPreset::Balanced, "defaults are Balanced");
+        close_to(s.gaze_filter.min_cutoff_hz, 0.4, 1e-12, "balanced gaze cutoff");
+        close_to(s.gaze_filter.beta, 8.0, 1e-12, "balanced gaze beta");
+        close_to(s.gaze_filter.speed_deadzone, 0.15, 1e-12, "balanced gaze deadzone");
+
         apply_smoothing_preset(s, SmoothingPreset::Smooth);
         close_to(s.hand_filter.min_cutoff_hz, 0.6, 1e-12, "smooth hand");
-        close_to(s.gaze_filter.min_cutoff_hz, 0.4, 1e-12, "smooth gaze");
+        close_to(s.gaze_filter.min_cutoff_hz, 0.25, 1e-12, "smooth gaze cutoff");
+        close_to(s.gaze_filter.beta, 6.0, 1e-12, "smooth gaze beta");
+        close_to(s.gaze_filter.speed_deadzone, 0.22, 1e-12, "smooth gaze deadzone");
         require(detect_smoothing_preset(s) == SmoothingPreset::Smooth, "detect smooth");
+
+        apply_smoothing_preset(s, SmoothingPreset::Responsive);
+        close_to(s.hand_filter.min_cutoff_hz, 2.4, 1e-12, "responsive hand");
+        close_to(s.gaze_filter.min_cutoff_hz, 0.8, 1e-12, "responsive gaze cutoff");
+        close_to(s.gaze_filter.beta, 10.0, 1e-12, "responsive gaze beta");
+        close_to(s.gaze_filter.speed_deadzone, 0.08, 1e-12, "responsive gaze deadzone");
+        require(detect_smoothing_preset(s) == SmoothingPreset::Responsive, "detect responsive");
+
+        // Changing beta or speed_deadzone alone must no longer match any preset.
+        Settings custom_beta = s;
+        custom_beta.gaze_filter.beta = 7.5;
+        require(!detect_smoothing_preset(custom_beta), "custom beta matched a preset");
+        Settings custom_dz = s;
+        custom_dz.gaze_filter.speed_deadzone = 0.0;
+        require(!detect_smoothing_preset(custom_dz), "custom speed_deadzone matched a preset");
         s.hand_filter.min_cutoff_hz = 3.3;
         require(!detect_smoothing_preset(s), "custom values matched a preset");
+    });
+    run_test("legacy_ini_without_speed_deadzone_preserves_zero", [] {
+        const auto legacy = parse_settings(
+            "[gaze_filter]\nmin_cutoff_hz = 0.8\nbeta = 6\nderivative_cutoff_hz = 1.5\n");
+        require(legacy.warnings.empty() && legacy.error.empty(), "legacy INI warned");
+        close_to(legacy.settings.gaze_filter.min_cutoff_hz, 0.8, 1e-12, "legacy cutoff");
+        close_to(legacy.settings.gaze_filter.beta, 6.0, 1e-12, "legacy beta");
+        close_to(legacy.settings.gaze_filter.speed_deadzone, 0.0, 1e-12, "legacy missing deadzone must be 0");
+
+        const auto fresh = parse_settings("");
+        close_to(fresh.settings.gaze_filter.speed_deadzone, 0.15, 1e-12, "fresh default deadzone");
+        const auto round = parse_settings(serialize_settings(fresh.settings));
+        require(round.warnings.empty() && round.error.empty(), "round-trip warned");
+        close_to(round.settings.gaze_filter.speed_deadzone, 0.15, 1e-12, "round-trip deadzone");
+    });
+    run_test("steady_zone_resets_on_face_loss", [] {
+        Settings s;
+        s.mapping.cursor_source = CursorSourceMode::GazeOnly;
+        s.stabilization.gaze_steady_px = 30.0;
+        RecordingInputSink sink;
+        OsController ctrl(s, kFullHd, sink);
+        ctrl.set_active(true);
+
+        FramePayload f;
+        f.timestamp_seconds = 1.0;
+        f.gaze = {NormalizedPoint{0.50, 0.70}, 0, TrackerState::Tracked};
+        ctrl.update(f);
+
+        // Face lost for > 0.25 s (max_gap_seconds)
+        f.timestamp_seconds = 1.1;
+        f.gaze = {std::nullopt, 0, TrackerState::Lost};
+        ctrl.update(f);
+
+        // Reacquired after > 0.25 s loss gap at a different gaze spot: must land directly on target without +-30 px pull
+        f.timestamp_seconds = 1.5;
+        f.gaze = {NormalizedPoint{0.65, 0.76}, 0, TrackerState::Tracked};
+        const FrameReport rep = ctrl.update(f);
+        const PixelPoint expected = ctrl.mapper().map(s.mapping.gaze_region, NormalizedPoint{0.65, 0.76});
+        require_pixel(rep.cursor, expected, "stale SteadyZone anchor pulled reacquired gaze");
     });
 
     // ================================================================ calibration

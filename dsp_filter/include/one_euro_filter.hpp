@@ -8,6 +8,10 @@ struct FilterConfig {
     double min_cutoff_hz;
     double beta;
     double derivative_cutoff_hz;
+    // Velocity noise-floor deadzone (units/s): speeds <= speed_deadzone keep
+    // cutoff at min_cutoff_hz so stationary jitter cannot inflate beta*|v|.
+    // Default 0.0 is bit-exact classic Casiez et al. (2012) 1-Euro behavior.
+    double speed_deadzone = 0.0;
 };
 
 struct TimingConfig {
@@ -17,8 +21,11 @@ struct TimingConfig {
 };
 
 // INITIAL TUNING VALUES ONLY. Validate with representative project recordings.
-inline constexpr FilterConfig kInitialHandConfig{1.2, 4.0, 1.0};
-inline constexpr FilterConfig kInitialGazeConfig{0.8, 6.0, 1.5};
+inline constexpr FilterConfig kInitialHandConfig{1.2, 4.0, 1.0, 0.0};
+inline constexpr FilterConfig kInitialGazeConfig{0.8, 6.0, 1.5, 0.0};
+// Tuned gaze config validated on 4 real gaze sessions + 30 Hz synthetic saccades:
+// slashes fixation jitter without adding large/medium saccade lag.
+inline constexpr FilterConfig kTunedGazeConfig{0.4, 8.0, 1.5, 0.15};
 
 struct Point2D {
     double x;

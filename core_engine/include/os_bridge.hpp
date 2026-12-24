@@ -43,7 +43,7 @@ struct OsBridgeConfig {
     bool start_active = false;   // false = starts PAUSED (Ctrl+Alt+P, tray menu, or a 1 s eye closure to resume)
     bool use_filter   = true;    // --no-filter
     bool use_dsp      = true;    // Eng 4's filter when compiled in; false = built-in 1-Euro (--filter builtin)
-    std::vector<double> hand_filter, gaze_filter;   // optional "min_cutoff,beta,d_cutoff" overrides of the saved settings
+    std::vector<double> hand_filter, gaze_filter;   // optional "min_cutoff,beta,d_cutoff[,speed_deadzone]" overrides of saved settings
 #ifdef CORE_HAVE_DSP_FILTER
     dsp::recording::Recorder* recorder = nullptr;   // optional, main-thread owned; outlives this bridge
     Clock::time_point recording_epoch{};           // existing pipeline start, not a new clock
@@ -83,10 +83,13 @@ public:
         };
 
         // Initial filter tuning: command line > saved settings > defaults.
+        // 3-value CLI overrides explicitly set speed_deadzone = 0.0 for legacy Casiez compatibility.
         const osi::Settings saved = osi::load_settings_file(opt.settings_path).settings;
         osi::FilterSettings h = saved.hand_filter, g = saved.gaze_filter;
-        if (cfg.hand_filter.size() == 3) h = {cfg.hand_filter[0], cfg.hand_filter[1], cfg.hand_filter[2]};
-        if (cfg.gaze_filter.size() == 3) g = {cfg.gaze_filter[0], cfg.gaze_filter[1], cfg.gaze_filter[2]};
+        if (cfg.hand_filter.size() == 3) h = {cfg.hand_filter[0], cfg.hand_filter[1], cfg.hand_filter[2], 0.0};
+        else if (cfg.hand_filter.size() == 4) h = {cfg.hand_filter[0], cfg.hand_filter[1], cfg.hand_filter[2], cfg.hand_filter[3]};
+        if (cfg.gaze_filter.size() == 3) g = {cfg.gaze_filter[0], cfg.gaze_filter[1], cfg.gaze_filter[2], 0.0};
+        else if (cfg.gaze_filter.size() == 4) g = {cfg.gaze_filter[0], cfg.gaze_filter[1], cfg.gaze_filter[2], cfg.gaze_filter[3]};
         buildFilters(h, g);          // throws std::invalid_argument on a bad configuration
 
         tray_.reset(new osi::app::TrayApp(GetModuleHandleW(nullptr), opt));
@@ -145,9 +148,11 @@ private:
 
     std::unique_ptr<IPointFilter> makeFilter(const osi::FilterSettings& s) const {
 #ifdef CORE_HAVE_DSP_FILTER
-        if (cfg_.use_dsp) return std::unique_ptr<IPointFilter>(new DspFilterAdapter(dsp::FilterConfig{s.min_cutoff_hz, s.beta, s.derivative_cutoff_hz}));
+        if (cfg_.use_dsp) return std::unique_ptr<IPointFilter>(new DspFilterAdapter(
+            dsp::FilterConfig{s.min_cutoff_hz, s.beta, s.derivative_cutoff_hz, s.speed_deadzone}));
 #endif
-        return std::unique_ptr<IPointFilter>(new OneEuroPoint(s.min_cutoff_hz, s.beta, s.derivative_cutoff_hz));
+        return std::unique_ptr<IPointFilter>(
+            new OneEuroPoint(s.min_cutoff_hz, s.beta, s.derivative_cutoff_hz, s.speed_deadzone));
     }
 
     void buildFilters(const osi::FilterSettings& h, const osi::FilterSettings& g) {
@@ -163,19 +168,20 @@ private:
             if (filter_generation_ == 0) {
                 const auto& selected = cfg_.recorder->channel() == dsp::recording::Channel::Hand ? h : g;
                 cfg_.recorder->set_initial_parameters(
-                    {selected.min_cutoff_hz, selected.beta, selected.derivative_cutoff_hz});
+                    {selected.min_cutoff_hz, selected.beta, selected.derivative_cutoff_hz, selected.speed_deadzone});
             }
             ++filter_generation_;              // a changed configuration makes the measurement incomplete
         }
 #endif
-        char buf[200];
+        char buf[240];
 #ifdef CORE_HAVE_DSP_FILTER
         const char* kind = cfg_.use_dsp ? "dsp_filter (Eng 4)" : "built-in 1-Euro";
 #else
         const char* kind = "built-in 1-Euro";
 #endif
-        std::snprintf(buf, sizeof buf, "%s hand %.3g/%.3g/%.3g gaze %.3g/%.3g/%.3g", kind,
-                      h.min_cutoff_hz, h.beta, h.derivative_cutoff_hz, g.min_cutoff_hz, g.beta, g.derivative_cutoff_hz);
+        std::snprintf(buf, sizeof buf, "%s hand %.3g/%.3g/%.3g/%.3g gaze %.3g/%.3g/%.3g/%.3g", kind,
+                      h.min_cutoff_hz, h.beta, h.derivative_cutoff_hz, h.speed_deadzone,
+                      g.min_cutoff_hz, g.beta, g.derivative_cutoff_hz, g.speed_deadzone);
         filter_desc_ = buf;
     }
 

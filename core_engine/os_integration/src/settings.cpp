@@ -296,6 +296,10 @@ const std::vector<Field>& fields() {
                                      [member](Settings& s) -> double& {
                                          return (s.*member).derivative_cutoff_hz;
                                      }, 0.0, 1000.0, true));
+            f.push_back(double_field(section, "speed_deadzone",
+                                     [member](Settings& s) -> double& {
+                                         return (s.*member).speed_deadzone;
+                                     }, 0.0, 50.0));
         }
 
         f.push_back({"app", "settings_version",
@@ -347,19 +351,28 @@ const Field* find_field(std::string_view section, std::string_view key) {
     return nullptr;
 }
 
-constexpr double kBalancedHandMinCutoff = 1.2; // dsp::kInitialHandConfig.min_cutoff_hz
-constexpr double kBalancedGazeMinCutoff = 0.8; // dsp::kInitialGazeConfig.min_cutoff_hz
-
-double preset_factor(SmoothingPreset preset) noexcept {
+constexpr FilterSettings hand_preset_values(SmoothingPreset preset) noexcept {
     switch (preset) {
     case SmoothingPreset::Responsive:
-        return 2.0;
+        return {2.4, 4.0, 1.0, 0.0};
     case SmoothingPreset::Smooth:
-        return 0.5;
+        return {0.6, 4.0, 1.0, 0.0};
     case SmoothingPreset::Balanced:
         break;
     }
-    return 1.0;
+    return {1.2, 4.0, 1.0, 0.0};
+}
+
+constexpr FilterSettings gaze_preset_values(SmoothingPreset preset) noexcept {
+    switch (preset) {
+    case SmoothingPreset::Responsive:
+        return {0.8, 10.0, 1.5, 0.08};
+    case SmoothingPreset::Smooth:
+        return {0.25, 6.0, 1.5, 0.22};
+    case SmoothingPreset::Balanced:
+        break;
+    }
+    return {0.4, 8.0, 1.5, 0.15};
 }
 
 constexpr double fabs_c17(double x) noexcept { return x < 0.0 ? -x : x; }
@@ -406,6 +419,8 @@ SettingsLoadResult parse_settings(std::string_view text) {
     bool saw_version = false;
     bool saw_gaze_calibrated = false;
     bool saw_gaze_region = false;
+    bool saw_gaze_filter = false;
+    bool saw_gaze_speed_deadzone = false;
     while (!text.empty()) {
         ++line_number;
         const auto newline = text.find('\n');
@@ -457,8 +472,18 @@ SettingsLoadResult parse_settings(std::string_view text) {
             saw_gaze_calibrated = true;
         } else if (section == "mapping" && key == "gaze_region") {
             saw_gaze_region = true;
+        } else if (section == "gaze_filter") {
+            saw_gaze_filter = true;
+            if (key == "speed_deadzone") {
+                saw_gaze_speed_deadzone = true;
+            }
         }
         result.settings = candidate;
+    }
+    // Existing INI files saved before speed_deadzone existed keep deadzone = 0.0
+    // for their saved [gaze_filter] values until the user picks a preset or resets.
+    if (saw_gaze_filter && !saw_gaze_speed_deadzone) {
+        result.settings.gaze_filter.speed_deadzone = 0.0;
     }
     // Which gaze Y convention the file was saved in. settings_version says so directly. Without it, a file that
     // has gaze_calibrated came from a build after the Y-sign fix (version 2); anything else is from before (1).
@@ -573,17 +598,27 @@ bool save_settings_file(const std::filesystem::path& path, const Settings& setti
 }
 
 void apply_smoothing_preset(Settings& settings, SmoothingPreset preset) noexcept {
-    const double factor = preset_factor(preset);
-    settings.hand_filter.min_cutoff_hz = kBalancedHandMinCutoff * factor;
-    settings.gaze_filter.min_cutoff_hz = kBalancedGazeMinCutoff * factor;
+    const FilterSettings h = hand_preset_values(preset);
+    const FilterSettings g = gaze_preset_values(preset);
+    settings.hand_filter.min_cutoff_hz = h.min_cutoff_hz;
+    settings.hand_filter.beta = h.beta;
+    settings.hand_filter.speed_deadzone = h.speed_deadzone;
+    settings.gaze_filter.min_cutoff_hz = g.min_cutoff_hz;
+    settings.gaze_filter.beta = g.beta;
+    settings.gaze_filter.speed_deadzone = g.speed_deadzone;
 }
 
 std::optional<SmoothingPreset> detect_smoothing_preset(const Settings& settings) noexcept {
     for (SmoothingPreset preset :
          {SmoothingPreset::Responsive, SmoothingPreset::Balanced, SmoothingPreset::Smooth}) {
-        const double factor = preset_factor(preset);
-        if (std::abs(settings.hand_filter.min_cutoff_hz - kBalancedHandMinCutoff * factor) < 1e-9 &&
-            std::abs(settings.gaze_filter.min_cutoff_hz - kBalancedGazeMinCutoff * factor) < 1e-9) {
+        const FilterSettings h = hand_preset_values(preset);
+        const FilterSettings g = gaze_preset_values(preset);
+        if (std::abs(settings.hand_filter.min_cutoff_hz - h.min_cutoff_hz) < 1e-9 &&
+            std::abs(settings.hand_filter.beta - h.beta) < 1e-9 &&
+            std::abs(settings.hand_filter.speed_deadzone - h.speed_deadzone) < 1e-9 &&
+            std::abs(settings.gaze_filter.min_cutoff_hz - g.min_cutoff_hz) < 1e-9 &&
+            std::abs(settings.gaze_filter.beta - g.beta) < 1e-9 &&
+            std::abs(settings.gaze_filter.speed_deadzone - g.speed_deadzone) < 1e-9) {
             return preset;
         }
     }

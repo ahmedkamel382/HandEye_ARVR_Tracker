@@ -67,7 +67,7 @@ struct Controller {
 int main() {
     run_test("version_and_default_settings", [] {
         require(osi_version() == OSI_CAPI_VERSION, "version mismatch");
-        require(OSI_CAPI_VERSION == 3, "this branch ships C interface version 3");
+        require(OSI_CAPI_VERSION == 4, "this branch ships C interface version 4");
         const std::string ini = default_ini();
         require(ini.find("[gestures]") != std::string::npos && ini.find("pinch_onset_seconds") != std::string::npos,
                 "default INI incomplete");
@@ -207,6 +207,32 @@ int main() {
         y = 0.6;
         require(osi_filter_update(f, &x, &y, 1.04) == OSI_FILTER_OK && x == 0.7 && y == 0.6, "reset kept history");
         osi_filter_destroy(f);
+    });
+    run_test("smoothing_filter_ex_speed_deadzone", [] {
+        void* bad = osi_filter_create_ex(0.4, 8.0, 1.5, -0.1);
+        require(bad == nullptr, "negative speed_deadzone accepted");
+        void* f_legacy = osi_filter_create(1.2, 4.0, 1.0);
+        void* f_zero = osi_filter_create_ex(1.2, 4.0, 1.0, 0.0);
+        void* f_dz = osi_filter_create_ex(0.4, 8.0, 1.5, 0.15);
+        if (f_legacy == nullptr) {
+            std::printf("SKIP built without dsp_filter\n");
+            return;
+        }
+        require(f_zero != nullptr && f_dz != nullptr, "osi_filter_create_ex failed");
+        double xl = 0.5, yl = 0.5, xz = 0.5, yz = 0.5, xd = 0.5, yd = 0.5;
+        require(osi_filter_update(f_legacy, &xl, &yl, 0.0) == OSI_FILTER_OK, "legacy init");
+        require(osi_filter_update(f_zero, &xz, &yz, 0.0) == OSI_FILTER_OK, "zero init");
+        require(osi_filter_update(f_dz, &xd, &yd, 0.0) == OSI_FILTER_OK, "dz init");
+        xl = xz = xd = 0.502;
+        yl = yz = yd = 0.501;
+        require(osi_filter_update(f_legacy, &xl, &yl, 1.0 / 30.0) == OSI_FILTER_OK, "legacy step");
+        require(osi_filter_update(f_zero, &xz, &yz, 1.0 / 30.0) == OSI_FILTER_OK, "zero step");
+        require(osi_filter_update(f_dz, &xd, &yd, 1.0 / 30.0) == OSI_FILTER_OK, "dz step");
+        require(xl == xz && yl == yz, "osi_filter_create_ex(..., 0.0) differed from osi_filter_create");
+        require(xd < xl, "tuned deadzone filter did not smooth tiny jitter more than hand config");
+        osi_filter_destroy(f_legacy);
+        osi_filter_destroy(f_zero);
+        osi_filter_destroy(f_dz);
     });
     run_test("clicks_disabled_keeps_gaze_lock_and_toggle_pause", [] {
         std::string ini = default_ini();

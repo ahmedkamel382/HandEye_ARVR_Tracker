@@ -5,7 +5,7 @@
 //
 // --dry-run   log every mouse action instead of sending it to Windows
 // --active    start with mouse control enabled (default: paused)
-// --simulate  feed a synthetic hand cursor (a slow circle, never a gesture),
+// --simulate  feed a synthetic hand cursor (a slow circle, never a gesture) and a still gaze,
 //             to demonstrate the app before the core engine feeds real frames
 // --calibrate open the calibration wizard right away
 //
@@ -51,6 +51,7 @@ void simulate(osi::app::TrayApp& app, const std::atomic<bool>& running) {
         osi::FramePayload frame;
         frame.timestamp_seconds = t;
         frame.hand.point = osi::NormalizedPoint{0.5 + 0.25 * std::cos(phase), 0.5 + 0.25 * std::sin(phase)};
+        frame.gaze.point = osi::NormalizedPoint{0.55, 0.66};
         app.submit_frame(frame);
         next += std::chrono::milliseconds(33);
         std::this_thread::sleep_until(next);

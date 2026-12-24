@@ -32,6 +32,8 @@ public:
     int update(int raw, double timestamp_seconds) noexcept;
     [[nodiscard]] int confirmed() const noexcept { return confirmed_; }
     void reset() noexcept;
+    // Starts afresh with `state` already confirmed, so a gesture still being made is not taken for a new one.
+    void assume(int state) noexcept;
 
 private:
     Timing timing_;
@@ -57,6 +59,7 @@ struct GestureSettings {
     // Eyes: a deliberate wink must outlast the reflexive blink the gaze
     // model sometimes labels as a wink. Natural blinks close both eyes and
     // last 0.1-0.4 s, so a sustained closure needs to be much longer.
+    bool wink_clicks = true; // left wink: left click, right wink: right click
     double wink_onset_seconds = 0.25;
     double closure_onset_seconds = 1.0;
     bool closure_toggles_pause = true; // closing the eyes pauses control; resuming always needs an explicit command
@@ -78,6 +81,8 @@ public:
     [[nodiscard]] HandGesture confirmed_hand() const noexcept;
     [[nodiscard]] EyeState confirmed_eye() const noexcept;
     void reset() noexcept;
+    // For new settings: keeps the gestures `other` has confirmed, so they do not act a second time.
+    void continue_from(const GestureInterpreter& other) noexcept;
 
 private:
     GestureSettings settings_;

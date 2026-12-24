@@ -13,7 +13,6 @@
 namespace osi::app {
 namespace {
 
-constexpr wchar_t kWindowClass[] = L"HandEyeTrayWindow";
 constexpr UINT kTrayMessage = WM_APP + 1;
 constexpr UINT kEventMessage = WM_APP + 2;
 constexpr UINT kWizardDoneMessage = WM_APP + 3;
@@ -26,14 +25,7 @@ enum Event : WPARAM { FirstFrame = 1, GesturePause, InjectionBlocked, ReleaseBlo
 enum MenuId : UINT {
     IdStatus = 1,
     IdToggle = 10,
-    IdSourceHandPreferred = 20,
-    IdSourceHandOnly,
-    IdSourceGazeOnly,
-    IdScreenPrimary = 30,
-    IdScreenAll,
-    IdSmoothResponsive = 40,
-    IdSmoothBalanced,
-    IdSmoothSmooth,
+    IdWindow,
     IdCalibrateHand = 50,
     IdCalibrateGaze,
     IdCalibrateEyes,
@@ -220,17 +212,18 @@ bool TrayApp::initialize() {
     WNDCLASSW wc{};
     wc.lpfnWndProc = window_proc;
     wc.hInstance = instance_;
-    wc.lpszClassName = kWindowClass;
+    wc.lpszClassName = kTrayWindowClass;
     RegisterClassW(&wc);
     // A hidden top-level window (not message-only) so it receives broadcast
     // messages such as TaskbarCreated and WM_DISPLAYCHANGE.
-    hwnd_ = CreateWindowExW(WS_EX_TOOLWINDOW, kWindowClass, L"HandEye Tracker", WS_POPUP, 0, 0, 0, 0,
+    hwnd_ = CreateWindowExW(WS_EX_TOOLWINDOW, kTrayWindowClass, L"HandEye Tracker", WS_POPUP, 0, 0, 0, 0,
                             nullptr, nullptr, instance_, this);
     if (hwnd_ == nullptr) {
         AppLog::error("could not create the tray window");
         return false;
     }
     taskbar_created_ = RegisterWindowMessageW(L"TaskbarCreated");
+    show_window_message_ = RegisterWindowMessageW(kShowWindowMessage);
     post_target_ = hwnd_;
 
     icons_[static_cast<std::size_t>(Status::Waiting)] = make_icon(RGB(140, 146, 156), true, false);
@@ -267,8 +260,8 @@ bool TrayApp::initialize() {
                      0);
     }
     notify(L"HandEye Tracker is running",
-           std::wstring(controller_->active() ? L"Control is ON." : L"Control is paused.") +
-               L" Waiting for tracking data from the core engine; Ctrl+Alt+P toggles control." +
+           std::wstring(controller_->active() ? L"Mouse control is ON." : L"Mouse control is paused.") +
+               L" Click the icon near the clock for controls and settings." +
                (loaded.warnings.empty() ? L"" : L"\nSome settings were invalid; see the log.") +
                (options_.dry_run ? L"\nDry run: no real mouse input will be sent." : L""));
     AppLog::info("ready; waiting for frames from the core engine (TrayApp::submit_frame)");
@@ -283,6 +276,7 @@ void TrayApp::shutdown() {
     shut_down_ = true;
     ready_ = false;
     post_target_ = nullptr;
+    window_.reset();
     wizard_.reset();
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -337,6 +331,11 @@ void TrayApp::submit_frame(const FramePayload& frame) noexcept {
 
         controller_->set_inhibited(wizard_running_.load() || guard_.yielding(now));
         report = controller_->update(frame);
+        live_.source = report.source;
+        live_.cursor = report.cursor;
+        live_.hand = controller_->confirmed_hand();
+        live_.eye = controller_->confirmed_eye();
+        live_.gaze = frame.gaze.state == static_cast<std::int32_t>(EyeState::Neutral) ? fresh_point(frame.gaze) : std::nullopt;
         // Set and cleared only under mutex_, so the flag matches the controller state it was read from.
         post_release_blocked = report.release_pending && !release_event_posted_.exchange(true);
 
@@ -419,7 +418,10 @@ void TrayApp::check_stale_input() {
 void TrayApp::retry_stuck_buttons() {
     bool still_stuck = false;
     {
-        std::lock_guard<std::mutex> lock(mutex_);
+        const std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
+        if (!lock) {
+            return; // the frame thread is at work, and retries too
+        }
         if (!controller_ || !controller_->release_pending()) {
             release_event_posted_ = false;
             if (stuck_button_notified_) {
@@ -478,13 +480,19 @@ LRESULT TrayApp::handle(UINT message, WPARAM wparam, LPARAM lparam) {
         refresh_status();
         return 0;
     }
+    if (message == show_window_message_ && show_window_message_ != 0) {
+        show_window();
+        return 0;
+    }
     switch (message) {
     case kTrayMessage:
         switch (LOWORD(lparam)) {
         case WM_CONTEXTMENU:
+            show_menu();
+            break;
         case NIN_SELECT:
         case NIN_KEYSELECT:
-            show_menu();
+            show_window();
             break;
         default:
             break;
@@ -514,7 +522,6 @@ LRESULT TrayApp::handle(UINT message, WPARAM wparam, LPARAM lparam) {
         switch (wparam) {
         case FirstFrame:
             AppLog::info("first tracker frame received");
-            notify(L"Tracking data received", L"Press Ctrl+Alt+P to toggle mouse control.");
             break;
         case GesturePause:
             AppLog::info("control paused by a gesture (sustained eye closure or fist)");
@@ -580,7 +587,7 @@ bool TrayApp::add_tray_icon() {
     return true;
 }
 
-TrayApp::Status TrayApp::current_status() {
+TrayApp::Status TrayApp::status(bool active) const {
     if (wizard_running_.load()) {
         return Status::Calibrating;
     }
@@ -589,8 +596,7 @@ TrayApp::Status TrayApp::current_status() {
     if (last < 0.0 || now_seconds() - last > std::max(1.0, stale)) {
         return Status::Waiting;
     }
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (!controller_->active()) {
+    if (!active) {
         return Status::Paused;
     }
     return guard_.yielding(now_seconds()) ? Status::Yielding : Status::Active;
@@ -600,16 +606,12 @@ void TrayApp::refresh_status() {
     if (hwnd_ == nullptr) {
         return;
     }
-    const Status status = current_status();
-    bool active = false;
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        active = controller_->active();
-    }
+    const LiveView view = live_view();
+    const Status status = view.status;
     std::wstring tip = L"HandEye Tracker — ";
     switch (status) {
     case Status::Waiting:
-        tip += active ? L"on, waiting for tracking data" : L"paused, waiting for tracking data";
+        tip += view.active ? L"on, waiting for tracking data" : L"paused, waiting for tracking data";
         break;
     case Status::Paused:
         tip += L"paused (Ctrl+Alt+P)";
@@ -683,57 +685,31 @@ void TrayApp::set_active(bool active, const char* reason) {
 // ---------------------------------------------------------------- menu
 
 void TrayApp::show_menu() {
-    Settings settings;
     bool active = false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        settings = settings_;
         active = controller_->active();
     }
-    const auto check = [](bool on) { return static_cast<UINT>(on ? MF_CHECKED : MF_UNCHECKED); };
-
-    HMENU source_menu = CreatePopupMenu();
-    AppendMenuW(source_menu, MF_STRING | check(settings.mapping.cursor_source == CursorSourceMode::HandPreferred),
-                IdSourceHandPreferred, L"Hand, gaze when no hand is visible");
-    AppendMenuW(source_menu, MF_STRING | check(settings.mapping.cursor_source == CursorSourceMode::HandOnly),
-                IdSourceHandOnly, L"Hand only");
-    AppendMenuW(source_menu, MF_STRING | check(settings.mapping.cursor_source == CursorSourceMode::GazeOnly),
-                IdSourceGazeOnly, L"Gaze only");
-
-    HMENU screen_menu = CreatePopupMenu();
-    AppendMenuW(screen_menu, MF_STRING | check(settings.mapping.screen_target == ScreenTarget::PrimaryMonitor),
-                IdScreenPrimary, L"Primary monitor");
-    AppendMenuW(screen_menu, MF_STRING | check(settings.mapping.screen_target == ScreenTarget::VirtualDesktop),
-                IdScreenAll, L"All monitors");
-
-    const auto preset = detect_smoothing_preset(settings);
-    HMENU smoothing_menu = CreatePopupMenu();
-    AppendMenuW(smoothing_menu, MF_STRING | check(preset == SmoothingPreset::Responsive),
-                IdSmoothResponsive, L"Responsive (less lag, more jitter)");
-    AppendMenuW(smoothing_menu, MF_STRING | check(preset == SmoothingPreset::Balanced),
-                IdSmoothBalanced, L"Balanced (Engineer 4 defaults)");
-    AppendMenuW(smoothing_menu, MF_STRING | check(preset == SmoothingPreset::Smooth), IdSmoothSmooth,
-                L"Smooth (steadier, more lag)");
 
     HMENU calibrate_menu = CreatePopupMenu();
     AppendMenuW(calibrate_menu, MF_STRING, IdCalibrateHand, L"Hand range…");
     AppendMenuW(calibrate_menu, MF_STRING, IdCalibrateGaze, L"Gaze range…");
     AppendMenuW(calibrate_menu, MF_STRING, IdCalibrateEyes, L"Blink && wink timing…");
 
+    HMENU advanced_menu = CreatePopupMenu();
+    AppendMenuW(advanced_menu, MF_STRING, IdOpenSettings, L"Open settings file");
+    AppendMenuW(advanced_menu, MF_STRING, IdReloadSettings, L"Reload settings file");
+    AppendMenuW(advanced_menu, MF_STRING, IdOpenLog, L"Open log");
+
     HMENU menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING | MF_GRAYED, IdStatus, shown_tip_.c_str());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING | check(active), IdToggle,
+    AppendMenuW(menu, MF_STRING, IdWindow, L"Open HandEye");
+    SetMenuDefaultItem(menu, IdWindow, FALSE);
+    AppendMenuW(menu, MF_STRING | (active ? MF_CHECKED : MF_UNCHECKED), IdToggle,
                 hotkey_registered_ ? L"Mouse control\tCtrl+Alt+P" : L"Mouse control");
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(source_menu), L"Cursor follows");
-    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(screen_menu), L"Screen");
-    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(smoothing_menu), L"Smoothing");
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(calibrate_menu), L"Calibrate");
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, IdOpenSettings, L"Open settings file");
-    AppendMenuW(menu, MF_STRING, IdReloadSettings, L"Reload settings file");
-    AppendMenuW(menu, MF_STRING, IdOpenLog, L"Open log");
+    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(advanced_menu), L"Advanced");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, IdExit, L"Exit");
 
@@ -745,6 +721,50 @@ void TrayApp::show_menu() {
     DestroyMenu(menu); // destroys the submenus too
 }
 
+LiveView TrayApp::live_view() {
+    const std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
+    if (!lock) {
+        return last_view_;
+    }
+    LiveView view = live_;
+    view.active = controller_->active();
+    view.status = status(view.active);
+    view.dry_run = options_.dry_run;
+    view.screen = controller_->mapper().geometry().target;
+    last_view_ = view;
+    return view;
+}
+
+void TrayApp::show_window() {
+    if (!window_) {
+        MainWindow::Host host;
+        host.settings = [this] {
+            std::lock_guard<std::mutex> lock(mutex_);
+            return settings_;
+        };
+        host.change = [this](const std::function<void(Settings&)>& edit) { change_settings(edit, "main window"); };
+        host.live = [this] { return live_view(); };
+        host.command = [this](MainWindow::Command command) {
+            using C = MainWindow::Command;
+            on_command(command == C::Toggle          ? IdToggle
+                       : command == C::CalibrateHand ? IdCalibrateHand
+                       : command == C::CalibrateGaze ? IdCalibrateGaze
+                       : command == C::CalibrateEyes ? IdCalibrateEyes
+                       : command == C::OpenLog       ? IdOpenLog
+                                                     : IdExit);
+        };
+        host.closed = [this] {
+            if (!closed_notice_shown_) {
+                closed_notice_shown_ = true;
+                notify(L"HandEye is still running", L"Click its icon near the clock to open it again.");
+            }
+        };
+        host.hotkey = hotkey_registered_;
+        window_ = std::make_unique<MainWindow>(instance_, std::move(host));
+    }
+    window_->show();
+}
+
 void TrayApp::on_command(UINT id) {
     switch (id) {
     case IdToggle: {
@@ -753,33 +773,12 @@ void TrayApp::on_command(UINT id) {
             std::lock_guard<std::mutex> lock(mutex_);
             active = controller_->active();
         }
-        set_active(!active, "menu");
+        set_active(!active, "menu or main window");
         break;
     }
-    case IdSourceHandPreferred:
-    case IdSourceHandOnly:
-    case IdSourceGazeOnly: {
-        const CursorSourceMode mode = id == IdSourceHandOnly   ? CursorSourceMode::HandOnly
-                                      : id == IdSourceGazeOnly ? CursorSourceMode::GazeOnly
-                                                               : CursorSourceMode::HandPreferred;
-        change_settings([mode](Settings& s) { s.mapping.cursor_source = mode; }, "cursor source");
+    case IdWindow:
+        show_window();
         break;
-    }
-    case IdScreenPrimary:
-    case IdScreenAll: {
-        const ScreenTarget target = id == IdScreenAll ? ScreenTarget::VirtualDesktop : ScreenTarget::PrimaryMonitor;
-        change_settings([target](Settings& s) { s.mapping.screen_target = target; }, "screen");
-        break;
-    }
-    case IdSmoothResponsive:
-    case IdSmoothBalanced:
-    case IdSmoothSmooth: {
-        const SmoothingPreset preset = id == IdSmoothResponsive ? SmoothingPreset::Responsive
-                                       : id == IdSmoothSmooth   ? SmoothingPreset::Smooth
-                                                                : SmoothingPreset::Balanced;
-        change_settings([preset](Settings& s) { apply_smoothing_preset(s, preset); }, "smoothing");
-        break;
-    }
     case IdCalibrateHand:
         start_wizard(WizardKind::HandRange);
         break;
@@ -865,6 +864,9 @@ bool TrayApp::change_settings(const std::function<void(Settings&)>& edit, const 
     } else {
         AppLog::error("saving settings: " + error);
         notify(L"Settings could not be saved", to_wide(error), true);
+    }
+    if (window_) {
+        window_->refresh();
     }
     refresh_status();
     return saved;

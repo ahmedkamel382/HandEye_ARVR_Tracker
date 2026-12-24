@@ -30,6 +30,21 @@ private:
     std::size_t size_ = 0;
 };
 
+// Keeps the gaze cursor still while the user looks at one spot. The estimate always wanders a little, also after
+// smoothing; the cursor ignores movements up to `radius_px` per axis and follows larger ones at that distance.
+// Near a screen edge the radius shrinks to nothing, so every edge and corner stays reachable.
+class SteadyZone {
+public:
+    explicit SteadyZone(double radius_px) noexcept : radius_px_(radius_px) {} // 0 = off
+
+    std::optional<PixelPoint> update(std::optional<PixelPoint> live, const ScreenRect& screen) noexcept;
+    void reset() noexcept { position_.reset(); }
+
+private:
+    double radius_px_;
+    std::optional<PixelPoint> position_;
+};
+
 // Freezes one channel's cursor while a click gesture is forming.
 //
 // Pinching drags the index fingertip (the hand cursor) toward the thumb, and

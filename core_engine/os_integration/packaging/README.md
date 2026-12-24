@@ -20,9 +20,9 @@ powershell -ExecutionPolicy Bypass -File core_engine\os_integration\packaging\bu
 | HandEye Tester | `HandEyeTester.exe`, the test bench: hand, gestures, gaze and winks one at a time. The mouse is simulated unless the user chooses otherwise. |
 | Check HandEye | `core_engine --check` in a console window. |
 
-`HandEye.exe` shows a card while the engine loads. When tracking runs, the card says so and lists the controls, using
-the user's own settings (fist action, what the cursor follows). It closes with "Got it", with Ctrl+Alt+P or after
-45 seconds; closing it never stops the engine. If the engine stops with an error, a message says what to do. The Setup
+`HandEye.exe` shows a card while the engine loads, then opens the main window: Start and Pause, how to use it, a live
+preview and all settings. Closing the window leaves HandEye running; its icon near the clock, or starting HandEye again,
+brings the window back. In practice mode the window opens from the icon only. If the engine stops with an error, a message says what to do. The Setup
 program can also add desktop shortcuts for HandEye Tracker and HandEye Tester.
 
 Setup asks for administrator approval. `HandEye-Setup-<version>.exe /CURRENTUSER` installs without it, for one user.

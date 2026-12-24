@@ -13,10 +13,7 @@
 #include "launcher_common.hpp"
 #include "start_window.hpp"
 
-#include "os_integration/settings.hpp"
-
 #include <shellapi.h>
-#include <shlobj.h>
 
 namespace {
 
@@ -26,7 +23,6 @@ constexpr wchar_t kTitle[] = L"HandEye Tracker";
 constexpr DWORD kInterrupted = 130;
 constexpr DWORD kPollMs = 100;
 constexpr ULONGLONG kSlowStartMs = 20000;
-constexpr ULONGLONG kControlsShownMs = 45000;
 
 int fail(const std::wstring& message) {
     MessageBoxW(nullptr, message.c_str(), kTitle, MB_ICONERROR | MB_OK | MB_SETFOREGROUND);
@@ -54,37 +50,16 @@ bool tracking_started(const fs::path& log) {
     return false;
 }
 
-// What each movement does with the user's own settings (read only).
-StartWindow::Rows controls() {
-    osi::Settings settings;
-    PWSTR roaming = nullptr;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &roaming))) {
-        settings = osi::load_settings_file(fs::path(roaming) / L"HandEyeTracker" / L"os_integration.ini").settings;
+// Asks the running engine for its main window (app/tray_app.hpp has both names). False: it has none yet.
+bool show_main_window() {
+    const HWND tray = FindWindowW(L"HandEyeTrayWindow", nullptr);
+    if (tray == nullptr) {
+        return false;
     }
-    CoTaskMemFree(roaming);
-
-    StartWindow::Rows rows{{L"Ctrl + Alt + P", L"Start or pause mouse control"}};
-    switch (settings.mapping.cursor_source) {
-    case osi::CursorSourceMode::HandOnly: rows.emplace_back(L"Index finger", L"Moves the cursor"); break;
-    case osi::CursorSourceMode::GazeOnly: rows.emplace_back(L"Where you look", L"Moves the cursor"); break;
-    default: rows.emplace_back(L"Index finger", L"Moves the cursor (no hand: where you look)"); break;
-    }
-    rows.emplace_back(L"Pinch", L"Left click; hold it to drag");
-    switch (settings.gestures.fist_action) {
-    case osi::FistAction::RightClick: rows.emplace_back(L"Fist", L"Right click"); break;
-    case osi::FistAction::MiddleClick: rows.emplace_back(L"Fist", L"Middle click"); break;
-    case osi::FistAction::TogglePause: rows.emplace_back(L"Fist", L"Pauses control"); break;
-    default: break;
-    }
-    rows.emplace_back(L"Wink", L"Left eye: left click.  Right eye: right click");
-    if (settings.gestures.closure_toggles_pause) {
-        rows.emplace_back(L"Both eyes closed", L"Pauses control");
-    }
-    if (settings.app.physical_mouse_yield_seconds > 0.0) {
-        rows.emplace_back(L"Your real mouse", L"Takes over as soon as you move it");
-    }
-    rows.emplace_back(L"F9", L"Quits HandEye");
-    return rows;
+    DWORD process = 0;
+    GetWindowThreadProcessId(tray, &process);
+    AllowSetForegroundWindow(process);
+    return PostMessageW(tray, RegisterWindowMessageW(L"HandEyeShowWindow"), 0, 0) != FALSE;
 }
 
 } // namespace
@@ -155,10 +130,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     const HANDLE single = CreateMutexW(nullptr, TRUE, L"Local\\HandEyeLauncher");
     if (single != nullptr && GetLastError() == ERROR_ALREADY_EXISTS) {
         CloseHandle(single);
-        MessageBoxW(nullptr,
-                    L"HandEye is already running, or still loading.\n\n"
-                    L"Look for its icon near the clock (click ^ if it is hidden). F9 quits it.",
-                    kTitle, MB_ICONINFORMATION | MB_OK | MB_SETFOREGROUND);
+        if (!show_main_window()) {
+            MessageBoxW(nullptr, L"HandEye is still loading. Its window opens in a moment.", kTitle,
+                        MB_ICONINFORMATION | MB_OK | MB_SETFOREGROUND);
+        }
         return 0;
     }
 
@@ -194,9 +169,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
 
     // Stay until the engine ends, so a failure is explained instead of vanishing.
     const ULONGLONG began = GetTickCount64();
-    ULONGLONG ready_at = 0;
+    bool loading = logging;
     for (;;) {
-        const DWORD wait = MsgWaitForMultipleObjects(1, &process.hProcess, FALSE, window.visible() ? kPollMs : INFINITE,
+        const DWORD wait = MsgWaitForMultipleObjects(1, &process.hProcess, FALSE, loading ? kPollMs : INFINITE,
                                                      QS_ALLINPUT);
         if (wait == WAIT_OBJECT_0 || wait == WAIT_FAILED) {
             break;
@@ -205,29 +180,17 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
             TranslateMessage(&message);
             DispatchMessageW(&message);
         }
-        if (!window.visible()) {
+        if (!loading) {
             continue;
         }
-        const ULONGLONG now = GetTickCount64();
-        if (ready_at == 0) {
-            if (tracking_started(log)) {
-                ready_at = now;
-                if (practice) {
-                    window.close(); // the camera window is there now
-                } else {
-                    window.show_controls(L"HandEye is ready", L"Mouse control is paused. Press Ctrl + Alt + P to start. "
-                                                             L"Settings and calibration: the icon near the clock.",
-                                         controls());
-                }
-            } else if (now - began > kSlowStartMs) {
-                window.set_detail(L"Still loading. The first start after installing can take a minute.");
+        if (tracking_started(log)) {
+            loading = false;
+            if (!practice) { // there, the camera window is what the user looks at
+                show_main_window();
             }
-        } else {
-            const auto down = [](int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; };
-            const bool toggled = down(VK_CONTROL) && down(VK_MENU) && (GetAsyncKeyState('P') & 0x8001) != 0;
-            if (toggled || now - ready_at > kControlsShownMs) {
-                window.close();
-            }
+            window.close();
+        } else if (GetTickCount64() - began > kSlowStartMs) {
+            window.set_detail(L"Still loading. The first start after installing can take a minute.");
         }
     }
     window.close();

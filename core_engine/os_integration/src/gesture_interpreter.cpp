@@ -79,6 +79,11 @@ void StateDebouncer::reset() noexcept {
     has_history_ = false;
 }
 
+void StateDebouncer::assume(int state) noexcept {
+    reset();
+    confirmed_ = state;
+}
+
 GestureInterpreter::GestureInterpreter(const GestureSettings& settings) noexcept
     : settings_(settings), hand_(hand_timing(settings)), eye_(eye_timing(settings)) {}
 
@@ -104,9 +109,9 @@ ActionList GestureInterpreter::update(HandGesture hand_raw, EyeState eye_raw,
     const auto previous_eye = static_cast<EyeState>(eye_.confirmed());
     const auto eye = static_cast<EyeState>(eye_.update(eye_input, timestamp_seconds));
     if (eye != previous_eye) {
-        if (eye == EyeState::LeftWink) {
+        if (eye == EyeState::LeftWink && settings_.wink_clicks) {
             actions.push({ActionType::Click, MouseButton::Left});
-        } else if (eye == EyeState::RightWink) {
+        } else if (eye == EyeState::RightWink && settings_.wink_clicks) {
             actions.push({ActionType::Click, MouseButton::Right});
         } else if (eye == EyeState::SustainedClosure && settings_.closure_toggles_pause) {
             actions.push({ActionType::TogglePause, MouseButton::Left});
@@ -126,6 +131,11 @@ EyeState GestureInterpreter::confirmed_eye() const noexcept {
 void GestureInterpreter::reset() noexcept {
     hand_.reset();
     eye_.reset();
+}
+
+void GestureInterpreter::continue_from(const GestureInterpreter& other) noexcept {
+    hand_.assume(other.hand_.confirmed());
+    eye_.assume(other.eye_.confirmed());
 }
 
 } // namespace osi

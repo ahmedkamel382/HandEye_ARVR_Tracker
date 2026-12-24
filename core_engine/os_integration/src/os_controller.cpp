@@ -26,7 +26,7 @@ CursorLock::Params hand_lock_params(const Settings& s) noexcept {
 // Gaze never escapes a lock by moving: during a wink the iris ratio is
 // meaningless, so any apparent movement is noise.
 CursorLock::Params gaze_lock_params(const Settings& s) noexcept {
-    return {s.stabilization.anchor_lookback_seconds, s.stabilization.post_click_hold_seconds, 0.0};
+    return {s.stabilization.gaze_lookback_seconds, s.stabilization.post_click_hold_seconds, 0.0};
 }
 
 std::optional<NormalizedPoint> usable(const std::optional<NormalizedPoint>& point) noexcept {
@@ -58,7 +58,8 @@ OsController::OsController(const Settings& settings, const ScreenGeometry& geome
       gestures_(settings.gestures),
       selector_(settings.mapping.cursor_source, settings.mapping.source_switch_seconds),
       hand_lock_(hand_lock_params(settings)),
-      gaze_lock_(gaze_lock_params(settings)) {}
+      gaze_lock_(gaze_lock_params(settings)),
+      gaze_steady_(settings.stabilization.gaze_steady_px) {}
 
 OsController::~OsController() {
     // Best effort: a refused release gets a few more chances before we go.
@@ -119,7 +120,8 @@ FrameReport OsController::update(const FramePayload& frame) noexcept {
     }
     std::optional<PixelPoint> gaze_live;
     if (gaze_point && !calibrating) { // gaze_intent.py: -1 means "hold the cursor"
-        gaze_live = mapper_.map(settings_.mapping.gaze_region, *gaze_point);
+        gaze_live = gaze_steady_.update(mapper_.map(settings_.mapping.gaze_region, *gaze_point),
+                                        mapper_.geometry().target);
     }
 
     const CursorSource source =
@@ -353,11 +355,15 @@ void OsController::apply_settings(const Settings& settings) {
     checked(settings);
     release_all_buttons();
     settings_ = settings;
-    gestures_ = GestureInterpreter(settings.gestures);
+    // A wink or fist that clicked something which changes a setting is still going on: it must not click again.
+    GestureInterpreter gestures(settings.gestures);
+    gestures.continue_from(gestures_);
     selector_ = SourceSelector(settings.mapping.cursor_source, settings.mapping.source_switch_seconds);
     hand_lock_ = CursorLock(hand_lock_params(settings));
     gaze_lock_ = CursorLock(gaze_lock_params(settings));
+    gaze_steady_ = SteadyZone(settings.stabilization.gaze_steady_px);
     reset_tracking_state();
+    gestures_ = gestures;
 }
 
 void OsController::set_screen_geometry(const ScreenGeometry& geometry) {
@@ -375,6 +381,7 @@ void OsController::reset_tracking_state() noexcept {
     selector_.reset();
     hand_lock_.reset();
     gaze_lock_.reset();
+    gaze_steady_.reset();
     last_sent_.reset();
     last_cursor_.reset();
 }

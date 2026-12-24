@@ -1,12 +1,14 @@
 // Deterministic TrayApp tests: a test sink, no window, no icon, no hook, no real mouse.
 
 #include "app_log.hpp"
+#include "settings_model.hpp"
 #include "tray_app.hpp"
 
 #include "os_integration/input_sink.hpp"
 
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -51,6 +53,12 @@ struct TrayAppTestAccess {
     double wink() const { return app_.settings_.gestures.wink_onset_seconds; }
     bool event_posted() const { return app_.release_event_posted_.load(); }
     bool active() { return app_.controller_->active(); }
+    LiveView live() { return app_.live_view(); }
+    // What the UI thread sees while the frame thread is sending input.
+    LiveView live_while_busy() {
+        const std::lock_guard<std::mutex> lock(app_.mutex_);
+        return std::async(std::launch::async, [this] { return app_.live_view(); }).get();
+    }
     void pause() { app_.controller_->set_active(false); }
     void eyes(EyeState eye, int count) {
         for (int i = 0; i < count; ++i) {
@@ -303,6 +311,94 @@ void only_the_command_line_starts_control() {
         }
     }
     remove_with_backup(path);
+}
+
+// Every control of the main window: shows the setting, changes only its own, stays valid at both ends and resets.
+void settings_window_controls_are_consistent() {
+    for (const SettingsPage& page : settings_pages()) {
+        for (const Control& c : page.controls) {
+            std::string label;
+            for (const wchar_t letter : c.label) {
+                label += static_cast<char>(letter);
+            }
+            const bool slider = c.kind == Control::Kind::Slider;
+            const double low = slider ? c.min : 0.0;
+            const double high = slider ? c.max : c.kind == Control::Kind::Toggle ? 1.0 : static_cast<double>(c.options.size() - 1);
+            const Settings defaults;
+            const double initial = c.get(defaults);
+            require(initial >= low && initial <= high, label + ": the default is outside the control");
+            for (const double value : {low, high, slider ? low + c.step : low}) {
+                Settings s;
+                c.set(s, value);
+                require(std::abs(c.get(s) - value) < 0.02, label + ": shows a different value than was set");
+                const auto problems = validate(s);
+                require(problems.empty(), label + ": " + (problems.empty() ? "" : problems.front()));
+                const auto loaded = parse_settings(serialize_settings(s));
+                require(loaded.warnings.empty() && std::abs(c.get(loaded.settings) - value) < 0.02,
+                        label + ": lost when saved and loaded");
+                for (const Control& other : page.controls) {
+                    require(&other == &c || other.get(s) == other.get(defaults), label + " changed another setting");
+                }
+                reset_page(page, s);
+                require(serialize_settings(s) == serialize_settings(defaults), label + ": reset left something changed");
+            }
+        }
+    }
+}
+
+void hand_and_gaze_ranges_keep_their_calibration() {
+    Settings s;
+    s.mapping.hand_region = {0.8, 0.3, 0.4, 0.5}; // mirrored, twice as wide as high
+    s.mapping.gaze_region = {0.7, 0.6, 0.3, 0.8};
+    const Control& reach = settings_pages()[1].controls[0];
+    reach.set(s, 60.0);
+    const InputRegion& r = s.mapping.hand_region;
+    require(std::abs(r.x_min - 0.9) < 1e-6 && std::abs(r.x_max - 0.3) < 1e-6 && std::abs(r.y_min - 0.25) < 1e-6 &&
+                std::abs(r.y_max - 0.55) < 1e-6,
+            "resizing the hand range moved, flipped or distorted it");
+
+    std::vector<NormalizedPoint> samples(kMinCentreSamples - 1, NormalizedPoint{0.6, 0.5});
+    require(!centre_gaze(s, samples), "centred from too few samples");
+    samples.push_back({0.0, 1.0}); // a blink
+    require(centre_gaze(s, samples), "not centred");
+    const InputRegion& g = s.mapping.gaze_region;
+    require(std::abs(g.x_min - 0.8) < 1e-6 && std::abs(g.x_max - 0.4) < 1e-6 && std::abs(g.y_min - 0.4) < 1e-6 &&
+                std::abs(g.y_max - 0.6) < 1e-6 && s.mapping.gaze_calibrated,
+            "the gaze range is not centred on the samples");
+}
+
+void how_to_use_follows_the_settings() {
+    const auto has = [](const Settings& s, const wchar_t* action) {
+        for (const auto& row : how_to_use(s, true)) {
+            if (row.first == action) {
+                return true;
+            }
+        }
+        return false;
+    };
+    Settings s;
+    require(has(s, L"Wink") && has(s, L"Fist") && has(s, L"Eyes") && has(s, L"Index finger"), "defaults");
+    s.gestures.wink_clicks = false;
+    s.gestures.fist_action = FistAction::None;
+    s.mapping.cursor_source = CursorSourceMode::HandOnly;
+    require(!has(s, L"Wink") && !has(s, L"Fist") && !has(s, L"Eyes") && has(s, L"Pinch"), "switched-off gestures are listed");
+}
+
+// The preview shows position and gestures while paused, and sends nothing.
+void live_view_works_while_paused() {
+    TrayApp app(GetModuleHandleW(nullptr), TrayOptions{});
+    TrayAppTestAccess access(app);
+    access.pause();
+    access.frames(HandGesture::Pinch, 8);
+    const LiveView view = access.live();
+    require(view.status == AppStatus::Paused && !view.active, "status");
+    require(view.source == CursorSource::Hand && view.cursor && view.hand == HandGesture::Pinch, "hand not shown");
+    require(access.sink->events.empty(), "input was sent while paused");
+    require(access.live_while_busy() == view, "the UI thread needs the frame thread's lock");
+    access.eyes(EyeState::Neutral, 20);
+    require(access.live().gaze.has_value() && access.live().source == CursorSource::Gaze, "gaze not shown");
+    access.eyes(EyeState::LeftWink, 1);
+    require(!access.live().gaze, "a closed eye would be used for centring");
 }
 
 } // namespace osi_tray_tests

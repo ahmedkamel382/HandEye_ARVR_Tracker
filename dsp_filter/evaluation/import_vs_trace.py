@@ -215,7 +215,10 @@ def convert_recorder(lines, channel, submitted=None):
         if len(parts) < 2 or parts[0] != "E4REC" or parts[1] not in RECORDER_FIELDS:
             raise ValueError(f"line {number}: mixed or malformed recorder format")
         kind = parts[1]
-        values = trace_fields(parts[2:], RECORDER_FIELDS[kind], kind)
+        if kind == "BEGIN":
+            values = trace_fields(parts[2:], RECORDER_FIELDS[kind], kind, optional={"speed_deadzone"})
+        else:
+            values = trace_fields(parts[2:], RECORDER_FIELDS[kind], kind)
         if kind == "BEGIN":
             if header is not None or frames or footer is not None:
                 raise ValueError("duplicate or misplaced recorder header")
@@ -234,8 +237,9 @@ def convert_recorder(lines, channel, submitted=None):
         raise ValueError("unsupported recorder version, channel or capacity")
     minimum, beta, derivative, min_dt, gap = (
         float(header[k]) for k in ("min_cutoff", "beta", "derivative_cutoff", "min_dt", "reset_gap"))
-    if (not all(math.isfinite(v) for v in (minimum, beta, derivative, min_dt, gap))
-            or min(minimum, derivative, min_dt) <= 0 or beta < 0 or gap <= min_dt):
+    deadzone = float(header["speed_deadzone"]) if "speed_deadzone" in header else 0.0
+    if (not all(math.isfinite(v) for v in (minimum, beta, derivative, min_dt, gap, deadzone))
+            or min(minimum, derivative, min_dt) <= 0 or beta < 0 or deadzone < 0 or gap <= min_dt):
         raise ValueError("invalid recorded filter/timing configuration")
     count, attempted, stored, overflow, changes = (
         int(footer[k]) for k in ("submitted", "attempted", "stored", "overflow", "config_changes"))
@@ -262,9 +266,10 @@ def flag(text):
     raise ValueError(f"expected a boolean, got {text!r}")
 
 
-def trace_fields(parts, required, kind):
+def trace_fields(parts, required, kind, optional=frozenset()):
     values = dict(part.split("=", 1) for part in parts)
-    if len(values) != len(parts) or values.keys() != required:
+    keys = set(values.keys())
+    if len(values) != len(parts) or not required.issubset(keys) or not keys.issubset(required | set(optional)):
         raise ValueError(f"incorrect or duplicate fields in {kind} record")
     return values
 

@@ -653,6 +653,49 @@ int main() {
         require(filter.update({0.7, 0.8}, 0.04, true).status == FilterStatus::Initialized, "recovery failed");
         require(filter.update({0.6, 0.7}, 0.06, true).status == FilterStatus::Filtered, "recovered track unusable");
     });
+    run_test("speed_deadzone_validation_and_behavior", [nan, inf] {
+        // Reject negative, NaN, Inf speed_deadzone
+        for (const double bad : {-0.01, -1.0, nan, inf, -inf}) {
+            bool threw = false;
+            try {
+                OneEuroFilter1D f(FilterConfig{0.4, 8.0, 1.5, bad});
+            } catch (const std::invalid_argument&) {
+                threw = true;
+            }
+            require(threw, "invalid speed_deadzone was accepted");
+        }
+        // Zero deadzone must be bit-exact with classic Casiez config
+        OneEuroFilter1D classic(dsp::kInitialHandConfig);
+        OneEuroFilter1D zero_dz(FilterConfig{1.2, 4.0, 1.0, 0.0});
+        for (int i = 0; i < 60; ++i) {
+            const double t = i / 60.0;
+            const double v = 0.5 + 0.02 * std::sin(i * 0.4) + (i >= 30 ? 0.2 : 0.0);
+            const double r1 = accepted(classic.update(v, t));
+            const double r2 = accepted(zero_dz.update(v, t));
+            require(r1 == r2, "speed_deadzone=0.0 diverged from classic Casiez");
+        }
+        // Below deadzone floor, output must match constant min_cutoff (beta=0) exactly
+        OneEuroFilter1D dz_filter(dsp::kTunedGazeConfig);
+        OneEuroFilter1D min_only(FilterConfig{0.4, 0.0, 1.5, 0.0});
+        for (int i = 0; i < 30; ++i) {
+            const double t = i / 30.0;
+            // Small oscillation with speed << 0.15 u/s
+            const double v = 0.5 + (i % 2 == 0 ? 0.001 : -0.001);
+            const double rd = accepted(dz_filter.update(v, t));
+            const double rm = accepted(min_only.update(v, t));
+            require(std::abs(rd - rm) < 1e-15, "sub-deadzone jitter inflated cutoff");
+        }
+        // Large saccade (speed >> 0.15 u/s) must accelerate far faster than beta=0
+        OneEuroFilter1D dz_step(dsp::kTunedGazeConfig);
+        OneEuroFilter1D min_step(FilterConfig{0.4, 0.0, 1.5, 0.0});
+        for (int i = 0; i < 10; ++i) {
+            accepted(dz_step.update(0.35, i / 30.0));
+            accepted(min_step.update(0.35, i / 30.0));
+        }
+        const double after_dz = accepted(dz_step.update(0.60, 10.0 / 30.0));
+        const double after_min = accepted(min_step.update(0.60, 10.0 / 30.0));
+        require(after_dz > after_min + 0.10, "large saccade did not accelerate past deadzone");
+    });
     run_test("million_observation_stability", long_run);
     std::cout << "PENDING - external Casiez ground-truth dataset not included because its applicable redistribution license could not be confidently established.\n";
     std::cout << "SUMMARY passed=" << passes << " failed=" << failures << '\n';

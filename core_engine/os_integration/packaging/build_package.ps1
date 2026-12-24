@@ -54,9 +54,13 @@ if (-not $SkipBuild) {
     }
     $cmakeDir = "$vs\Common7\IDE\CommonExtensions\Microsoft\CMake"
     $env:PATH = "$cmakeDir\CMake\bin;$cmakeDir\Ninja;$env:PATH"
+    $vcpkgToolchain = "$vs\VC\vcpkg\scripts\buildsystems\vcpkg.cmake"
+    if (-not (Test-Path $vcpkgToolchain) -and $env:VCPKG_INSTALLATION_ROOT) {
+        $vcpkgToolchain = "$env:VCPKG_INSTALLATION_ROOT\scripts\buildsystems\vcpkg.cmake"
+    }
     $configure = @('-S', $Repo, '-B', $Build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', '-DBUILD_TESTING=ON',
                    "-DPython3_EXECUTABLE=$($venvPython -replace '\\','/')",
-                   "-DCMAKE_TOOLCHAIN_FILE=$($vs -replace '\\','/')/VC/vcpkg/scripts/buildsystems/vcpkg.cmake",
+                   "-DCMAKE_TOOLCHAIN_FILE=$($vcpkgToolchain -replace '\\','/')",
                    '-DVCPKG_TARGET_TRIPLET=x64-windows', "-DHANDEYE_VERSION=$Version")
     if ($VcpkgInstalled) {
         $configure += @('-DVCPKG_MANIFEST_INSTALL=OFF', "-DVCPKG_INSTALLED_DIR=$($VcpkgInstalled -replace '\\','/')")

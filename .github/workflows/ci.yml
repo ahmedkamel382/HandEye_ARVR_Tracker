@@ -3,6 +3,7 @@ name: HandEye Tracker CI/CD Pipeline
 on:
   push:
     branches: [ "main", "first-full-working-demo" ]
+    tags: [ "v*" ]
   pull_request:
     branches: [ "main", "first-full-working-demo" ]
   workflow_dispatch:

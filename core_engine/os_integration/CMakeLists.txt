@@ -77,9 +77,14 @@ if(WIN32 AND OSI_BUILD_APPS)
     list(APPEND osi_local_targets os_integration_tray)
     list(APPEND osi_local_targets handeye_tray)
 
+    # Shown in the file properties of both launchers; build_package.ps1 passes the version of the installer.
+    set(HANDEYE_VERSION "1.0.0" CACHE STRING "Version of the HandEye launchers (x.y.z)")
+    string(REPLACE "." "," osi_version_numbers "${HANDEYE_VERSION},0")
+    set(osi_version_definitions HANDEYE_VERSION_NUMBERS=${osi_version_numbers} HANDEYE_VERSION_TEXT="${HANDEYE_VERSION}")
+
     # Double-click launcher of the installed product (see packaging/README.md).
     add_executable(HandEye WIN32 packaging/launcher/handeye_launcher.cpp packaging/launcher/handeye.rc)
-    target_compile_definitions(HandEye PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+    target_compile_definitions(HandEye PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE ${osi_version_definitions})
     target_compile_features(HandEye PRIVATE cxx_std_17)
     target_link_libraries(HandEye PRIVATE shell32 gdi32 dwmapi comctl32)
     list(APPEND osi_local_targets HandEye)
@@ -110,7 +115,7 @@ if(WIN32 AND OSI_BUILD_APPS)
         endif()
 
         add_executable(HandEyeTester WIN32 tester/launcher/tester_launcher.cpp tester/launcher/tester.rc)
-        target_compile_definitions(HandEyeTester PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+        target_compile_definitions(HandEyeTester PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE ${osi_version_definitions})
         target_compile_features(HandEyeTester PRIVATE cxx_std_17)
         target_link_libraries(HandEyeTester PRIVATE gdi32 dwmapi comctl32)
         add_dependencies(HandEyeTester os_integration_capi)

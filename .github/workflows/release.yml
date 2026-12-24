@@ -11,6 +11,9 @@ on:
     paths:
       - ".github/workflows/release.yml"
       - "core_engine/os_integration/packaging/**"
+      - "core_engine/os_integration/CMakeLists.txt"
+      - "core_engine/os_integration/tester/launcher/tester.rc"
+      - "requirements.txt"
   workflow_dispatch:
 
 permissions:
@@ -23,8 +26,7 @@ concurrency:
 jobs:
   installer:
     name: Build & Test Installer
-    # Visual Studio 2022, like the PC the first installer was built and tested on. It also has vcpkg and Inno Setup 6.
-    runs-on: windows-2022
+    runs-on: windows-latest
     timeout-minutes: 120
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -66,38 +68,174 @@ jobs:
           $base = .\.venv\Scripts\python.exe -c "import sys; print(sys.base_prefix)"
           New-Item -ItemType Directory -Force -Path "$base\Library\bin", ".venv\Library\bin" | Out-Null
 
-      - name: Restore OpenCV
-        id: opencv
-        uses: actions/cache/restore@v5
-        with:
-          path: ${{ runner.temp }}\vcpkg_installed
-          key: installer-opencv-vs2022-v1-${{ hashFiles('vcpkg.json') }}
+      - name: Setup MSVC Developer Command Prompt
+        uses: ilammy/msvc-dev-cmd@v1.13.0
 
-      - name: Build OpenCV (Release Only)
-        if: steps.opencv.outputs.cache-hit != 'true'
+      - name: Prepare tl2cgen Path, Overlay Triplet & vcpkg ABI Cache Key
+        id: vcpkg-env
         shell: pwsh
         run: |
-          $triplets = New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\triplets"
+          $pythonDir = Split-Path (Get-Command python).Source
+          $libBinPath = Join-Path $pythonDir "Library\bin"
+          New-Item -ItemType Directory -Force -Path $libBinPath | Out-Null
+
+          $vcpkgCache = Join-Path $env:RUNNER_TEMP "vcpkg-archives"
+          New-Item -ItemType Directory -Force -Path $vcpkgCache | Out-Null
+
+          $tripletDir = Join-Path $env:RUNNER_TEMP "vcpkg-triplets"
+          New-Item -ItemType Directory -Force -Path $tripletDir | Out-Null
+          $tripletFile = Join-Path $tripletDir "x64-windows.cmake"
           @(
             "set(VCPKG_TARGET_ARCHITECTURE x64)"
             "set(VCPKG_CRT_LINKAGE dynamic)"
             "set(VCPKG_LIBRARY_LINKAGE dynamic)"
             "set(VCPKG_BUILD_TYPE release)"
-          ) | Set-Content -Path "$triplets\x64-windows.cmake" -Encoding utf8
-          for ($attempt = 1; $attempt -le 3; $attempt++) {
-            & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install --triplet x64-windows --host-triplet x64-windows "--overlay-triplets=$triplets" "--x-install-root=$env:RUNNER_TEMP\vcpkg_installed"
-            if ($LASTEXITCODE -eq 0) { break }
-            if ($attempt -eq 3) { throw "vcpkg install failed 3 times" }
-            Write-Warning "vcpkg install attempt $attempt failed; retrying in 15 s"
-            Start-Sleep -Seconds 15
+          ) | Set-Content -Path $tripletFile -Encoding utf8
+
+          $tripletHash = (Get-FileHash -LiteralPath $tripletFile -Algorithm SHA256).Hash.ToLowerInvariant()
+          $clCmd = Get-Command cl.exe -ErrorAction Stop
+          $clHash = (Get-FileHash -LiteralPath $clCmd.Source -Algorithm SHA256).Hash.ToLowerInvariant()
+
+          $vcpkgRev = "unknown"
+          if ($env:VCPKG_INSTALLATION_ROOT) {
+            if (Test-Path -LiteralPath (Join-Path $env:VCPKG_INSTALLATION_ROOT ".git")) {
+              $gitRev = git -C $env:VCPKG_INSTALLATION_ROOT rev-parse HEAD 2>$null
+              if ($LASTEXITCODE -eq 0 -and $gitRev) {
+                $vcpkgRev = $gitRev.Trim()
+              }
+            }
+            if ($vcpkgRev -eq "unknown") {
+              $vcpkgExe = Join-Path $env:VCPKG_INSTALLATION_ROOT "vcpkg.exe"
+              if (Test-Path -LiteralPath $vcpkgExe) {
+                $verLine = (& $vcpkgExe version 2>$null | Select-Object -First 1)
+                if ($verLine) { $vcpkgRev = $verLine.Trim() }
+              }
+            }
           }
 
-      - name: Save OpenCV
+          $imageOs = if ($env:ImageOS) { $env:ImageOS } else { "windows" }
+          $imageVer = if ($env:ImageVersion) { $env:ImageVersion } else { "local" }
+          $vscmdVer = if ($env:VSCMD_VER) { $env:VSCMD_VER } else { "unknown" }
+          $vcToolsVer = if ($env:VCToolsVersion) { $env:VCToolsVersion } else { "unknown" }
+          $winSdkVer = if ($env:WindowsSDKVersion) { $env:WindowsSDKVersion.TrimEnd('\') } else { "unknown" }
+
+          $fingerprint = @(
+            "image_os=$imageOs"
+            "image_ver=$imageVer"
+            "vscmd_ver=$vscmdVer"
+            "vctools_ver=$vcToolsVer"
+            "winsdk_ver=$winSdkVer"
+            "cl_sha256=$clHash"
+            "vcpkg_rev=$vcpkgRev"
+            "triplet_sha256=$tripletHash"
+          ) -join "`n"
+          $sha256 = [System.Security.Cryptography.SHA256]::Create()
+          try {
+            $shaBytes = $sha256.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($fingerprint))
+          } finally {
+            $sha256.Dispose()
+          }
+          $envHash = ([System.BitConverter]::ToString($shaBytes) -replace '-', '').ToLowerInvariant().Substring(0, 16)
+
+          Write-Host "vcpkg ABI fingerprint inputs:"
+          Write-Host $fingerprint
+          Write-Host "Computed vcpkg env_hash: $envHash"
+
+          "VCPKG_DEFAULT_BINARY_CACHE=$vcpkgCache" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "VCPKG_BINARY_SOURCES=clear;files,$vcpkgCache,readwrite" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "VCPKG_OVERLAY_TRIPLETS_DIR=$tripletDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "LOCALAPPDATA_PATH=$env:LOCALAPPDATA" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "env_hash=$envHash" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "image_ver=$imageVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Restore OpenCV
+        id: opencv
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}\vcpkg_installed
+          key: ${{ runner.os }}-installer-opencv-v2-${{ steps.vcpkg-env.outputs.env_hash }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json') }}
+
+      - name: Restore Shared vcpkg Binary Archives
         if: steps.opencv.outputs.cache-hit != 'true'
+        id: vcpkg-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}\vcpkg-archives
+          key: ${{ runner.os }}-vcpkg-rel-v2-${{ steps.vcpkg-env.outputs.env_hash }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json') }}
+          restore-keys: |
+            ${{ runner.os }}-vcpkg-rel-v2-${{ steps.vcpkg-env.outputs.env_hash }}-
+
+      - name: Build OpenCV (Release Only)
+        if: steps.opencv.outputs.cache-hit != 'true'
+        id: build-opencv
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+          $preCount = (Get-ChildItem -LiteralPath $env:VCPKG_DEFAULT_BINARY_CACHE -Recurse -File -Filter "*.zip" -ErrorAction SilentlyContinue | Measure-Object).Count
+          Write-Host "vcpkg binary cache dir: $env:VCPKG_DEFAULT_BINARY_CACHE (pre-existing .zip archives: $preCount)"
+          Write-Host "VCPKG_BINARY_SOURCES=$env:VCPKG_BINARY_SOURCES"
+
+          $installed = $false
+          try {
+            for ($attempt = 1; $attempt -le 3; $attempt++) {
+              Write-Host "vcpkg install attempt $attempt of 3..."
+              & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install --triplet x64-windows --host-triplet x64-windows "--overlay-triplets=$env:VCPKG_OVERLAY_TRIPLETS_DIR" "--x-install-root=$env:RUNNER_TEMP\vcpkg_installed"
+              if ($LASTEXITCODE -eq 0) {
+                $installed = $true
+                break
+              }
+              if ($attempt -lt 3) {
+                Write-Warning "vcpkg install attempt $attempt failed (exit $LASTEXITCODE); retrying in 15s..."
+                Start-Sleep -Seconds 15
+              }
+            }
+          } finally {
+            $postCount = (Get-ChildItem -LiteralPath $env:VCPKG_DEFAULT_BINARY_CACHE -Recurse -File -Filter "*.zip" -ErrorAction SilentlyContinue | Measure-Object).Count
+            $newBuilt = if ($postCount -gt $preCount) { "true" } else { "false" }
+            Write-Host "vcpkg binary cache post-install .zip archives: $postCount (new_archives_built=$newBuilt)"
+            "pre_archives=$preCount" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            "post_archives=$postCount" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            "new_archives_built=$newBuilt" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          }
+          if (-not $installed) { throw "vcpkg install failed after 3 attempts" }
+
+      - name: Save Shared vcpkg Binary Archives (Complete)
+        if: success() && steps.opencv.outputs.cache-hit != 'true' && steps.vcpkg-cache.outputs.cache-hit != 'true' && steps.build-opencv.outputs.post_archives != '0'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}\vcpkg-archives
+          key: ${{ runner.os }}-vcpkg-rel-v2-${{ steps.vcpkg-env.outputs.env_hash }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json') }}
+
+      - name: Save Partial vcpkg Binary Archives on Failure
+        if: failure() && steps.opencv.outputs.cache-hit != 'true' && steps.vcpkg-cache.outputs.cache-hit != 'true' && steps.build-opencv.outputs.new_archives_built == 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}\vcpkg-archives
+          key: ${{ runner.os }}-vcpkg-rel-v2-${{ steps.vcpkg-env.outputs.env_hash }}-partial-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Save OpenCV
+        if: success() && steps.opencv.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
         with:
           path: ${{ runner.temp }}\vcpkg_installed
-          key: installer-opencv-vs2022-v1-${{ hashFiles('vcpkg.json') }}
+          key: ${{ runner.os }}-installer-opencv-v2-${{ steps.vcpkg-env.outputs.env_hash }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json') }}
+
+      - name: Ensure Inno Setup 6/7
+        shell: pwsh
+        run: |
+          $iscc = foreach ($release in 7, 6) {
+            foreach ($base in $env:ProgramFiles, ${env:ProgramFiles(x86)}, "$env:LOCALAPPDATA\Programs") {
+              "$base\Inno Setup $release\ISCC.exe"
+            }
+          }
+          $found = $iscc | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if ($found) {
+            Write-Host "Found Inno Setup: $found"
+          } else {
+            Write-Host "Inno Setup not found; installing via Chocolatey..."
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "choco install innosetup failed with exit code $LASTEXITCODE" }
+          }
 
       - name: Build the Installer
         shell: powershell   # Windows PowerShell 5.1, what the script is used with on our PCs
@@ -160,6 +298,8 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -194,3 +334,9 @@ jobs:
           NOTES
           gh release create "$TAG" --draft --verify-tag --title "HandEye $VERSION" --notes-file notes.md "HandEye-Setup-$VERSION.exe" SHA256SUMS.txt
           echo "::notice::Draft release $TAG is ready. Try its installer with a camera, then publish it on the Releases page."
+
+      - name: Attest Build Provenance
+        if: github.event.repository.private == false
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: HandEye-Setup-*.exe

@@ -267,7 +267,8 @@ void MainWindow::tick_centring() {
     const ULONGLONG now = GetTickCount64();
     if (now < centring_until_) {
         const ULONGLONG left = centring_until_ - now;
-        if (left <= kCentreSampleMs && live_.gaze) {
+        if (left <= kCentreSampleMs && live_.gaze && live_.gaze_seconds != centre_last_) { // each frame once
+            centre_last_ = live_.gaze_seconds;
             centre_samples_.push_back(*live_.gaze);
         }
         const std::wstring note = L"Hold still and keep looking there… " + std::to_wstring(left / 1000 + 1);
@@ -292,6 +293,7 @@ void MainWindow::tick() {
     const LiveView now = host_.live();
     if (centring_until_ != 0) {
         live_.gaze = now.gaze;
+        live_.gaze_seconds = now.gaze_seconds;
         tick_centring();
     }
     const bool disarm = reset_armed_until_ != 0 && GetTickCount64() >= reset_armed_until_;

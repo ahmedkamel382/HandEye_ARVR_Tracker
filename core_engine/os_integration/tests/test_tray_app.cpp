@@ -397,6 +397,10 @@ void live_view_works_while_paused() {
     require(access.live_while_busy() == view, "the UI thread needs the frame thread's lock");
     access.eyes(EyeState::Neutral, 20);
     require(access.live().gaze.has_value() && access.live().source == CursorSource::Gaze, "gaze not shown");
+    const double seen_at = access.live().gaze_seconds;
+    require(access.live().gaze_seconds == seen_at, "the same frame looks like a new one");
+    access.eyes(EyeState::Neutral, 1);
+    require(access.live().gaze_seconds > seen_at, "a new frame looks like the old one");
     access.eyes(EyeState::LeftWink, 1);
     require(!access.live().gaze, "a closed eye would be used for centring");
 }

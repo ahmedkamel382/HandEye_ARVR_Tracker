@@ -307,6 +307,21 @@ def test_moving_a_slider_back_restores_the_exact_text(make_app):
     assert app.engine.settings_text() == before
 
 
+def test_wink_clicks_can_be_switched_off_and_on(make_app):
+    app = make_app()
+    before = app.engine.settings_text()
+    assert app.wink_var.get() is True
+    app.wink_var.set(False)
+    app._push_tuning()
+    assert IniDoc(app.engine.settings_text()).get("gestures", "wink_clicks") == "false"
+    app._load_tuning_from_settings()
+    assert app.wink_var.get() is False
+    app.wink_var.set(True)
+    app._push_tuning()
+    assert IniDoc(app.engine.settings_text()).get("gestures", "wink_clicks") == "true"
+    assert len(app.engine.settings_text().splitlines()) - len(before.splitlines()) in (0, 1)
+
+
 def test_start_and_tuning_never_write_the_settings_file(make_app):
     app = make_app(gaze_region="0.35 0.32 0.65 0.10")
     path = tester_engine.user_settings_path()

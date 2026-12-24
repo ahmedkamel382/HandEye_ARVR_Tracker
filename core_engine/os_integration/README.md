@@ -35,7 +35,7 @@ filters when the Smoothing setting changes (`TrayOptions::on_settings_changed`).
 | `app/` | The app around the library: tray icon, main window with all settings, calibration wizard. Runs inside `core_engine.exe`, and on its own as `handeye_tray.exe`. |
 | `capi/` | `os_integration_capi.dll`: a plain-C interface to `OsController` (used by the tester). |
 | `tester/` | **HandEye Tester**: `HandEyeTester.exe` + a test-bench UI for every part of the system. |
-| `tests/` | 140 library, tray and window tests, 10 C-interface tests and a latency benchmark (no GoogleTest needed). |
+| `tests/` | 141 library, tray and window tests, 10 C-interface tests and a latency benchmark (no GoogleTest needed). |
 
 ### Library files
 

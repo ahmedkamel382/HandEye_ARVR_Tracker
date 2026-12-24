@@ -120,6 +120,10 @@ FrameReport OsController::update(const FramePayload& frame) noexcept {
     }
     std::optional<PixelPoint> gaze_live;
     if (gaze_point && !calibrating) { // gaze_intent.py: -1 means "hold the cursor"
+        if (t - last_gaze_ > settings_.gestures.max_gap_seconds) {
+            gaze_steady_.reset(); // the face was away; after a missed frame or two the cursor stays where it rests
+        }
+        last_gaze_ = t;
         gaze_live = gaze_steady_.update(mapper_.map(settings_.mapping.gaze_region, *gaze_point),
                                         mapper_.geometry().target);
     }

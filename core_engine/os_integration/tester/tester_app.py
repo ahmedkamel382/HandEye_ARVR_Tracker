@@ -453,6 +453,9 @@ class TesterApp:
         s["fist"] = Slider(g, "Fist must last", 0.1, 1.0, "{:.2f} s", ch)
         s["wink"] = Slider(g, "Wink must last", 0.05, 0.8, "{:.2f} s", ch,
                            "Longer = fewer accidental clicks from normal blinks.")
+        self.wink_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(g, text="Click by winking (left eye: left, right eye: right)", variable=self.wink_var,
+                        command=ch).pack(anchor="w")
         s["closure"] = Slider(g, "Eyes closed to pause", 0.3, 3.0, "{:.2f} s", ch)
         self.fist_var = tk.StringVar(value="right_click")
         row = ttk.Frame(g, style="Panel.TFrame")
@@ -709,7 +712,8 @@ class TesterApp:
     # ---------------------------------------------------------------- tuning
     def _control_values(self) -> dict:
         values = {name: slider.get() for name, slider in self.sliders.items()}
-        values.update(source=self.source_var.get(), fist_action=self.fist_var.get())
+        values.update(source=self.source_var.get(), fist_action=self.fist_var.get(),
+                      wink_clicks=self.wink_var.get())
         return values
 
     def _cancel_tuning_push(self):
@@ -732,6 +736,8 @@ class TesterApp:
                 self.sliders[name].set(doc.get_float(section_name, key, default))
             self.source_var.set(doc.get("mapping", "cursor_source") or "hand_preferred")
             self.fist_var.set(doc.get("gestures", "fist_action") or "right_click")
+            wink = (doc.get("gestures", "wink_clicks") or "true").strip()
+            self.wink_var.set(wink in ("true", "1", "yes", "on"))   # what settings.cpp accepts
             self._loaded_values = self._control_values()
         finally:
             self._loading_tuning = False
@@ -753,6 +759,8 @@ class TesterApp:
             doc.set("mapping", "cursor_source", now["source"])
         if "fist_action" in edited:
             doc.set("gestures", "fist_action", now["fist_action"])
+        if "wink_clicks" in edited:
+            doc.set("gestures", "wink_clicks", "true" if now["wink_clicks"] else "false")
         return doc.text()
 
     def _tuning_ini(self) -> str:

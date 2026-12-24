@@ -3,8 +3,8 @@
 1 ICON "handeye.ico"
 
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION 1,0,0,0
-PRODUCTVERSION 1,0,0,0
+FILEVERSION HANDEYE_VERSION_NUMBERS
+PRODUCTVERSION HANDEYE_VERSION_NUMBERS
 FILEOS VOS_NT_WINDOWS32
 FILETYPE VFT_APP
 BEGIN
@@ -13,9 +13,9 @@ BEGIN
         BLOCK "040904B0"
         BEGIN
             VALUE "FileDescription", "HandEye Tracker"
-            VALUE "FileVersion", "1.0.0"
+            VALUE "FileVersion", HANDEYE_VERSION_TEXT
             VALUE "ProductName", "HandEye Tracker"
-            VALUE "ProductVersion", "1.0.0"
+            VALUE "ProductVersion", HANDEYE_VERSION_TEXT
         END
     END
     BLOCK "VarFileInfo"

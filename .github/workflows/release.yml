@@ -1,0 +1,196 @@
+# Builds the Windows installer.
+#   Tag v1.2.3 pushed    -> build, test, and prepare a DRAFT release with the installer. A person publishes it.
+#   Pull request that touches the packaging, or "Run workflow" -> the same build and tests, installer as an artifact only.
+# How to make a release: core_engine/os_integration/packaging/README.md
+name: Windows Installer
+
+on:
+  push:
+    tags: [ "v*" ]
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+      - "core_engine/os_integration/packaging/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  installer:
+    name: Build & Test Installer
+    # Visual Studio 2022, like the PC the first installer was built and tested on. It also has vcpkg and Inno Setup 6.
+    runs-on: windows-2022
+    timeout-minutes: 120
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+
+    steps:
+      - name: Work Out the Version
+        id: version
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq "tag") {
+            if ($env:GITHUB_REF_NAME -notmatch '^v(\d+\.\d+\.\d+)$') { throw "Tag '$env:GITHUB_REF_NAME' must look like v1.2.3" }
+            $version = $Matches[1]
+          } else {
+            $version = "0.0.$env:GITHUB_RUN_NUMBER"   # a test build, never released
+          }
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Version $version"
+
+      - name: Checkout Code
+        uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - name: Set up Python 3.11.9
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11.9"   # goes into the installer
+          cache: "pip"
+          cache-dependency-path: core_engine/os_integration/packaging/requirements-build.txt
+
+      - name: Create the Python Environment
+        shell: pwsh
+        run: |
+          python -m venv .venv
+          if ($LASTEXITCODE -ne 0) { throw "venv failed with exit code $LASTEXITCODE" }
+          .\.venv\Scripts\python.exe -m pip install --disable-pip-version-check -r core_engine/os_integration/packaging/requirements-build.txt
+          if ($LASTEXITCODE -ne 0) { throw "pip install failed with exit code $LASTEXITCODE" }
+          # tl2cgen insists that this folder exists beside the Python it runs on.
+          $base = .\.venv\Scripts\python.exe -c "import sys; print(sys.base_prefix)"
+          New-Item -ItemType Directory -Force -Path "$base\Library\bin", ".venv\Library\bin" | Out-Null
+
+      - name: Restore OpenCV
+        id: opencv
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}\vcpkg_installed
+          key: installer-opencv-vs2022-v1-${{ hashFiles('vcpkg.json') }}
+
+      - name: Build OpenCV (Release Only)
+        if: steps.opencv.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $triplets = New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\triplets"
+          @(
+            "set(VCPKG_TARGET_ARCHITECTURE x64)"
+            "set(VCPKG_CRT_LINKAGE dynamic)"
+            "set(VCPKG_LIBRARY_LINKAGE dynamic)"
+            "set(VCPKG_BUILD_TYPE release)"
+          ) | Set-Content -Path "$triplets\x64-windows.cmake" -Encoding utf8
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install --triplet x64-windows --host-triplet x64-windows "--overlay-triplets=$triplets" "--x-install-root=$env:RUNNER_TEMP\vcpkg_installed"
+            if ($LASTEXITCODE -eq 0) { break }
+            if ($attempt -eq 3) { throw "vcpkg install failed 3 times" }
+            Write-Warning "vcpkg install attempt $attempt failed; retrying in 15 s"
+            Start-Sleep -Seconds 15
+          }
+
+      - name: Save OpenCV
+        if: steps.opencv.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}\vcpkg_installed
+          key: installer-opencv-vs2022-v1-${{ hashFiles('vcpkg.json') }}
+
+      - name: Build the Installer
+        shell: powershell   # Windows PowerShell 5.1, what the script is used with on our PCs
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          .\core_engine\os_integration\packaging\build_package.ps1 -Version $env:VERSION -VcpkgInstalled "$env:RUNNER_TEMP\vcpkg_installed"
+          $setup = "out\package\HandEye-Setup-$env:VERSION.exe"
+          if (-not (Test-Path $setup)) { throw "No installer was made: $setup" }
+
+      # The tests run on the very build that is in the installer. core_e2e starts the engine from the build folder, which
+      # an installer build (paths relative to the install folder) cannot do; ci.yml runs it.
+      - name: Test the Packaged Build
+        shell: pwsh
+        run: |
+          $python = .\.venv\Scripts\python.exe -c "import sys; print(sys.base_prefix)"
+          $env:PATH = "$PWD\out\pkg;$env:RUNNER_TEMP\vcpkg_installed\x64-windows\bin;$python;$env:PATH"
+          ctest --test-dir out/pkg -E core_e2e -j 3 --output-on-failure --timeout 180 --no-tests=error
+          if ($LASTEXITCODE -ne 0) { throw "ctest failed with exit code $LASTEXITCODE" }
+
+      - name: Test the Tester
+        shell: pwsh
+        run: |
+          $env:OSI_CAPI_DLL = "$PWD\out\package\HandEye\os_integration_capi.dll"
+          .\.venv\Scripts\python.exe -m pytest core_engine/os_integration/tester/tests -q
+          if ($LASTEXITCODE -ne 0) { throw "Tester tests failed with exit code $LASTEXITCODE" }
+
+      - name: Install and Uninstall
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: .\core_engine\os_integration\packaging\check_installer.ps1 -Setup "out\package\HandEye-Setup-$env:VERSION.exe" -Package "out\package\HandEye" -Folder "$env:RUNNER_TEMP\HandEye"
+
+      - name: Write the Checksum
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $name = "HandEye-Setup-$env:VERSION.exe"
+          $hash = (Get-FileHash "out\package\$name" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $name" | Set-Content "out\package\SHA256SUMS.txt" -Encoding ascii
+          "**$name**  SHA-256 ``$hash``" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: Keep the Installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: handeye-installer
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+          path: |
+            out/package/HandEye-Setup-*.exe
+            out/package/SHA256SUMS.txt
+
+  draft-release:
+    name: Prepare Draft Release
+    needs: installer
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.installer.outputs.version }}
+
+    steps:
+      - name: Get the Installer
+        uses: actions/download-artifact@v4
+        with:
+          name: handeye-installer
+
+      - name: Create the Draft
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha256sum --check SHA256SUMS.txt
+          # Never touch a release that is already there, for example one a person made with a tested installer.
+          existing=$(gh api "repos/$GH_REPO/releases" --paginate --jq '.[] | select(.tag_name == env.TAG) | .html_url')
+          if [ -n "$existing" ]; then
+            echo "::notice::$TAG already has a release; left unchanged: $existing"
+            exit 0
+          fi
+          cat > notes.md <<NOTES
+          HandEye $VERSION: control the mouse with your hand and eyes, using a normal webcam.
+
+          **Install:** download \`HandEye-Setup-$VERSION.exe\` and run it. Python and Visual Studio are not needed. The installer is not code-signed, so Windows may show a warning: choose *More info*, then *Run anyway*.
+          **First use:** open *Eyes* and press *Centre my eyes*. Ctrl + Alt + P pauses, F9 quits.
+
+          Built by GitHub Actions from $GITHUB_SHA.
+          SHA-256: \`$(cut -d' ' -f1 SHA256SUMS.txt)\`
+          NOTES
+          gh release create "$TAG" --draft --verify-tag --title "HandEye $VERSION" --notes-file notes.md "HandEye-Setup-$VERSION.exe" SHA256SUMS.txt
+          echo "::notice::Draft release $TAG is ready. Try its installer with a camera, then publish it on the Releases page."

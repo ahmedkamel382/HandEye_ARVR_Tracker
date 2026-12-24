@@ -13,10 +13,10 @@ param(
     [string]$Venv,             # project Python environment; default <repo>\.venv
     [string]$VcpkgInstalled,   # reuse an existing vcpkg_installed folder instead of building OpenCV again
     [switch]$SkipBuild,        # assemble again from the last build
-    [switch]$SkipInstaller
+    [switch]$SkipInstaller,
+    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '1.0.0'   # release.yml passes the version of the tag
 )
 $ErrorActionPreference = 'Stop'
-$Version = '1.0.0'
 $Repo    = (Resolve-Path "$PSScriptRoot\..\..\..").Path
 $Build   = "$Repo\out\pkg"
 $Stage   = "$Repo\out\package\HandEye"
@@ -57,7 +57,7 @@ if (-not $SkipBuild) {
     $configure = @('-S', $Repo, '-B', $Build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', '-DBUILD_TESTING=ON',
                    "-DPython3_EXECUTABLE=$($venvPython -replace '\\','/')",
                    "-DCMAKE_TOOLCHAIN_FILE=$($vs -replace '\\','/')/VC/vcpkg/scripts/buildsystems/vcpkg.cmake",
-                   '-DVCPKG_TARGET_TRIPLET=x64-windows')
+                   '-DVCPKG_TARGET_TRIPLET=x64-windows', "-DHANDEYE_VERSION=$Version")
     if ($VcpkgInstalled) {
         $configure += @('-DVCPKG_MANIFEST_INSTALL=OFF', "-DVCPKG_INSTALLED_DIR=$($VcpkgInstalled -replace '\\','/')")
     }

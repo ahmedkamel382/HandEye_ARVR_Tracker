@@ -10,6 +10,28 @@ powershell -ExecutionPolicy Bypass -File core_engine\os_integration\packaging\bu
 * Needs the normal project setup (`setup.bat`, Visual Studio 2022 or newer with C++) and [Inno Setup 6 or 7](https://jrsoftware.org/isinfo.php).
 * `-VcpkgInstalled <folder>` reuses an existing `vcpkg_installed`; `-SkipBuild` only assembles again.
 * Output: `out\package\HandEye` (the program folder) and `out\package\HandEye-Setup-<version>.exe`.
+* `-Version 1.2.3` sets the version of the installer and the launchers.
+
+## Making a release
+
+`.github/workflows/release.yml` builds the installer on GitHub from a tag:
+
+1. Merge everything into the branch and wait for the green CI check.
+2. Tag that commit and push the tag:
+
+   ```powershell
+   git tag v1.0.1 origin/first-full-working-demo
+   git push origin v1.0.1
+   ```
+
+3. GitHub builds the installer, runs the tests on that build (`core_e2e` runs in `ci.yml`), installs and uninstalls it,
+   and prepares a **draft** release with the installer and its SHA-256.
+4. Download the installer from the draft, try it with a camera, and press *Publish release*. GitHub has no camera, so
+   this step stays with a person.
+
+A pull request that changes `packaging/` or the workflow gets the same build and tests; its installer is under
+*Artifacts* on the workflow's page. The workflow never changes a release that already exists. `requirements-build.txt`
+lists the exact Python packages; update it when `requirements.txt` changes a package that is shipped.
 
 ## What the user gets
 

@@ -3,10 +3,11 @@
 __pycache__/
 *.pyc
 
-# IDE Configurations (PyCharm / JetBrains / Visual Studio)
+# IDE Configurations (PyCharm / JetBrains / Visual Studio / VS Code)
 .idea/
 *.iml
 .vs/
+.vscode/
 
 # Datasets and AI Models (Too large for Git)
 datasets/

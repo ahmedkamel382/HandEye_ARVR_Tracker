@@ -1,0 +1,556 @@
+{
+  "schema_version": "1.0",
+  "artifact_purpose": "Reproducible offline ablation provenance for the joint E3/E4/E5 Two-Layer Gaze Stabilization results cited in Grad_Project_Report §4.6 (Table 4.6-8, Fig. 4.6-4) and Defense Presentation Slides 21, 42, and 43.",
+  "generated_utc": "2026-12-25T13:47:56Z",
+  "scope_disclaimer": "Offline deterministic replay over 4 real recorded webcam gaze sessions (150-frame stationary hold windows per session) using the default 1920x1080 ScreenMapper active region (H: 0.25-0.75 = 2.00x gain, V: 0.58-0.82 = 4.17x gain) with integer pixel rounding (round(nx*1919), round(ny*1079)). Hand DSP channel (kInitialHandConfig: 1.2, 4.0, 1.0, speed_deadzone=0.0) is 100% untouched. Live multi-user Fitts Law and end-to-end camera-to-display latency remain outside this offline replay.",
+  "cross_subsystem_attribution": {
+    "engineer_4_bassel": "Core 1-Euro filter implementation, E4REC v2 recorder, Protocol 7.1, and Dec 23 ScreenMapper 2.00x H / 4.17x V amplification + 486-setting offline search diagnosis (Phase03_Offline_Optimization).",
+    "engineer_3_ahmed": "Dual-View ExtraTrees-300 cliff fix (<=1.45 deg / 1.40 deg), removal of upstream gaze EMA, and speed_deadzone / kTunedGazeConfig{0.4, 8.0, 1.5, 0.15} / unit test #60 (speed_deadzone_validation_and_behavior, bringing DSP suite to 61/61) in dsp_filter.",
+    "engineer_5_haitham": "Per-axis edge-aware SteadyZone slack clamp (slack = min(30 px, distance_to_screen_edge), tapering to 0 at monitor edges, resetting on face loss via gaze_steady_.reset()), 0.35 s look-back buffer, Quick/Balanced/Steady presets & legacy INI migration (default 0.0), and Section 4.7 live fixation travel replay (249 -> 117 -> 102 px/s)."
+  },
+  "source_evidence": {
+    "primary_archive_path": "<LOCAL_PHYSICAL_ARCHIVE>/Phase03_Offline_Optimization/inputs/original.zip",
+    "primary_archive_bytes": 2792823,
+    "primary_archive_sha256": "7714106230d819cf8a6e02e842ac653a1a5852f9c37aaedc10c0097a46fd9c4e",
+    "phase03_study_dir": "<LOCAL_EVIDENCE_ROOT>/Phase03_Offline_Optimization",
+    "phase03_replay_scripts": [
+      "<LOCAL_EVIDENCE_ROOT>/Phase03_Offline_Optimization/scripts/real.py",
+      "<LOCAL_EVIDENCE_ROOT>/Phase03_Offline_Optimization/scripts/search.py",
+      "<LOCAL_EVIDENCE_ROOT>/Phase03_Offline_Optimization/scripts/common.py",
+      "original.zip::scripts/replay_gaze_dsp_audit.py"
+    ],
+    "stationary_hold_windows_member": "data/gaze_real/stationary_hold_windows.json",
+    "stationary_hold_windows_sha256": "664ce3de98566454861408a4def0f9a7109d8bb94cc74a08d014056527c534b8",
+    "synthetic_saccade_member": "data/gaze_synthetic/syn_saccade_step025_30fps.csv",
+    "synthetic_saccade_sha256": "bde360e82bcdeaeb0a70e06b197b23159806dfefd43d8cbf07909ae01b9e120f",
+    "input_sessions": [
+      {
+        "dataset_id": "Z13",
+        "session_id": "exp5_att1_3gxj31ym",
+        "archive_member": "data/gaze_real/exp5_att1_3gxj31ym_gaze.csv",
+        "bytes": 456761,
+        "sha256": "c2abe107608bcafab6d486fbe9d58cc9e4f4c5b6704e7af66b6672e482bb0a29",
+        "total_valid_samples": 1270,
+        "hold_start_idx": 800,
+        "hold_end_idx": 950,
+        "hold_start_t_s": 42.80498,
+        "hold_end_t_s": 50.255581,
+        "hold_duration_s": 7.451,
+        "hold_frame_count": 150,
+        "window_x_range_norm": 0.04191
+      },
+      {
+        "dataset_id": "Z14",
+        "session_id": "exp5b_att2_wilurhfi",
+        "archive_member": "data/gaze_real/exp5b_att2_wilurhfi_gaze.csv",
+        "bytes": 457383,
+        "sha256": "bdc527a8cdeb3910e6255f6c5715486d4bd871b3840f61a69ba633795b2cd842",
+        "total_valid_samples": 1270,
+        "hold_start_idx": 1000,
+        "hold_end_idx": 1150,
+        "hold_start_t_s": 52.719147,
+        "hold_end_t_s": 60.195183,
+        "hold_duration_s": 7.476,
+        "hold_frame_count": 150,
+        "window_x_range_norm": 0.037873
+      },
+      {
+        "dataset_id": "Z15",
+        "session_id": "run2_640x480_after",
+        "archive_member": "data/gaze_real/run2_640x480_auto_after_gaze_diag.csv",
+        "bytes": 687356,
+        "sha256": "87af396f57344f9b32df3d9756dd676e93a47afffdda7268c68b685ab76a1b80",
+        "total_valid_samples": 1920,
+        "hold_start_idx": 830,
+        "hold_end_idx": 980,
+        "hold_start_t_s": 30.52104,
+        "hold_end_t_s": 35.478241,
+        "hold_duration_s": 4.957,
+        "hold_frame_count": 150,
+        "window_x_range_norm": 0.022181
+      },
+      {
+        "dataset_id": "Z16",
+        "session_id": "run2b_640x480_clean",
+        "archive_member": "data/gaze_real/run2b_640x480_auto_clean_gaze_diag.csv",
+        "bytes": 683576,
+        "sha256": "a6ccfc87ee28718434f5586f67d24af27cd77756e9e3d38f3b52214a3435b732",
+        "total_valid_samples": 1908,
+        "hold_start_idx": 1010,
+        "hold_end_idx": 1160,
+        "hold_start_t_s": 37.078832,
+        "hold_end_t_s": 42.03505,
+        "hold_duration_s": 4.956,
+        "hold_frame_count": 150,
+        "window_x_range_norm": 0.024718
+      }
+    ]
+  },
+  "replay_model": {
+    "display_resolution_px": [
+      1920,
+      1080
+    ],
+    "integer_pixel_mapping": "round(clamp((x - 0.25)/0.50, 0, 1) * 1919), round(clamp((y - 0.58)/0.24, 0, 1) * 1079)",
+    "screen_mapper_active_region": {
+      "x_min": 0.25,
+      "x_max": 0.75,
+      "y_min": 0.58,
+      "y_max": 0.82
+    },
+    "screen_mapper_amplification": {
+      "horizontal_gain": 2.0,
+      "vertical_gain": 4.1667
+    },
+    "valid_frame_filter": "detected == 1 and state != -1 and isfinite(norm_x) and isfinite(norm_y)",
+    "one_euro_recurrence": "d_i = (x_i - y_{i-1})/dt_i; v_i = EMA(d_i, d_cutoff); v_eff = max(0, |v_i| - speed_deadzone); f_c = min_cutoff + beta * v_eff",
+    "steady_zone_rule": "per-axis edge-aware slack clamp: slack_x = min(r, px, 1919 - px), slack_y = min(r, py, 1079 - py); anchor moves only when |p - anchor| > slack",
+    "step_rms_definition": "sqrt(mean((px_i - px_{i-1})^2 + (py_i - py_{i-1})^2)) over hold window [start_idx, end_idx)"
+  },
+  "verified_headline_metrics": {
+    "raw_unfiltered_mean_px": 20.63,
+    "baseline_1euro_mean_px": 6.6,
+    "baseline_1euro_median_px": 6.12,
+    "plus_steadyzone_30px_mean_px": 2.23,
+    "balanced_two_layer_mean_px": 1.17,
+    "balanced_reduction_vs_baseline_pct": 82.23,
+    "steady_preset_mean_px": 0.47,
+    "steady_preset_zero_motion_frames_pct": 92.45,
+    "large_saccade_0_25_t90_range_ms": [
+      33.33,
+      66.67
+    ],
+    "hand_channel_untouched": true,
+    "hand_config_preserved": {
+      "min_cutoff_hz": 1.2,
+      "beta": 4.0,
+      "d_cutoff_hz": 1.0,
+      "speed_deadzone_norm_s": 0.0
+    }
+  },
+  "ablation_results": [
+    {
+      "id": "raw_unfiltered",
+      "label": "Raw Unfiltered Gaze",
+      "preset_name": null,
+      "parameters": {
+        "one_euro": null,
+        "steady_zone_radius_px": 0,
+        "steady_zone_mode": "disabled"
+      },
+      "four_session_summary": {
+        "mean_step_rms_px": 20.6269,
+        "mean_step_rms_px_2dp": 20.63,
+        "median_step_rms_px": 20.1221,
+        "median_step_rms_px_2dp": 20.12,
+        "mean_zero_motion_frames_pct": 0.84,
+        "median_zero_motion_frames_pct": 1.01,
+        "mean_bounding_diag_span_px": 152.6,
+        "reduction_vs_baseline_mean_pct": -212.53
+      },
+      "synthetic_30hz_step_response_ms": {
+        "large_saccade_0_25_norm_1euro_t90_ms": 0.0,
+        "large_saccade_0_25_mapped_output_t90_ms": 0.0,
+        "medium_saccade_0_15_norm_1euro_t90_ms": 0.0,
+        "medium_saccade_0_15_mapped_output_t90_ms": 0.0
+      },
+      "per_session": {
+        "exp5_att1_3gxj31ym": {
+          "dataset_id": "Z13",
+          "step_rms_px": 27.8048,
+          "zero_motion_frames_pct": 0.67,
+          "bounding_diag_span_px": 180.25,
+          "steps_evaluated": 149
+        },
+        "exp5b_att2_wilurhfi": {
+          "dataset_id": "Z14",
+          "step_rms_px": 25.7617,
+          "zero_motion_frames_pct": 0.0,
+          "bounding_diag_span_px": 167.57,
+          "steps_evaluated": 149
+        },
+        "run2_640x480_after": {
+          "dataset_id": "Z15",
+          "step_rms_px": 14.4826,
+          "zero_motion_frames_pct": 1.34,
+          "bounding_diag_span_px": 129.63,
+          "steps_evaluated": 149
+        },
+        "run2b_640x480_clean": {
+          "dataset_id": "Z16",
+          "step_rms_px": 14.4587,
+          "zero_motion_frames_pct": 1.34,
+          "bounding_diag_span_px": 132.94,
+          "steps_evaluated": 149
+        }
+      }
+    },
+    {
+      "id": "baseline_1euro",
+      "label": "Baseline 1-Euro (Evaluated Production Baseline)",
+      "preset_name": null,
+      "parameters": {
+        "one_euro": {
+          "min_cutoff_hz": 0.8,
+          "beta": 6.0,
+          "d_cutoff_hz": 1.5,
+          "speed_deadzone_norm_s": 0.0
+        },
+        "steady_zone_radius_px": 0,
+        "steady_zone_mode": "disabled"
+      },
+      "four_session_summary": {
+        "mean_step_rms_px": 6.5999,
+        "mean_step_rms_px_2dp": 6.6,
+        "median_step_rms_px": 6.1209,
+        "median_step_rms_px_2dp": 6.12,
+        "mean_zero_motion_frames_pct": 3.52,
+        "median_zero_motion_frames_pct": 3.69,
+        "mean_bounding_diag_span_px": 111.11,
+        "reduction_vs_baseline_mean_pct": 0.0
+      },
+      "synthetic_30hz_step_response_ms": {
+        "large_saccade_0_25_norm_1euro_t90_ms": 33.33,
+        "large_saccade_0_25_mapped_output_t90_ms": 33.33,
+        "medium_saccade_0_15_norm_1euro_t90_ms": 66.67,
+        "medium_saccade_0_15_mapped_output_t90_ms": 66.67
+      },
+      "per_session": {
+        "exp5_att1_3gxj31ym": {
+          "dataset_id": "Z13",
+          "step_rms_px": 9.4666,
+          "zero_motion_frames_pct": 1.34,
+          "bounding_diag_span_px": 119.44,
+          "steps_evaluated": 149
+        },
+        "exp5b_att2_wilurhfi": {
+          "dataset_id": "Z14",
+          "step_rms_px": 7.2297,
+          "zero_motion_frames_pct": 0.0,
+          "bounding_diag_span_px": 123.55,
+          "steps_evaluated": 149
+        },
+        "run2_640x480_after": {
+          "dataset_id": "Z15",
+          "step_rms_px": 5.0121,
+          "zero_motion_frames_pct": 6.71,
+          "bounding_diag_span_px": 102.42,
+          "steps_evaluated": 149
+        },
+        "run2b_640x480_clean": {
+          "dataset_id": "Z16",
+          "step_rms_px": 4.6911,
+          "zero_motion_frames_pct": 6.04,
+          "bounding_diag_span_px": 99.04,
+          "steps_evaluated": 149
+        }
+      }
+    },
+    {
+      "id": "baseline_plus_steadyzone",
+      "label": "Baseline 1-Euro + Edge-Aware SteadyZone (30 px)",
+      "preset_name": null,
+      "parameters": {
+        "one_euro": {
+          "min_cutoff_hz": 0.8,
+          "beta": 6.0,
+          "d_cutoff_hz": 1.5,
+          "speed_deadzone_norm_s": 0.0
+        },
+        "steady_zone_radius_px": 30,
+        "steady_zone_mode": "per_axis_edge_aware_slack_clamp"
+      },
+      "four_session_summary": {
+        "mean_step_rms_px": 2.235,
+        "mean_step_rms_px_2dp": 2.23,
+        "median_step_rms_px": 2.2909,
+        "median_step_rms_px_2dp": 2.29,
+        "mean_zero_motion_frames_pct": 83.72,
+        "median_zero_motion_frames_pct": 83.56,
+        "mean_bounding_diag_span_px": 58.07,
+        "reduction_vs_baseline_mean_pct": 66.14
+      },
+      "synthetic_30hz_step_response_ms": {
+        "large_saccade_0_25_norm_1euro_t90_ms": 33.33,
+        "large_saccade_0_25_mapped_output_t90_ms": 33.33,
+        "medium_saccade_0_15_norm_1euro_t90_ms": 66.67,
+        "medium_saccade_0_15_mapped_output_t90_ms": 66.67
+      },
+      "per_session": {
+        "exp5_att1_3gxj31ym": {
+          "dataset_id": "Z13",
+          "step_rms_px": 3.4911,
+          "zero_motion_frames_pct": 81.21,
+          "bounding_diag_span_px": 55.0,
+          "steps_evaluated": 149
+        },
+        "exp5b_att2_wilurhfi": {
+          "dataset_id": "Z14",
+          "step_rms_px": 2.6923,
+          "zero_motion_frames_pct": 83.89,
+          "bounding_diag_span_px": 77.16,
+          "steps_evaluated": 149
+        },
+        "run2_640x480_after": {
+          "dataset_id": "Z15",
+          "step_rms_px": 1.8896,
+          "zero_motion_frames_pct": 83.22,
+          "bounding_diag_span_px": 77.1,
+          "steps_evaluated": 149
+        },
+        "run2b_640x480_clean": {
+          "dataset_id": "Z16",
+          "step_rms_px": 0.867,
+          "zero_motion_frames_pct": 86.58,
+          "bounding_diag_span_px": 23.02,
+          "steps_evaluated": 149
+        }
+      }
+    },
+    {
+      "id": "tuned_1euro_only",
+      "label": "Tuned 1-Euro with Speed Deadzone Only (No SteadyZone)",
+      "preset_name": null,
+      "parameters": {
+        "one_euro": {
+          "min_cutoff_hz": 0.4,
+          "beta": 8.0,
+          "d_cutoff_hz": 1.5,
+          "speed_deadzone_norm_s": 0.15
+        },
+        "steady_zone_radius_px": 0,
+        "steady_zone_mode": "disabled"
+      },
+      "four_session_summary": {
+        "mean_step_rms_px": 3.4869,
+        "mean_step_rms_px_2dp": 3.49,
+        "median_step_rms_px": 3.2698,
+        "median_step_rms_px_2dp": 3.27,
+        "mean_zero_motion_frames_pct": 8.89,
+        "median_zero_motion_frames_pct": 7.05,
+        "mean_bounding_diag_span_px": 82.98,
+        "reduction_vs_baseline_mean_pct": 47.17
+      },
+      "synthetic_30hz_step_response_ms": {
+        "large_saccade_0_25_norm_1euro_t90_ms": 33.33,
+        "large_saccade_0_25_mapped_output_t90_ms": 33.33,
+        "medium_saccade_0_15_norm_1euro_t90_ms": 66.67,
+        "medium_saccade_0_15_mapped_output_t90_ms": 66.67
+      },
+      "per_session": {
+        "exp5_att1_3gxj31ym": {
+          "dataset_id": "Z13",
+          "step_rms_px": 4.8342,
+          "zero_motion_frames_pct": 3.36,
+          "bounding_diag_span_px": 82.86,
+          "steps_evaluated": 149
+        },
+        "exp5b_att2_wilurhfi": {
+          "dataset_id": "Z14",
+          "step_rms_px": 3.8127,
+          "zero_motion_frames_pct": 3.36,
+          "bounding_diag_span_px": 89.0,
+          "steps_evaluated": 149
+        },
+        "run2_640x480_after": {
+          "dataset_id": "Z15",
+          "step_rms_px": 2.7269,
+          "zero_motion_frames_pct": 18.12,
+          "bounding_diag_span_px": 83.49,
+          "steps_evaluated": 149
+        },
+        "run2b_640x480_clean": {
+          "dataset_id": "Z16",
+          "step_rms_px": 2.5737,
+          "zero_motion_frames_pct": 10.74,
+          "bounding_diag_span_px": 76.58,
+          "steps_evaluated": 149
+        }
+      }
+    },
+    {
+      "id": "preset_quick",
+      "label": "Released Preset: Quick (Responsive)",
+      "preset_name": "Quick (Responsive)",
+      "parameters": {
+        "one_euro": {
+          "min_cutoff_hz": 0.8,
+          "beta": 10.0,
+          "d_cutoff_hz": 1.5,
+          "speed_deadzone_norm_s": 0.08
+        },
+        "steady_zone_radius_px": 30,
+        "steady_zone_mode": "per_axis_edge_aware_slack_clamp"
+      },
+      "four_session_summary": {
+        "mean_step_rms_px": 2.0676,
+        "mean_step_rms_px_2dp": 2.07,
+        "median_step_rms_px": 2.1279,
+        "median_step_rms_px_2dp": 2.13,
+        "mean_zero_motion_frames_pct": 85.57,
+        "median_zero_motion_frames_pct": 84.56,
+        "mean_bounding_diag_span_px": 54.64,
+        "reduction_vs_baseline_mean_pct": 68.67
+      },
+      "synthetic_30hz_step_response_ms": {
+        "large_saccade_0_25_norm_1euro_t90_ms": 33.33,
+        "large_saccade_0_25_mapped_output_t90_ms": 33.33,
+        "medium_saccade_0_15_norm_1euro_t90_ms": 33.33,
+        "medium_saccade_0_15_mapped_output_t90_ms": 33.33
+      },
+      "per_session": {
+        "exp5_att1_3gxj31ym": {
+          "dataset_id": "Z13",
+          "step_rms_px": 3.2728,
+          "zero_motion_frames_pct": 85.23,
+          "bounding_diag_span_px": 52.0,
+          "steps_evaluated": 149
+        },
+        "exp5b_att2_wilurhfi": {
+          "dataset_id": "Z14",
+          "step_rms_px": 2.579,
+          "zero_motion_frames_pct": 83.22,
+          "bounding_diag_span_px": 73.06,
+          "steps_evaluated": 149
+        },
+        "run2_640x480_after": {
+          "dataset_id": "Z15",
+          "step_rms_px": 1.6769,
+          "zero_motion_frames_pct": 83.89,
+          "bounding_diag_span_px": 76.0,
+          "steps_evaluated": 149
+        },
+        "run2b_640x480_clean": {
+          "dataset_id": "Z16",
+          "step_rms_px": 0.7418,
+          "zero_motion_frames_pct": 89.93,
+          "bounding_diag_span_px": 17.49,
+          "steps_evaluated": 149
+        }
+      }
+    },
+    {
+      "id": "preset_balanced",
+      "label": "Released Preset: Balanced (Default, kTunedGazeConfig + 30 px SteadyZone)",
+      "preset_name": "Balanced",
+      "parameters": {
+        "one_euro": {
+          "min_cutoff_hz": 0.4,
+          "beta": 8.0,
+          "d_cutoff_hz": 1.5,
+          "speed_deadzone_norm_s": 0.15
+        },
+        "steady_zone_radius_px": 30,
+        "steady_zone_mode": "per_axis_edge_aware_slack_clamp"
+      },
+      "four_session_summary": {
+        "mean_step_rms_px": 1.1726,
+        "mean_step_rms_px_2dp": 1.17,
+        "median_step_rms_px": 1.3976,
+        "median_step_rms_px_2dp": 1.4,
+        "mean_zero_motion_frames_pct": 88.93,
+        "median_zero_motion_frames_pct": 89.93,
+        "mean_bounding_diag_span_px": 36.75,
+        "reduction_vs_baseline_mean_pct": 82.23
+      },
+      "synthetic_30hz_step_response_ms": {
+        "large_saccade_0_25_norm_1euro_t90_ms": 33.33,
+        "large_saccade_0_25_mapped_output_t90_ms": 33.33,
+        "medium_saccade_0_15_norm_1euro_t90_ms": 66.67,
+        "medium_saccade_0_15_mapped_output_t90_ms": 66.67
+      },
+      "per_session": {
+        "exp5_att1_3gxj31ym": {
+          "dataset_id": "Z13",
+          "step_rms_px": 1.5801,
+          "zero_motion_frames_pct": 93.29,
+          "bounding_diag_span_px": 25.0,
+          "steps_evaluated": 149
+        },
+        "exp5b_att2_wilurhfi": {
+          "dataset_id": "Z14",
+          "step_rms_px": 1.5885,
+          "zero_motion_frames_pct": 86.58,
+          "bounding_diag_span_px": 46.0,
+          "steps_evaluated": 149
+        },
+        "run2_640x480_after": {
+          "dataset_id": "Z15",
+          "step_rms_px": 1.2151,
+          "zero_motion_frames_pct": 79.87,
+          "bounding_diag_span_px": 68.0,
+          "steps_evaluated": 149
+        },
+        "run2b_640x480_clean": {
+          "dataset_id": "Z16",
+          "step_rms_px": 0.3065,
+          "zero_motion_frames_pct": 95.97,
+          "bounding_diag_span_px": 8.0,
+          "steps_evaluated": 149
+        }
+      }
+    },
+    {
+      "id": "preset_steady",
+      "label": "Released Preset: Steady (Smooth)",
+      "preset_name": "Steady (Smooth)",
+      "parameters": {
+        "one_euro": {
+          "min_cutoff_hz": 0.25,
+          "beta": 6.0,
+          "d_cutoff_hz": 1.5,
+          "speed_deadzone_norm_s": 0.22
+        },
+        "steady_zone_radius_px": 30,
+        "steady_zone_mode": "per_axis_edge_aware_slack_clamp"
+      },
+      "four_session_summary": {
+        "mean_step_rms_px": 0.4729,
+        "mean_step_rms_px_2dp": 0.47,
+        "median_step_rms_px": 0.4859,
+        "median_step_rms_px_2dp": 0.49,
+        "mean_zero_motion_frames_pct": 92.45,
+        "median_zero_motion_frames_pct": 97.99,
+        "mean_bounding_diag_span_px": 20.75,
+        "reduction_vs_baseline_mean_pct": 92.83
+      },
+      "synthetic_30hz_step_response_ms": {
+        "large_saccade_0_25_norm_1euro_t90_ms": 66.67,
+        "large_saccade_0_25_mapped_output_t90_ms": 66.67,
+        "medium_saccade_0_15_norm_1euro_t90_ms": 66.67,
+        "medium_saccade_0_15_mapped_output_t90_ms": 66.67
+      },
+      "per_session": {
+        "exp5_att1_3gxj31ym": {
+          "dataset_id": "Z13",
+          "step_rms_px": 0.0,
+          "zero_motion_frames_pct": 100.0,
+          "bounding_diag_span_px": 0.0,
+          "steps_evaluated": 149
+        },
+        "exp5b_att2_wilurhfi": {
+          "dataset_id": "Z14",
+          "step_rms_px": 0.8899,
+          "zero_motion_frames_pct": 96.64,
+          "bounding_diag_span_px": 20.0,
+          "steps_evaluated": 149
+        },
+        "run2_640x480_after": {
+          "dataset_id": "Z15",
+          "step_rms_px": 0.9196,
+          "zero_motion_frames_pct": 73.83,
+          "bounding_diag_span_px": 62.0,
+          "steps_evaluated": 149
+        },
+        "run2b_640x480_clean": {
+          "dataset_id": "Z16",
+          "step_rms_px": 0.0819,
+          "zero_motion_frames_pct": 99.33,
+          "bounding_diag_span_px": 1.0,
+          "steps_evaluated": 149
+        }
+      }
+    }
+  ],
+  "sanitization_note": "Local Windows absolute drive paths replaced with logical archive identifiers (<LOCAL_PHYSICAL_ARCHIVE>, <LOCAL_EVIDENCE_ROOT>) matching evaluation/engineer4/offline_readiness/verification/PUBLICATION_MANIFEST_AND_SANITIZATION.md; zero numerical or hash changes."
+}

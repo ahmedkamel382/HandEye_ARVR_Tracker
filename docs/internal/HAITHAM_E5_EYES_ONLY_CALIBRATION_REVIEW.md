@@ -88,4 +88,15 @@ out\build\windows-release\core_engine.exe --control --blink-mode adaptive_ml
 2. **Slight Head-Tilt 5-Point Gaze Calibration:** Confirm it takes `FULL_2D` (`vertical_fallback_used = false`).
 3. **Eyes Page `"Look up and down"` Slider:** Confirm reopening Eyes does not overwrite the calibrated `~0.032–0.038` span, and decide if we should also lower the slider floor from `2.0°` → `1.0°` in `settings_model.cpp`.
 4. **Hand Calibration & Chaotic Gaze Targets:** Confirm Hand still strictly rejects flat Y and chaotic large-span gaze runs still reject cleanly.
-5. **Defense-Freeze Decision:** Decide whether to **merge now** (which would require syncing `Grad Project Report.docx` `§3.2.9`, `Table 4.7-1`, `Table 4.9-1` (`143 → 147` OS tests), and Defense Deck `S22`) or **keep `v1.0.0` frozen for defense and merge post-defense**.
+5. **Defense-Freeze Decision:** Decide whether to **merge now** (which would require syncing `Grad Project Report.docx` `§3.2.9`, `Table 4.7-1`, `Table 4.9-1` (`143 → 149` OS tests), and Defense Deck `S22`) or **keep `v1.0.0` frozen for defense and merge post-defense**.
+
+---
+
+## 6. Follow-up After Haitham's Review
+All three requested changes and small cleanup items have been applied and verified:
+1. **Fallback vertical scatter guard (`max_fallback_vertical_scatter = 0.02`):** Rejects head-nod / slump runs whose RMS input-space scatter around the OLS Y line exceeds `0.02` (without formatting or storing `NaN` RMS when `has_y_slope` is `false`).
+2. **Noisy negative vertical slope rejection (`fy->slope <= -kMinRegionSpan`):** Rejects noisy negative slopes in the fallback path instead of silently reversing up/down (clean consistent inverted cameras still pass `FULL_2D`).
+3. **Lowered `"Look up and down"` slider minimum to `1.0°` (`settings_model.cpp`):** `"Look left and right"` remains `2.0°–30.0°`, while `"Look up and down"` is now `1.0°–20.0°` (step `0.5°`).
+4. **Wording, README & Tests:** Updated fallback completion text in `calibration_wizard.cpp`, updated `core_engine/os_integration/README.md` (`143 → 149`), and added dedicated unit tests for scatter/slump rejection and noisy negative slope rejection (`149/149` `os_integration_tests` passing).
+5. **26-CSV Replay:** Re-confirmed `3/3` head-tilt `FULL_2D`, `5/5` small-tilt `FULL_2D`, `14/14` eyes-only `FALLBACK` (max scatter `<= 0.0090`, `024259_072` scatter `0.0032`), and `4/4` chaotic-Y `REJECTED`.
+

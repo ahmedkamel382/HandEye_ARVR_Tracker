@@ -468,7 +468,8 @@ void CalibrationWizard::complete_range() {
         std::swprintf(text, 512,
                       L"Gaze range measured (eyes-only vertical fallback).\n"
                       L"Horizontal error: %.1f%% of the screen.\n"
-                      L"Vertical range centered on your resting gaze (adjust Look up and down on Eyes if needed).\n"
+                      L"Vertical range centred between the top and bottom dots; the very top and bottom still need a "
+                      L"small head tilt (adjust Look up and down on Eyes if needed).\n"
                       L"Input region: x %.3f → %.3f, y %.3f → %.3f",
                       result.fit->rms_x * 100.0, region.x_min, region.x_max, region.y_min, region.y_max);
     } else {

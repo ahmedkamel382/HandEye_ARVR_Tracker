@@ -2255,6 +2255,70 @@ int main() {
         const auto chaotic_res = fit_input_region(chaotic_obs, gaze_opts);
         require(!chaotic_res.fit.has_value(), "chaotic large-span Y run must be rejected");
     });
+    run_test("gaze_hybrid_calibration_rejects_vertical_scatter_and_nod_slump", [] {
+        RegionFitOptions gaze_opts;
+        gaze_opts.allow_vertical_fallback = true;
+        const auto targets = default_calibration_targets();
+
+        // Haitham's counterexample: near-zero Y slope (by = 0.0) with high scatter (0.1073 > 0.02).
+        const std::array<NormalizedPoint, 5> nod_meds{{
+            {0.50, 0.72},
+            {0.25, 0.60},
+            {0.75, 0.84},
+            {0.75, 0.60},
+            {0.25, 0.84},
+        }};
+        std::vector<TargetObservation> nod_obs;
+        for (std::size_t k = 0; k < 5; ++k) {
+            nod_obs.push_back({targets[k], std::vector<NormalizedPoint>(10, nod_meds[k])});
+        }
+        const auto nod_res = fit_input_region(nod_obs, gaze_opts);
+        require(!nod_res.fit.has_value(), "high vertical scatter with near-zero slope must be rejected");
+        require(nod_res.error.find("nan") == std::string::npos && nod_res.error.find("NaN") == std::string::npos,
+                "scatter rejection error must not contain NaN");
+        require(!nod_res.computed.has_value(), "no NaN-RMS computed fit should be stored when has_y_slope is false");
+
+        // Single-target slump (+0.06 on T1) -> scatter ~0.024 > 0.02 -> must be rejected.
+        const std::array<NormalizedPoint, 5> slump_meds{{
+            {0.50, 0.78},
+            {0.25, 0.715},
+            {0.75, 0.715},
+            {0.75, 0.730},
+            {0.25, 0.730},
+        }};
+        std::vector<TargetObservation> slump_obs;
+        for (std::size_t k = 0; k < 5; ++k) {
+            slump_obs.push_back({targets[k], std::vector<NormalizedPoint>(10, slump_meds[k])});
+        }
+        const auto slump_res = fit_input_region(slump_obs, gaze_opts);
+        require(!slump_res.fit.has_value(), "single-target slump exceeding scatter threshold must be rejected");
+    });
+    run_test("gaze_hybrid_calibration_rejects_noisy_negative_slope_in_fallback", [] {
+        RegionFitOptions gaze_opts;
+        gaze_opts.allow_vertical_fallback = true;
+        const auto targets = default_calibration_targets();
+
+        // Noisy negative Y slope (by = -0.028, rms_y > 12%, low scatter ~0.004) must be rejected, not reversed.
+        const std::array<NormalizedPoint, 5> neg_meds{{
+            {0.50, 0.720},
+            {0.25, 0.735},
+            {0.75, 0.726},
+            {0.75, 0.714},
+            {0.25, 0.705},
+        }};
+        std::vector<TargetObservation> neg_obs;
+        for (std::size_t k = 0; k < 5; ++k) {
+            neg_obs.push_back({targets[k], std::vector<NormalizedPoint>(10, neg_meds[k])});
+        }
+        const auto neg_res = fit_input_region(neg_obs, gaze_opts);
+        require(!neg_res.fit.has_value(), "noisy negative Y slope in fallback must be rejected");
+        require(neg_res.computed.has_value(), "rejected negative Y slope with valid slope keeps computed evidence");
+
+        // Clean consistent inverted Y (by = -0.13, rms_2d < 12%) still passes FULL_2D.
+        const auto clean_inv = fit_input_region(synthetic_observations({0.20, 0.78, 0.80, 0.65}, 11, 0.0), gaze_opts);
+        require(clean_inv.fit.has_value() && !clean_inv.fit->vertical_fallback_used,
+                "clean consistent inverted Y must still pass FULL_2D");
+    });
     run_test("joint_gaze_safety_calibrating_and_pause_never_click_or_stick", [] {
         Settings s;
         s.mapping.cursor_source = CursorSourceMode::GazeOnly;

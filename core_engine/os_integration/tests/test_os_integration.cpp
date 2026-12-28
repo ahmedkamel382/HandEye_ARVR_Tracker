@@ -2171,6 +2171,90 @@ int main() {
         require(!flat_v.fit && flat_v.error.find("up-down") != std::string::npos,
                 "flat vertical span should be rejected with up-down guidance");
     });
+    run_test("gaze_hybrid_calibration_head_tilt_uses_full_2d_fit", [] {
+        RegionFitOptions opts;
+        opts.allow_vertical_fallback = true;
+        const auto obs = synthetic_observations({0.22, 0.65, 0.77, 0.78}, 19, 0.003);
+        const auto result = fit_input_region(obs, opts);
+        require(result.fit.has_value(), "head-tilt gaze should pass");
+        require(!result.fit->vertical_fallback_used, "head-tilt gaze should use full 2D OLS");
+        require(std::abs(result.fit->span_y - 0.13) < 0.02, "full 2D vertical span mismatch");
+    });
+    run_test("gaze_hybrid_calibration_eyes_only_falls_back_safely", [] {
+        RegionFitOptions opts;
+        opts.allow_vertical_fallback = true;
+        // Exact live eyes-only medians from calibration_gaze_20261228_024259_072.csv:
+        const auto targets = default_calibration_targets();
+        const std::array<NormalizedPoint, 5> meds{{
+            {0.52868, 0.71911},
+            {0.30938, 0.72040},
+            {0.70514, 0.71421},
+            {0.71286, 0.72808},
+            {0.34172, 0.73300},
+        }};
+        std::vector<TargetObservation> obs;
+        for (std::size_t k = 0; k < 5; ++k) {
+            obs.push_back({targets[k], std::vector<NormalizedPoint>(15, meds[k])});
+        }
+        const auto result = fit_input_region(obs, opts);
+        require(result.fit.has_value(), "eyes-only gaze should pass via vertical fallback");
+        require(result.fit->vertical_fallback_used, "eyes-only gaze must flag vertical_fallback_used");
+        require(result.fit->rms_x <= 0.12, "horizontal RMS should be small");
+        const double span_y = std::abs(result.fit->region.y_max - result.fit->region.y_min);
+        require(span_y >= 0.032 - 1e-9 && span_y <= 0.060 + 1e-9, "fallback span_y outside [0.032, 0.060]");
+        const double expected_mid = 0.5 * (0.5 * (0.72040 + 0.71421) + 0.5 * (0.72808 + 0.73300));
+        const double actual_mid = 0.5 * (result.fit->region.y_min + result.fit->region.y_max);
+        require(std::abs(actual_mid - expected_mid) < 1e-6, "fallback not symmetrically centered on top/bot midpoint");
+
+        const ScreenMapper mapper(kFullHd);
+        const PixelPoint top_px = mapper.map(result.fit->region, {0.52868, 0.5 * (0.72040 + 0.71421)});
+        const PixelPoint bot_px = mapper.map(result.fit->region, {0.52868, 0.5 * (0.72808 + 0.73300)});
+        require(top_px.y < 400 && bot_px.y > 700, "eyes-only top/bottom rows should span <400 to >700 px on 1080p");
+    });
+    run_test("gaze_hybrid_calibration_rejects_bad_x_and_keeps_hand_strict", [] {
+        RegionFitOptions gaze_opts;
+        gaze_opts.allow_vertical_fallback = true;
+        // Shuffled X targets -> high rms_x -> must be rejected even with vertical fallback enabled
+        auto bad_x = synthetic_observations({0.20, 0.65, 0.80, 0.78}, 3, 0.0);
+        std::swap(bad_x[1].samples, bad_x[2].samples);
+        const auto res_bad_x = fit_input_region(bad_x, gaze_opts);
+        require(!res_bad_x.fit.has_value(), "bad horizontal gaze targets must still be rejected");
+
+        // Hand calibration (allow_vertical_fallback == false) with tiny Y span must still be rejected
+        const auto hand_flat_y = fit_input_region(synthetic_observations({0.20, 0.710, 0.80, 0.722}, 7, 0.0));
+        require(!hand_flat_y.fit.has_value(), "hand calibration must remain strict on Y");
+
+        // Inverted X and full-2D inverted Y still work cleanly
+        const auto inv = fit_input_region(synthetic_observations({0.80, 0.78, 0.20, 0.65}, 11, 0.0), gaze_opts);
+        require(inv.fit.has_value() && !inv.fit->vertical_fallback_used, "inverted 2D gaze should pass");
+        require(inv.fit->region.x_min > inv.fit->region.x_max && inv.fit->region.y_min > inv.fit->region.y_max,
+                "inverted gaze signs not preserved");
+    });
+    run_test("gaze_hybrid_calibration_preserves_small_tilt_2d_and_rejects_chaotic_y", [] {
+        RegionFitOptions gaze_opts;
+        gaze_opts.allow_vertical_fallback = true;
+
+        // Already-passing small-tilt 2D run (by = 0.032, rms_2d < 12%) stays FULL_2D (0% regression).
+        const auto small_tilt = fit_input_region(synthetic_observations({0.16, 0.693, 0.84, 0.725}, 42, 0.0018), gaze_opts);
+        require(small_tilt.fit.has_value() && !small_tilt.fit->vertical_fallback_used,
+                "already-passing small-tilt 2D run must stay FULL_2D");
+
+        // Chaotic large-span Y run (|by| >= 0.05, rms_y >> 12%) must be REJECTED, not masked as eyes-only.
+        const auto targets = default_calibration_targets();
+        const std::array<NormalizedPoint, 5> chaotic_meds{{
+            {0.50, 0.70},
+            {0.25, 0.60},
+            {0.75, 0.72},
+            {0.75, 0.85},
+            {0.25, 0.73},
+        }};
+        std::vector<TargetObservation> chaotic_obs;
+        for (std::size_t k = 0; k < 5; ++k) {
+            chaotic_obs.push_back({targets[k], std::vector<NormalizedPoint>(12, chaotic_meds[k])});
+        }
+        const auto chaotic_res = fit_input_region(chaotic_obs, gaze_opts);
+        require(!chaotic_res.fit.has_value(), "chaotic large-span Y run must be rejected");
+    });
     run_test("joint_gaze_safety_calibrating_and_pause_never_click_or_stick", [] {
         Settings s;
         s.mapping.cursor_source = CursorSourceMode::GazeOnly;

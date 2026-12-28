@@ -384,8 +384,13 @@ void CalibrationWizard::tick() {
                 enter(Stage::Settle);
             }
         } else if (elapsed >= kTargetTimeoutSeconds) {
+            RegionFitOptions opts;
+            if (kind_ == WizardKind::GazeRange) {
+                opts.allow_vertical_fallback = true;
+            }
             const bool saved = record_range_evidence(
-                kind_ == WizardKind::HandRange ? "hand" : "gaze", observations_, fit_input_region(observations_),
+                kind_ == WizardKind::HandRange ? "hand" : "gaze", observations_,
+                fit_input_region(observations_, opts),
                 "aborted: target " + std::to_string(target_index_ + 1) + " timed out");
             fail((saved ? std::wstring() : std::wstring(L"(The calibration evidence could not be saved.)\n")) +
                  std::wstring(L"Target ") + std::to_wstring(target_index_ + 1) + L" received only " +
@@ -439,7 +444,11 @@ void CalibrationWizard::tick() {
 }
 
 void CalibrationWizard::complete_range() {
-    const RegionFitResult result = fit_input_region(observations_);
+    RegionFitOptions opts;
+    if (kind_ == WizardKind::GazeRange) {
+        opts.allow_vertical_fallback = true;
+    }
+    const RegionFitResult result = fit_input_region(observations_, opts);
     const bool saved = record_range_evidence(kind_ == WizardKind::HandRange ? "hand" : "gaze", observations_, result,
                                              result.fit ? std::string("accepted") : "rejected: " + result.error);
     const std::wstring unsaved = saved ? L"" : L"\n(The calibration evidence could not be saved; see the log.)";
@@ -455,11 +464,20 @@ void CalibrationWizard::complete_range() {
         result_settings_.mapping.gaze_calibrated = true;
     }
     wchar_t text[512];
-    std::swprintf(text, 512,
-                  L"%ls range measured.\nAverage error: %.1f%% of the screen.\n"
-                  L"Input region: x %.3f → %.3f, y %.3f → %.3f",
-                  kind_ == WizardKind::HandRange ? L"Hand" : L"Gaze", result.fit->rms_error * 100.0,
-                  region.x_min, region.x_max, region.y_min, region.y_max);
+    if (result.fit->vertical_fallback_used) {
+        std::swprintf(text, 512,
+                      L"Gaze range measured (eyes-only vertical fallback).\n"
+                      L"Horizontal error: %.1f%% of the screen.\n"
+                      L"Vertical range centered on your resting gaze (adjust Look up and down on Eyes if needed).\n"
+                      L"Input region: x %.3f → %.3f, y %.3f → %.3f",
+                      result.fit->rms_x * 100.0, region.x_min, region.x_max, region.y_min, region.y_max);
+    } else {
+        std::swprintf(text, 512,
+                      L"%ls range measured.\nAverage error: %.1f%% of the screen.\n"
+                      L"Input region: x %.3f → %.3f, y %.3f → %.3f",
+                      kind_ == WizardKind::HandRange ? L"Hand" : L"Gaze", result.fit->rms_error * 100.0,
+                      region.x_min, region.x_max, region.y_min, region.y_max);
+    }
     result_text_ = text + unsaved;
     AppLog::info("calibration fit: " + to_utf8(result_text_));
     enter(Stage::Result);

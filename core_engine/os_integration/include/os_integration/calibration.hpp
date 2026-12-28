@@ -36,7 +36,13 @@ struct RegionFit {
     InputRegion region;
     // Root-mean-square distance between each target and where its median
     // input would map, as a fraction of the screen (0.05 = 5% of the screen).
+    // When vertical_fallback_used is true, this is the horizontal RMS error (rms_x).
     double rms_error;
+    bool vertical_fallback_used = false;
+    double rms_x = 0.0;
+    double rms_y = 0.0;
+    double span_x = 0.0;
+    double span_y = 0.0;
 };
 
 // One target after the fit: what was measured, and how far its median lands
@@ -63,6 +69,13 @@ struct RegionFitResult {
 struct RegionFitOptions {
     std::size_t min_samples_per_target = 5;
     double max_rms_error = 0.12;
+    // Gaze-only graceful fallback: when X is well-fitted but vertical span is too small
+    // or noisy (typical for eyes-only calibration with head still), fit X normally and
+    // center a safe vertical span around the resting center target. Hand calibration
+    // keeps this false (strict 2D OLS on both axes).
+    bool allow_vertical_fallback = false;
+    double min_reliable_vertical_span = 0.05;
+    double fallback_vertical_span = 0.036;
 };
 
 RegionFitResult fit_input_region(const std::vector<TargetObservation>& observations,

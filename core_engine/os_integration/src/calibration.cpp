@@ -137,37 +137,131 @@ RegionFitResult fit_input_region(const std::vector<TargetObservation>& observati
         result.error = "Calibration targets must differ in both directions.";
         return result;
     }
-    if (std::abs(fx->slope) < kMinRegionSpan || std::abs(fy->slope) < kMinRegionSpan) {
-        result.error = std::abs(fx->slope) < kMinRegionSpan
-                           ? "Almost no left-right movement was measured between targets."
-                           : "Almost no up-down movement was measured between targets.";
-        result.error += " Point or look further toward each target.";
+    if (std::abs(fx->slope) < kMinRegionSpan) {
+        result.error = "Almost no left-right movement was measured between targets. "
+                       "Point or look further toward each target.";
         return result;
     }
 
-    double squared = 0.0;
+    double sq_x = 0.0;
     for (std::size_t k = 0; k < us.size(); ++k) {
         const double du = (xs[k] - fx->offset) / fx->slope - us[k];
-        const double dv = (ys[k] - fy->offset) / fy->slope - vs[k];
-        squared += du * du + dv * dv;
+        sq_x += du * du;
         result.targets[k].error_u = du;
-        result.targets[k].error_v = dv;
     }
-    const double rms = std::sqrt(squared / static_cast<double>(us.size()));
+    const double rms_x = std::sqrt(sq_x / static_cast<double>(us.size()));
 
-    const InputRegion region{fx->offset, fy->offset, fx->offset + fx->slope, fy->offset + fy->slope};
-    result.computed = RegionFit{region, rms}; // kept for the evidence, also if rejected below
-    if (!is_valid_region(region)) {
+    const bool has_y_slope = std::abs(fy->slope) >= kMinRegionSpan;
+    double rms_y = unknown;
+    double rms_2d = unknown;
+    if (has_y_slope) {
+        double sq_y = 0.0;
+        for (std::size_t k = 0; k < vs.size(); ++k) {
+            const double dv = (ys[k] - fy->offset) / fy->slope - vs[k];
+            sq_y += dv * dv;
+            result.targets[k].error_v = dv;
+        }
+        rms_y = std::sqrt(sq_y / static_cast<double>(vs.size()));
+        rms_2d = std::sqrt((sq_x + sq_y) / static_cast<double>(us.size()));
+    }
+
+    if (!options.allow_vertical_fallback) {
+        if (!has_y_slope) {
+            result.error = "Almost no up-down movement was measured between targets. "
+                           "Point or look further toward each target.";
+            return result;
+        }
+        const InputRegion region{fx->offset, fy->offset, fx->offset + fx->slope, fy->offset + fy->slope};
+        result.computed = RegionFit{region, rms_2d, false, rms_x, rms_y, fx->slope, fy->slope};
+        if (!is_valid_region(region)) {
+            result.error = "The measured range is implausible; please try again.";
+            return result;
+        }
+        if (rms_2d > options.max_rms_error) {
+            result.error = format("Targets were inconsistent (average error %.0f%% of the screen). "
+                                  "Hold steady on each target and try again.",
+                                  rms_2d * 100.0);
+            return result;
+        }
+        result.fit = result.computed;
+        return result;
+    }
+
+    // Gaze-only hybrid path: validate X independently first.
+    if (rms_x > options.max_rms_error) {
+        if (has_y_slope) {
+            const InputRegion full{fx->offset, fy->offset, fx->offset + fx->slope, fy->offset + fy->slope};
+            result.computed = RegionFit{full, rms_2d, false, rms_x, rms_y, fx->slope, fy->slope};
+        }
+        result.error = format("Horizontal targets were inconsistent (average error %.0f%% of the screen). "
+                              "Hold steady on each target and try again.",
+                              rms_x * 100.0);
+        return result;
+    }
+
+    // Preserve strict 2D OLS whenever it already passes (0% regression on existing passing runs).
+    if (has_y_slope && rms_y <= options.max_rms_error && rms_2d <= options.max_rms_error) {
+        const InputRegion full{fx->offset, fy->offset, fx->offset + fx->slope, fy->offset + fy->slope};
+        const RegionFit full_fit{full, rms_2d, false, rms_x, rms_y, fx->slope, fy->slope};
+        result.computed = full_fit;
+        if (!is_valid_region(full)) {
+            result.error = "The measured range is implausible; please try again.";
+            return result;
+        }
+        result.fit = full_fit;
+        return result;
+    }
+
+    // Do NOT mask chaotic large-span vertical runs (head-tilt failures) as eyes-only fallback.
+    if (std::abs(fy->slope) >= options.min_reliable_vertical_span) {
+        const InputRegion full{fx->offset, fy->offset, fx->offset + fx->slope, fy->offset + fy->slope};
+        result.computed = RegionFit{full, rms_2d, false, rms_x, rms_y, fx->slope, fy->slope};
+        result.error = format("Targets were inconsistent (average error %.0f%% of the screen). "
+                              "Hold steady on each target and try again.",
+                              rms_2d * 100.0);
+        return result;
+    }
+
+    // Eyes-only vertical fallback: keep fitted X, center symmetrically between upper and lower rows.
+    double top_sum = 0.0, bot_sum = 0.0;
+    std::size_t top_n = 0, bot_n = 0;
+    for (std::size_t k = 0; k < vs.size(); ++k) {
+        if (vs[k] < 0.5) {
+            top_sum += ys[k];
+            ++top_n;
+        } else if (vs[k] > 0.5) {
+            bot_sum += ys[k];
+            ++bot_n;
+        }
+    }
+    double y_center = ys[0];
+    if (top_n > 0 && bot_n > 0) {
+        y_center = 0.5 * (top_sum / static_cast<double>(top_n) + bot_sum / static_cast<double>(bot_n));
+    } else if (!(std::abs(us[0] - 0.5) < 1e-6 && std::abs(vs[0] - 0.5) < 1e-6)) {
+        double sum_y = 0.0;
+        for (double yv : ys) sum_y += yv;
+        y_center = sum_y / static_cast<double>(ys.size());
+    }
+
+    // Measured-floor responsive vertical span in [0.032, 0.060]; preserve inverted sign only if strongly negative.
+    double y_sign = 1.0;
+    double fb_span = std::clamp(std::abs(options.fallback_vertical_span), 0.032, 0.060);
+    if (fy->slope >= 0.012) {
+        fb_span = std::clamp(std::abs(fy->slope) * 1.4, 0.032, 0.060);
+    } else if (fy->slope <= -0.025) {
+        fb_span = std::clamp(std::abs(fy->slope) * 1.4, 0.032, 0.060);
+        y_sign = -1.0;
+    }
+    const double signed_span = y_sign * fb_span;
+    const InputRegion fb_region{fx->offset, y_center - 0.5 * signed_span, fx->offset + fx->slope,
+                                y_center + 0.5 * signed_span};
+    const RegionFit fb_fit{fb_region, rms_x, true, rms_x, rms_y, fx->slope, signed_span};
+    result.computed = fb_fit;
+    if (!is_valid_region(fb_region)) {
         result.error = "The measured range is implausible; please try again.";
         return result;
     }
-    if (rms > options.max_rms_error) {
-        result.error = format("Targets were inconsistent (average error %.0f%% of the screen). "
-                              "Hold steady on each target and try again.",
-                              rms * 100.0);
-        return result;
-    }
-    result.fit = RegionFit{region, rms};
+    result.fit = fb_fit;
     return result;
 }
 

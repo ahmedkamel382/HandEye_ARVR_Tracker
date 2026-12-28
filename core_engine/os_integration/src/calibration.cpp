@@ -222,6 +222,36 @@ RegionFitResult fit_input_region(const std::vector<TargetObservation>& observati
         return result;
     }
 
+    // Reject noisy negative vertical slopes in the fallback path (clean inverted cameras
+    // already pass FULL_2D above).
+    if (fy->slope <= -kMinRegionSpan) {
+        if (has_y_slope) {
+            const InputRegion full{fx->offset, fy->offset, fx->offset + fx->slope, fy->offset + fy->slope};
+            result.computed = RegionFit{full, rms_2d, false, rms_x, rms_y, fx->slope, fy->slope};
+        }
+        result.error = "Vertical targets were inconsistent or reversed. Hold your head steady on each target and try again.";
+        return result;
+    }
+
+    // Reject runs with excessive vertical scatter around the OLS Y line (e.g. head nod/slump
+    // producing near-zero slope). Only populate result.computed when has_y_slope is true
+    // so we never store or format a NaN RMS.
+    double sq_scatter = 0.0;
+    for (std::size_t k = 0; k < vs.size(); ++k) {
+        const double resid = ys[k] - (fy->offset + fy->slope * vs[k]);
+        sq_scatter += resid * resid;
+    }
+    const double y_scatter = std::sqrt(sq_scatter / static_cast<double>(vs.size()));
+    if (y_scatter > options.max_fallback_vertical_scatter) {
+        if (has_y_slope) {
+            const InputRegion full{fx->offset, fy->offset, fx->offset + fx->slope, fy->offset + fy->slope};
+            result.computed = RegionFit{full, rms_2d, false, rms_x, rms_y, fx->slope, fy->slope};
+        }
+        result.error = "Vertical targets were inconsistent (head or eye position shifted between dots). "
+                       "Hold steady on each target and try again.";
+        return result;
+    }
+
     // Eyes-only vertical fallback: keep fitted X, center symmetrically between upper and lower rows.
     double top_sum = 0.0, bot_sum = 0.0;
     std::size_t top_n = 0, bot_n = 0;
@@ -243,19 +273,14 @@ RegionFitResult fit_input_region(const std::vector<TargetObservation>& observati
         y_center = sum_y / static_cast<double>(ys.size());
     }
 
-    // Measured-floor responsive vertical span in [0.032, 0.060]; preserve inverted sign only if strongly negative.
-    double y_sign = 1.0;
+    // Measured-floor responsive vertical span in [0.032, 0.060].
     double fb_span = std::clamp(std::abs(options.fallback_vertical_span), 0.032, 0.060);
     if (fy->slope >= 0.012) {
         fb_span = std::clamp(std::abs(fy->slope) * 1.4, 0.032, 0.060);
-    } else if (fy->slope <= -0.025) {
-        fb_span = std::clamp(std::abs(fy->slope) * 1.4, 0.032, 0.060);
-        y_sign = -1.0;
     }
-    const double signed_span = y_sign * fb_span;
-    const InputRegion fb_region{fx->offset, y_center - 0.5 * signed_span, fx->offset + fx->slope,
-                                y_center + 0.5 * signed_span};
-    const RegionFit fb_fit{fb_region, rms_x, true, rms_x, rms_y, fx->slope, signed_span};
+    const InputRegion fb_region{fx->offset, y_center - 0.5 * fb_span, fx->offset + fx->slope,
+                                y_center + 0.5 * fb_span};
+    const RegionFit fb_fit{fb_region, rms_x, true, rms_x, rms_y, fx->slope, fb_span};
     result.computed = fb_fit;
     if (!is_valid_region(fb_region)) {
         result.error = "The measured range is implausible; please try again.";

@@ -71,11 +71,14 @@ struct RegionFitOptions {
     double max_rms_error = 0.12;
     // Gaze-only graceful fallback: when X is well-fitted but vertical span is too small
     // or noisy (typical for eyes-only calibration with head still), fit X normally and
-    // center a safe vertical span around the resting center target. Hand calibration
-    // keeps this false (strict 2D OLS on both axes).
+    // center a safe vertical span between the upper and lower target rows, provided the
+    // vertical scatter around the OLS line stays <= max_fallback_vertical_scatter and
+    // the vertical slope is not noisy-negative. Hand calibration keeps this false
+    // (strict 2D OLS on both axes).
     bool allow_vertical_fallback = false;
     double min_reliable_vertical_span = 0.05;
     double fallback_vertical_span = 0.036;
+    double max_fallback_vertical_scatter = 0.02;
 };
 
 RegionFitResult fit_input_region(const std::vector<TargetObservation>& observations,

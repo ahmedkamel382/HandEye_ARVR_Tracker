@@ -43,8 +43,8 @@ This is a single, clean, contradiction-free implementation guide. It contains on
 |---:|---|---|---|---|---|
 | 0 | `no_gesture` | No action | Normal cursor movement (index fingertip landmark 8) | N/A | Safe default |
 | 6 | `one` | No action (recognized only) | Normal cursor movement (index fingertip landmark 8) | N/A | Reserved/no-op |
-| 2 | `fist` | **Hold-to-drag** (left mouse hold) | Cursor frozen for drag stability with look-back anchor + post-hold | Onset `0.10s` after N=5 policy confirmation; release `0.20s` after fist ends; max-hold watchdog `30.0s`; look-back `0.10s`; post-hold `0.15s` | `ButtonDown` on onset, `ButtonUp` on release/watchdog/safety. Immediately release on hand loss, pause, inhibit, or shutdown. |
-| 1 | `palm` | **One-shot Left Click** (see 2.2) | Cursor frozen at look-back anchor (`0.35-0.40s` proposed, >= onset; anchor recorded when palm candidate first appears); resume after short post-click hold | Onset `0.30s` after N=5 policy confirmation; refractory `>= 1.0s`; post-click hold `0.15s` (proposed) | One-shot only; never repeats while palm held; must leave palm class before refire. |
+| 2 | `fist` | **Hold-to-drag** (left mouse hold) | Cursor frozen for drag stability with look-back anchor + post-hold | Onset `0.10s` after N=5 policy confirmation; release `0.20s` after fist ends; max-hold watchdog `30.0s`; look-back `0.25s` (first fist-candidate frame; >= 5-frame wait at 20 FPS); post-hold `0.15s` | `ButtonDown` on onset, `ButtonUp` on release/watchdog/safety. Immediately release on hand loss, pause, inhibit, or shutdown. |
+| 1 | `palm` | **One-shot Left Click** (see 2.2) | Cursor frozen at look-back anchor (`0.35-0.40s` proposed, >= onset; anchor recorded from the **first palm frame/candidate**, not from click fire time); resume after short post-click hold | Onset `0.30s` after N=5 policy confirmation; refractory `>= 1.0s`; post-click hold `0.15s` (proposed) | One-shot only; never repeats while palm held; must leave palm class before refire; after hand loss/gap reset do not click again until a non-palm class is seen. |
 | 5 | `peace` | One-shot Right Click (PR B candidate) | Cursor frozen (no 30 px escape unfreeze) | Onset `0.45s`, release `0.10s`, refractory `1.2s`, must release before re-firing | **Honest risk flag:** offline HaGRID C10 test matrix showed ~40% `two_up -> peace` leakage and 278 `no_gesture -> peace` frames. Haitham decides ON by default or behind toggle after live desktop testing. |
 | 4 | `like` | Vertical scroll up (PR B candidate) | Cursor frozen while active (no 30 px escape unfreeze) | Onset `0.20s`, release `0.10s`, 1 notch per `0.25s`, delta `+120` (`WHEEL_DELTA`, `MOUSEEVENTF_WHEEL`) | Stops immediately on release, hand loss, or pause. |
 | 3 | `dislike` | Vertical scroll down (PR B candidate) | Cursor frozen while active (no 30 px escape unfreeze) | Onset `0.20s`, release `0.10s`, 1 notch per `0.25s`, delta `-120` (`MOUSEEVENTF_WHEEL`) | Stops immediately on release, hand loss, or pause. |
@@ -57,11 +57,11 @@ Specification for Haitham:
 1. **Action:** one-shot Left Click (`ButtonDown` + `ButtonUp`, no hold).
 2. **Onset:** `0.30 s` after the N=5 policy confirmation (longer than fist onset).
 3. **Refractory:** `>= 1.0 s`.
-4. **Episode rule:** must leave the palm class (`state != palm`) before it can fire again; never repeats while the open hand is held.
+4. **Episode rule:** must leave the palm class (`state != palm`) before it can fire again; never repeats while the open hand is held. After hand loss or frame-gap reset, palm must not click again until a non-palm class has been observed (an open palm surviving a short dropout must not auto-click).
 5. **Cursor stabilization:** cursor frozen with a look-back anchor longer than the onset (record cursor position when palm candidate first appears and use it, not the finger position at fire time). Concrete palm look-back anchor duration: `0.35-0.40 s` (proposed; must be >= palm onset). Note: N=5 debounce adds ~`0.17-0.50 s` on top depending on FPS; total is still inside `PositionHistory`'s 64-entry buffer at 30 FPS. Resume after a short post-click hold (`0.15 s` proposed).
 6. **Mandatory interaction rules:**
    - (a) No palm click while fist is held or for a configurable lockout after every fist release (default `1.0 s`), because opening the fist after a drag shows an open palm.
-   - (b) No palm click while paused, inhibited, hand lost, or when the hand was just (re)acquired (min `0.3 s` after Detected).
+   - (b) No palm click while paused, inhibited, hand lost, or when the hand was just (re)acquired (min `0.3 s` after Detected). After hand loss/gap reset, require a non-palm class before allowing palm click again.
    - (c) A palm click must not start a drag.
    - (d) Physical-mouse and refused-move guards apply as for other actions.
    - (e) Add a settings toggle for palm click (default ON in Finger-only mode; in Finger-and-eyes mode left wink already clicks, so Haitham decides the default) so users who rest an open hand can disable it. (The Python reference `Config.palm_click_enabled` default is `True` for convenience; real mode-specific default must follow this product decision.)
@@ -202,8 +202,8 @@ Add matching Python ctypes bindings and tester display fields. Keep append-only 
 
 ### 4.6 Exact INI schema & migration rules (proposed, grouped by section)
 
-**Migration (`settings_version = 3`):**
-- Silent migration from v2 -> v3.
+**Migration / versioning:**
+- **Keep `settings_version` at 2.** v1.0.0 treats version 3 as an error and will not save settings. New keys do not require a version bump.
 - Keep old keys intact (do not delete unknown/legacy keys).
 - Never rewrite calibrated `gaze_region`.
 - `parse_settings()` must validate cross-field rules on load; invalid values fall back to safe defaults (clean startup, no throw/crash).
@@ -212,39 +212,42 @@ Add matching Python ctypes bindings and tester display fields. Keep append-only 
 
 | Section | Key | Type | Default | Valid range / rule |
 |---|---|---|---:|---|
-| `[app]` | `settings_version` | int | `3` | migrate v2->v3 silently |
+| `[app]` | `settings_version` | int | `2` (keep) | do not bump to 3; v1.0.0 rejects 3 |
 | `[hand7]` | `hand_model` | enum/string | `hand7` (proposed) | `legacy_3class` or `hand7`; invalid -> safe default |
 | `[hand7]` | `dll_path` | string | empty / default C10 path | optional override; empty = default C10; missing/invalid DLL => fail closed (no gestures) |
-| `[gestures]` | `max_gap_seconds` | float | `0.25` (already exists in `settings.cpp`) | `> 0`; on gap reset all onset timers/state (fail closed). (Python reference default is 1.0s; align final value explicitly.) |
-| `[gestures]` | `palm_click_enabled` | bool | mode-dependent (see Open Decisions) | hand7 only; default ON in Finger-only proposed |
-| `[gestures]` | `palm_onset_seconds` | float | `0.30` | `> 0`; recommend `>= 0.20` |
-| `[gestures]` | `palm_refractory_seconds` | float | `1.0` | `>= 0` (recommend `>= 1.0`) |
-| `[gestures]` | `palm_post_fist_lockout_seconds` | float | `1.0` | `>= 0` |
-| `[gestures]` | `palm_reacquire_guard_seconds` | float | `0.30` | `>= 0` |
-| `[gestures]` | `palm_post_click_hold_seconds` | float | `0.15` | `>= 0` |
-| `[gestures]` | `palm_lookback_seconds` | float | `0.35` (or `0.40`) | must be `>= palm_onset_seconds`; must fit history buffer |
-| `[gestures]` | `fist_onset_seconds` | float | `0.10` | `> 0` |
-| `[gestures]` | `fist_release_seconds` | float | `0.20` | must satisfy `fist_release_seconds > fist_onset_seconds` |
-| `[gestures]` | `max_hold_seconds` | float | `30.0` | `>= 1.0` |
-| `[gestures]` | `peace_right_click` | bool | TBD (Open Decision) | hand7 only |
-| `[gestures]` | `peace_onset_seconds` | float | `0.45` | `> 0` |
-| `[gestures]` | `peace_release_seconds` | float | `0.10` | `>= 0` |
-| `[gestures]` | `peace_refractory_seconds` | float | `1.2` | `>= 0` |
-| `[gestures]` | `like_dislike_scroll` | bool | TBD | hand7 only |
-| `[gestures]` | `scroll_onset_seconds` | float | `0.20` | `> 0` |
-| `[gestures]` | `scroll_release_seconds` | float | `0.10` | `>= 0` |
-| `[gestures]` | `scroll_period_seconds` | float | `0.25` | `> 0` |
-| `[gestures]` | `scroll_wheel_delta` | int | `120` | `1..10000` (Windows `WHEEL_DELTA` units per notch; default 120) |
+| `[hand7]` | `palm_click_enabled` | bool | mode-dependent (see Open Decisions) | hand7 only; Haitham pick: ON in Finger only, OFF in Finger and eyes |
+| `[hand7]` | `palm_onset_seconds` | float | `0.30` | `> 0`; recommend `>= 0.20` |
+| `[hand7]` | `palm_refractory_seconds` | float | `1.0` | `>= 0` (recommend `>= 1.0`) |
+| `[hand7]` | `palm_post_fist_lockout_seconds` | float | `1.0` | `>= 0` |
+| `[hand7]` | `palm_reacquire_guard_seconds` | float | `0.30` | `>= 0` |
+| `[hand7]` | `palm_post_click_hold_seconds` | float | `0.15` | `>= 0` |
+| `[hand7]` | `palm_lookback_seconds` | float | `0.35` (or `0.40`) | must be `>= palm_onset_seconds`; anchor counted from **first palm frame/candidate**, not click time |
+| `[hand7]` | `fist_onset_seconds` | float | `0.10` | `> 0` (hand7-specific; do NOT reuse `[gestures].fist_onset_seconds`) |
+| `[hand7]` | `fist_release_seconds` | float | `0.20` | must satisfy `fist_release_seconds > fist_onset_seconds` |
+| `[hand7]` | `fist_lookback_seconds` | float | `0.25` | `>= 0`; must cover 5-frame debounce wait at 20 FPS (0.10s is too short) |
+| `[hand7]` | `max_hold_seconds` | float | `30.0` | `>= 1.0` |
+| `[hand7]` | `peace_right_click` | bool | `false` (Haitham pick) | hand7 only; off by default with switch until live-tested |
+| `[hand7]` | `peace_onset_seconds` | float | `0.45` | `> 0` |
+| `[hand7]` | `peace_release_seconds` | float | `0.10` | `>= 0` |
+| `[hand7]` | `peace_refractory_seconds` | float | `1.2` | `>= 0` |
+| `[hand7]` | `like_dislike_scroll` | bool | `false` (Haitham pick) | hand7 only; off by default with switch until live-tested |
+| `[hand7]` | `scroll_onset_seconds` | float | `0.20` | `> 0` |
+| `[hand7]` | `scroll_release_seconds` | float | `0.10` | `>= 0` |
+| `[hand7]` | `scroll_period_seconds` | float | `0.25` | `> 0` |
+| `[hand7]` | `scroll_wheel_delta` | int | `120` | `1..10000` (Windows `WHEEL_DELTA` units per notch; default 120) |
+| `[gestures]` | `max_gap_seconds` | float | `0.25` (already exists in `settings.cpp`) | `> 0`; keep existing key/location; on gap reset all onset timers/state (fail closed) |
 
 **Cross-field / load validation rules (must enforce on load):**
-- `fist_release_seconds > fist_onset_seconds`
+- `fist_release_seconds > fist_onset_seconds` (for hand7 keys)
 - `max_hold_seconds >= 1.0`
 - `scroll_period_seconds > 0`
 - `scroll_wheel_delta` in `1..10000`
 - `palm_lookback_seconds >= palm_onset_seconds` (and non-negative)
 - no negative durations; bad INI values => fallback to defaults + visible warning/log (no throw)
 
-> Note: `[gestures] max_gap_seconds` already exists in current codebase (`settings.cpp`, default `0.25`). Keep one canonical key/meaning; do not create duplicate gap keys.
+> Notes:
+> - Do **not** place new hand7 gesture keys in `[gestures]`. `[gestures].fist_onset_seconds` already exists for the 3-class model and may be saved as `0.30` in user files; reusing it would break hand7 validation (`release 0.20 > onset`).
+> - Keep `[gestures].max_gap_seconds` at its existing location/default (`0.25`).
 
 ## 5. Haitham's C++ / UI / Tester / Packaging implementation checklist
 
@@ -326,12 +329,12 @@ This section is informational only; Haitham implements/owns C++/UI/packaging on 
 
 ## 9. Open decisions for Haitham (numbered, one line each)
 
-1. **Palm click default ON/OFF per mode:** Finger-only default ON? Finger-and-eyes default OFF/ON given Left Wink already clicks?
-2. **Palm click timing defaults:** confirm onset `0.30s`, refractory `>=1.0s`, post-fist lockout `1.0s`, reacquire guard `0.3s`, post-click hold `0.15s`.
-3. **Earlier palm pause/freeze ideas:** dropped (recommendation: dropped). Pause stays via hotkey/tray/eyes-closed `1.0s`.
-4. **Peace right-click default:** keep peace right-click at all now that palm left click exists? If kept, ON by default or behind toggle?
-5. **3-class code fate:** delete completely or keep dormant behind explicit CLI/debug flag only (not GUI toggle).
-6. **Finger-only left-click UX:** rely on palm click, brief fist click, or both (and document clearly).
+1. **Palm click default ON/OFF per mode (DECIDED by Haitham):** ON in Finger-only; OFF in Finger-and-eyes. Timings OK to start (`0.30s` onset, `>=1.0s` refractory, `1.0s` post-fist lockout, `0.3s` reacquire guard, `0.15s` post-click hold).
+2. **Peace/scroll defaults (DECIDED by Haitham):** `peace_right_click` OFF by default (with switch) until live-tested; `like_dislike_scroll` OFF by default (with switch) until live-tested.
+3. **3-class code fate (DECIDED by Haitham):** keep 3-class model, command-line only (not GUI toggle).
+4. **Finger-only left click UX (DECIDED by Haitham):** palm is the main one; a short fist also works.
+5. **Earlier palm pause/freeze ideas:** dropped (confirmed). Pause stays via hotkey/tray/eyes-closed `1.0s`.
+6. **Remaining implementation detail:** keep all new hand7 gesture keys in `[hand7]` (not `[gestures]`), keep `settings_version` at 2, and keep `[gestures].max_gap_seconds` at existing `0.25` (per Haitham review).
 
 ## 10. Proposed PR title / description (for handoff PR, not opened)
 

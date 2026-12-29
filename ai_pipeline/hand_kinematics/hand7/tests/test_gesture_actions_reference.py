@@ -213,3 +213,37 @@ def test_gap_reset_does_not_strand_hand_lost_and_ignores_backwards_time():
     # Forward again: release works normally.
     assert kinds(sm.update(2.3, NO)) == []
     assert kinds(sm.update(2.5, NO)) == [("up", "left", 0)]
+
+
+def test_palm_does_not_reclick_after_gap_or_loss_until_non_palm_seen():
+    # Gap dropout while palm is held: must not click again after reacquire window.
+    sm = Hand7ActionReference(Config(palm_onset_s=0.30, palm_reacquire_guard_s=0.0, max_gap_seconds=0.25))
+    sm.on_hand_acquired(0.0)
+    assert kinds(sm.update(0.0, NO)) == []
+    assert kinds(sm.update(0.1, PALM)) == []
+    assert kinds(sm.update(0.2, PALM)) == []
+    assert kinds(sm.update(0.4, PALM)) == [("click_left", "left", 0)]
+    # 0.4s dropout/gap (>0.25) while open hand stays palm.
+    assert kinds(sm.update(0.8, PALM)) == []   # gap reset frame
+    assert kinds(sm.update(0.9, PALM)) == []
+    assert kinds(sm.update(1.0, PALM)) == []   # still blocked until non-palm seen
+    # Show a non-palm class, then palm can click again.
+    assert kinds(sm.update(1.1, NO)) == []
+    assert kinds(sm.update(1.2, PALM)) == []
+    assert kinds(sm.update(1.3, PALM)) == []
+    assert kinds(sm.update(1.5, PALM)) == [("click_left", "left", 0)]
+
+    # Explicit hand loss: same rule.
+    sm2 = Hand7ActionReference(Config(palm_onset_s=0.30, palm_reacquire_guard_s=0.0))
+    sm2.on_hand_acquired(0.0)
+    sm2.update(0.0, NO)
+    sm2.update(0.1, PALM)
+    sm2.update(0.2, PALM)
+    assert kinds(sm2.update(0.4, PALM)) == [("click_left", "left", 0)]
+    assert kinds(sm2.on_hand_lost(0.5)) == []
+    sm2.on_hand_acquired(0.8)
+    assert kinds(sm2.update(0.8, PALM)) == []
+    assert kinds(sm2.update(1.2, PALM)) == []  # still blocked
+    assert kinds(sm2.update(1.3, NO)) == []
+    assert kinds(sm2.update(1.4, PALM)) == []
+    assert kinds(sm2.update(1.7, PALM)) == [("click_left", "left", 0)]

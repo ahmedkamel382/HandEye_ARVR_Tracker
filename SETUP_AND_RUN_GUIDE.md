@@ -103,7 +103,9 @@ dir assets
 dir ai_pipeline\gaze_intent\models
 ```
 Expected:
-* `assets\face_landmarker.task`, `assets\hand_landmarker.task`, `assets\hand_gesture_rf.pkl`
+* `assets\face_landmarker.task`, `assets\hand_landmarker.task`, `assets\hand7\hand_gesture_7class_c10.dll`
+  (the default hand gesture model; `assets\hand_gesture_rf.pkl` is the old 3-class model and is only used
+  when `hand_model = three_class` is selected explicitly)
 * `ai_pipeline\gaze_intent\models\gesture_model.dll`, `gaze_pitch.dll`, `gaze_yaw.dll`
 
 ### 3.5 Python and the virtual environment
@@ -186,9 +188,17 @@ core_engine --control --start-active
 ### Using it
 * Keep your face in view and BOTH EYES OPEN for the first second: the gaze module calibrates for 30 frames.
 * Move your hand with the index finger extended to move the cursor.
-* Pinch (thumb + index) = left button down; release = up. Moving while pinched drags.
-* Fist held for 0.3 s = right click.
+* Make a **fist** to hold the left button down; open the fist to drop. Moving while fisted drags.
+  A drag is released automatically after 30 s, and a fist that is still held after a pause, a
+  settings change or a lost hand must be opened and made again before it can drag again.
+* Hold an **open palm** for about 0.55 s to pause. The palm is pause-only: it never clicks, drags
+  or resumes. Resume with Ctrl+Alt+P, the tray menu, the main window's Start button, or Activate
+  in the tester.
+* **Peace sign** (= right click) and **like / dislike** (= scroll up / down) do nothing by default:
+  both are gated off in settings (`peace_right_click`, `like_dislike_scroll`) until their tests pass.
 * Left wink = left click, right wink = right click, eyes closed for 1 s = pause/resume.
+  (Pinch click/drag no longer exists in the default 7-class model; it is only in the old 3-class
+  model, which can be selected explicitly with `hand_model = three_class` in the settings file.)
 * Ctrl+Alt+P = pause/resume. Moving the real mouse gives it priority for 1.5 s.
 * Right-click the tray icon > **Calibrate** to fit the hand and gaze ranges to your screen and your camera
   position. Do this once, especially for gaze.
@@ -297,21 +307,41 @@ setting it.
 
 ---------------------------------------------------------------------------------------------------
 
-## 8. Optional 7-class hand gesture backend (--hand7)
+## 8. Hand gesture model: 7-class C10 is the default
 
-`assets/hand7/hand_gesture_7class_s5.dll` + `model_s5.pkl` provide a 7-class
-hand gesture model trained on HaGRID features. It is **opt-in** and does not
-change the default 3-class path:
+`assets/hand7/hand_gesture_7class_c10.dll` (model `model_c10.pkl`, trained on HaGRID
+features) is the **default and only relied-on hand gesture model**
+(`hand_model = seven_class` in `%APPDATA%\HandEyeTracker\os_integration.ini`, which is
+what the packaged profile, the tester and the launcher use). It gives 7 classes:
+0 no_gesture, 1 palm, 2 fist, 3 dislike, 4 like, 5 peace, 6 one.
 
-* `core_engine.exe --hand7` (optionally `--hand7-dll FILE.dll`) loads the S5 DLL.
-* `HandTracker(use_hand7=True)` in `ai_pipeline/hand_kinematics/hand_tracker.py`
-  loads the same DLL for the Python pipeline.
+* `core_engine.exe` loads the C10 DLL by default. `--hand7-dll FILE.dll` selects another
+  7-class DLL (for example `assets/hand7/hand_gesture_7class_s5.dll`), and a saved
+  `[hand7] dll_path` in the settings file is used when no flag is given. The launcher and
+  packaging pin C10 by SHA-256 (`155FD14D...C833D9`); the S5 DLL is selectable but not
+  default.
+* **Fail closed:** if the DLL is missing or invalid, `--check` reports `[FAIL] hand model`
+  with a hint and exits 1; the tray/engine shows a visible warning and gesture actions
+  (click, drag, pause) stay off, while cursor movement still works. There is no silent
+  fallback to the 3-class model.
+* Tracker-to-engine wire encoding: `0` = no gesture, `100 + class` (100–106). Raw legacy
+  states 1..6 are rejected, so an old/new mismatch fails closed instead of pressing buttons.
+* Actions: fist held = left button down/up (drag; 30 s watchdog), open palm held 0.55 s =
+  pause only (never resumes; resume with Ctrl+Alt+P / tray Start / main window Start / tester
+  Activate), left/right wink unchanged (left = left click, right = right click, eyes closed
+  1 s = pause). Peace right-click and like/dislike scroll are wired but **off by default**
+  (`peace_right_click`, `like_dislike_scroll` in `[hand7]`; off until their tests pass).
+* The old 3-class model (`assets/hand_gesture_rf.pkl`, Pinch click/drag, `fist_action`) is
+  **dormant**: set `hand_model = three_class` in `[gestures]` to reproduce the previous
+  behaviour exactly. It is never selected by default.
+* `HandTracker(use_hand7=True)` in `ai_pipeline/hand_kinematics/hand_tracker.py` loads the
+  same 7-class DLL for the Python pipeline (`use_hand7=True` is the default).
 
-Host-side policy (`ai_pipeline/hand_kinematics/hand7/hand7_mapping.py`):
-raw 7-class probabilities (no class is merged or dropped); argmax + rejection
-threshold 0.80 (from the C10 live analysis) + debounce N=5 are configurable;
-only class 2 (fist) maps to the legacy Fist OS trigger; classes 0, 1 (palm),
-3–6 are recognized but map to legacy Neutral (no OS action yet). The old Pinch
-click/drag behavior is removed in the 7-class path (still available in the old
-3-class path). See `HAND7_INTEGRATION.md` and
+Host-side policy (`ai_pipeline/hand_kinematics/hand7/hand7_mapping.py`): raw 7-class
+probabilities (no class is merged or dropped); argmax + rejection threshold 0.80 (from the
+C10 live analysis), debounce N=5, and hysteresis enter 0.85 / stay 0.55 (single-user C10
+replay values, configurable) are all host-side. Only class 2 (fist) maps to the legacy Fist
+OS trigger; the other classes stay recognized as their own wire states. The old Pinch
+click/drag behaviour is removed from the 7-class path (it still exists only in the dormant
+3-class path). See `HAND7_INTEGRATION.md`, `hand7/OS7/design.md` and
 `assets/hand7/README.md` for details and HaGRID license attribution.

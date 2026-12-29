@@ -143,13 +143,29 @@ class Hand7ActionReference:
         actions: List[Action] = []
         cls = self._norm_class(state_or_class)
 
-        # Gap reset: a long stall without on_hand_lost() must not produce stale actions.
-        if self.last_update_t >= 0 and (t - self.last_update_t) > self.cfg.max_gap_seconds:
-            actions.extend(self.on_hand_lost(self.last_update_t))
-            # Treat as freshly lost; caller should provide on_hand_acquired when hand returns.
-            # Keep this frame fail-closed (no action from stale timing).
-            self.last_update_t = t
-            return actions
+        # Gap/clock sanity: ignore non-monotonic timestamps; fail-closed reset on long stalls.
+        if self.last_update_t >= 0:
+            gap = t - self.last_update_t
+            if gap < 0:
+                return actions
+            if gap > self.cfg.max_gap_seconds:
+                if self.fist_down:
+                    actions.append(Action("up", "left"))
+                # Reset timers/state but do not strand the stream permanently.
+                self.fist_down = False
+                self.fist_released_since = -1.0
+                self.fist_max_hold_fired = False
+                self.palm_fired_episode = False
+                self.palm_candidate_since = -1.0
+                self.peace_fired_episode = False
+                self.scroll_last_t = -999.0
+                self.candidate = -1
+                self.candidate_since = t
+                self.confirmed = 0
+                self.hand_lost = False
+                self.last_acquired_t = t  # fresh reacquire guard window
+                self.last_update_t = t
+                return actions
         self.last_update_t = t
 
         # While paused/inhibited/lost, do not advance onset timers.
@@ -159,8 +175,17 @@ class Hand7ActionReference:
                 self.fist_down = False
                 self.last_fist_release_t = t
                 self.fist_released_since = -1.0
+                # Suppress re-press until the fist class actually ends.
+                self.fist_max_hold_fired = True
             # Keep candidate timing fresh so resume cannot fire immediately.
-            self._reset_candidate_timers(t, cls)
+            self.candidate = cls
+            self.candidate_since = t
+            self.palm_candidate_since = -1.0
+            if cls != 5:
+                self.peace_fired_episode = False
+            if cls != 1:
+                self.palm_fired_episode = False
+            self.scroll_last_t = -999.0
             self.confirmed = cls
             return actions
 
@@ -170,6 +195,7 @@ class Hand7ActionReference:
         self.confirmed = confirmed
 
         # Fist drag logic.
+        just_released_fist = False
         if confirmed == 2:
             self.fist_released_since = -1.0
             if (not self.fist_down) and (not self.fist_max_hold_fired) and (t - self.candidate_since + 1e-9 >= self.cfg.fist_onset_s):
@@ -182,6 +208,7 @@ class Hand7ActionReference:
                 self.last_fist_release_t = t
                 self.fist_max_hold_fired = True
                 self.fist_released_since = -1.0
+                just_released_fist = True
         else:
             self.fist_max_hold_fired = False
             if self.fist_down:
@@ -192,11 +219,12 @@ class Hand7ActionReference:
                     self.fist_down = False
                     self.last_fist_release_t = t
                     self.fist_released_since = -1.0
+                    just_released_fist = True
             else:
                 self.fist_released_since = -1.0
 
         # Palm left click (C'): one-shot, never while fist held, lockout after fist release.
-        if self.cfg.palm_click_enabled:
+        if (not just_released_fist) and self.cfg.palm_click_enabled:
             palm_lockout = (t - self.last_fist_release_t) < self.cfg.palm_post_fist_lockout_s
             reacquire_guard = (t - self.last_acquired_t) < self.cfg.palm_reacquire_guard_s
             can_palm = (not self.fist_down) and (not palm_lockout) and (not reacquire_guard)
@@ -217,7 +245,7 @@ class Hand7ActionReference:
             # leaving palm class clears episode in _handle_candidate_change().
 
         # Optional peace right click (PR B) - disabled by default in this reference.
-        if self.cfg.peace_click_enabled and not self.fist_down:
+        if (not just_released_fist) and self.cfg.peace_click_enabled and not self.fist_down:
             if confirmed == 5 and not self.peace_fired_episode:
                 if (t - self.candidate_since + 1e-9 >= self.cfg.peace_onset_s) and ((t - self.last_peace_fire_t + 1e-9) >= self.cfg.peace_refractory_s):
                     actions.append(Action("click_right", "right"))
@@ -225,7 +253,7 @@ class Hand7ActionReference:
                     self.last_peace_fire_t = t
 
         # Optional scroll (PR B) - disabled by default in this reference.
-        if self.cfg.scroll_enabled and not self.fist_down and confirmed in (3, 4):
+        if (not just_released_fist) and self.cfg.scroll_enabled and not self.fist_down and confirmed in (3, 4):
             if t - self.candidate_since + 1e-9 >= self.cfg.scroll_onset_s:
                 if (t - self.scroll_last_t + 1e-9) >= self.cfg.scroll_period_s:
                     delta = self.cfg.scroll_delta if confirmed == 4 else -self.cfg.scroll_delta

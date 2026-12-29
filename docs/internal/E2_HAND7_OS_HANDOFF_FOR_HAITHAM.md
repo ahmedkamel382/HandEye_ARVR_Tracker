@@ -190,18 +190,17 @@ Compatibility note (Addition A): `HandTracker(use_hand7=True)` default output re
 
 Add matching Python ctypes bindings and tester display fields. Keep append-only ABI discipline.
 
-**Action constants (must match `ActionType` / Python bindings):**
-- `OSI_ACTION_NONE = 0`
-- `OSI_ACTION_BUTTON_DOWN = 1` (existing)
-- `OSI_ACTION_BUTTON_UP = 2` (existing)
-- `OSI_ACTION_MOVE = 3` (existing)
-- `OSI_ACTION_CLICK_LEFT = 4` (existing, if present in codebase; verify name)
-- `OSI_ACTION_SCROLL_UP = 5` (add)
-- `OSI_ACTION_SCROLL_DOWN = 6` (add)
+**Action constants (must match actual `osi_capi.h` / `ActionType` / Python bindings):**
+- `OSI_ACTION_BUTTON_DOWN = 0` (existing)
+- `OSI_ACTION_BUTTON_UP = 1` (existing)
+- `OSI_ACTION_CLICK = 2` (existing)
+- `OSI_ACTION_TOGGLE_PAUSE = 3` (existing)
+- `OSI_ACTION_SCROLL_UP = 4` (add, proposed; append-only after existing 0-3)
+- `OSI_ACTION_SCROLL_DOWN = 5` (add, proposed; append-only after existing 0-3)
 
-> Verify exact existing constant names/values in `core_engine/os_integration/capi/osi_capi.h` before editing; preserve existing values and append only.
+> Verified against `core_engine/os_integration/capi/osi_capi.h` (existing 0-3) and `core_engine/os_integration/include/os_integration/types.hpp` (`ActionType {ButtonDown, ButtonUp, Click, TogglePause}`). If a reserved pause/action id is added later, keep scroll ids append-only and update Python bindings/tester together.
 
-### 4.6 Exact `[hand7]` / `[gestures]` INI schema & migration rules (proposed)
+### 4.6 Exact INI schema & migration rules (proposed, grouped by section)
 
 **Migration (`settings_version = 3`):**
 - Silent migration from v2 -> v3.
@@ -209,30 +208,33 @@ Add matching Python ctypes bindings and tester display fields. Keep append-only 
 - Never rewrite calibrated `gaze_region`.
 - `parse_settings()` must validate cross-field rules on load; invalid values fall back to safe defaults (clean startup, no throw/crash).
 
-**Proposed keys/defaults/ranges:**
+**Proposed keys/defaults/ranges (grouped):**
 
-| Key | Type | Default | Valid range / rule |
-|---|---|---:|---|
-| `settings_version` | int | `3` | migrate v2->v3 silently |
-| `hand_model` | enum/string | `hand7` (proposed) | `legacy_3class` or `hand7`; invalid -> safe default |
-| `dll_path` | string | empty / default C10 path | optional override; empty = default C10; missing/invalid DLL => fail closed (no gestures) |
-| `palm_click_enabled` | bool | mode-dependent (see Open Decisions) | only when hand7 active; default ON in Finger-only proposed |
-| `palm_onset_seconds` | float | `0.30` | `> 0`; recommend `>= 0.20` |
-| `palm_refractory_seconds` | float | `1.0` | `>= 0` (recommend `>= 1.0`) |
-| `palm_post_fist_lockout_seconds` | float | `1.0` | `>= 0` |
-| `palm_reacquire_guard_seconds` | float | `0.30` | `>= 0` |
-| `palm_post_click_hold_seconds` | float | `0.15` | `>= 0` |
-| `palm_lookback_seconds` | float | `0.35` (or `0.40`) | must be `>= palm_onset_seconds`; must fit history buffer |
-| `max_gap_seconds` | float | `1.0` (proposed) | `> 0`; on gap reset all onset timers/state (fail closed) |
-| `fist_onset_seconds` | float | `0.10` | `> 0` |
-| `fist_release_seconds` | float | `0.20` | must satisfy `fist_release_seconds > fist_onset_seconds` |
-| `max_hold_seconds` | float | `30.0` | `>= 1.0` |
-| `peace_right_click` | bool | TBD (Open Decision) | hand7 only |
-| `peace_onset_seconds` | float | `0.45` | `> 0` |
-| `peace_refractory_seconds` | float | `1.2` | `>= 0` |
-| `like_dislike_scroll` | bool | TBD | hand7 only |
-| `scroll_period_seconds` | float | `0.25` | `> 0` |
-| `scroll_wheel_delta` | int | `120` | `1..10000` (Windows `WHEEL_DELTA` units per notch; default 120) |
+| Section | Key | Type | Default | Valid range / rule |
+|---|---|---|---:|---|
+| `[app]` | `settings_version` | int | `3` | migrate v2->v3 silently |
+| `[hand7]` | `hand_model` | enum/string | `hand7` (proposed) | `legacy_3class` or `hand7`; invalid -> safe default |
+| `[hand7]` | `dll_path` | string | empty / default C10 path | optional override; empty = default C10; missing/invalid DLL => fail closed (no gestures) |
+| `[gestures]` | `max_gap_seconds` | float | `0.25` (already exists in `settings.cpp`) | `> 0`; on gap reset all onset timers/state (fail closed). (Python reference default is 1.0s; align final value explicitly.) |
+| `[gestures]` | `palm_click_enabled` | bool | mode-dependent (see Open Decisions) | hand7 only; default ON in Finger-only proposed |
+| `[gestures]` | `palm_onset_seconds` | float | `0.30` | `> 0`; recommend `>= 0.20` |
+| `[gestures]` | `palm_refractory_seconds` | float | `1.0` | `>= 0` (recommend `>= 1.0`) |
+| `[gestures]` | `palm_post_fist_lockout_seconds` | float | `1.0` | `>= 0` |
+| `[gestures]` | `palm_reacquire_guard_seconds` | float | `0.30` | `>= 0` |
+| `[gestures]` | `palm_post_click_hold_seconds` | float | `0.15` | `>= 0` |
+| `[gestures]` | `palm_lookback_seconds` | float | `0.35` (or `0.40`) | must be `>= palm_onset_seconds`; must fit history buffer |
+| `[gestures]` | `fist_onset_seconds` | float | `0.10` | `> 0` |
+| `[gestures]` | `fist_release_seconds` | float | `0.20` | must satisfy `fist_release_seconds > fist_onset_seconds` |
+| `[gestures]` | `max_hold_seconds` | float | `30.0` | `>= 1.0` |
+| `[gestures]` | `peace_right_click` | bool | TBD (Open Decision) | hand7 only |
+| `[gestures]` | `peace_onset_seconds` | float | `0.45` | `> 0` |
+| `[gestures]` | `peace_release_seconds` | float | `0.10` | `>= 0` |
+| `[gestures]` | `peace_refractory_seconds` | float | `1.2` | `>= 0` |
+| `[gestures]` | `like_dislike_scroll` | bool | TBD | hand7 only |
+| `[gestures]` | `scroll_onset_seconds` | float | `0.20` | `> 0` |
+| `[gestures]` | `scroll_release_seconds` | float | `0.10` | `>= 0` |
+| `[gestures]` | `scroll_period_seconds` | float | `0.25` | `> 0` |
+| `[gestures]` | `scroll_wheel_delta` | int | `120` | `1..10000` (Windows `WHEEL_DELTA` units per notch; default 120) |
 
 **Cross-field / load validation rules (must enforce on load):**
 - `fist_release_seconds > fist_onset_seconds`
@@ -241,6 +243,8 @@ Add matching Python ctypes bindings and tester display fields. Keep append-only 
 - `scroll_wheel_delta` in `1..10000`
 - `palm_lookback_seconds >= palm_onset_seconds` (and non-negative)
 - no negative durations; bad INI values => fallback to defaults + visible warning/log (no throw)
+
+> Note: `[gestures] max_gap_seconds` already exists in current codebase (`settings.cpp`, default `0.25`). Keep one canonical key/meaning; do not create duplicate gap keys.
 
 ## 5. Haitham's C++ / UI / Tester / Packaging implementation checklist
 

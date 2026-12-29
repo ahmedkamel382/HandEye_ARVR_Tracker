@@ -169,3 +169,47 @@ def test_raw_legacy_ids_are_fail_closed():
     assert kinds(sm.update(0.0, 1)) == []
     assert kinds(sm.update(0.5, 1)) == []
     assert kinds(sm.update(0.9, 1)) == []
+
+
+def test_pause_resume_does_not_leak_palm_onset():
+    sm = Hand7ActionReference(Config(palm_onset_s=0.30, palm_reacquire_guard_s=0.0))
+    sm.on_hand_acquired(0.0)
+    assert kinds(sm.update(0.05, PALM)) == []
+    sm.set_paused(True)
+    assert kinds(sm.update(0.10, PALM)) == []
+    sm.set_paused(False)
+    # First resumed frame must not click instantly; onset restarts.
+    assert kinds(sm.update(0.40, PALM)) == []
+    assert kinds(sm.update(0.70, PALM)) == [("click_left", "left", 0)]
+
+
+def test_pause_resume_does_not_repress_held_fist_without_release():
+    sm = Hand7ActionReference(Config(fist_onset_s=0.10, fist_release_s=0.20))
+    sm.on_hand_acquired(0.0)
+    assert kinds(sm.update(0.00, FIST)) == []
+    assert kinds(sm.update(0.10, FIST)) == [("down", "left", 0)]
+    sm.set_paused(True)
+    assert kinds(sm.update(0.20, FIST)) == [("up", "left", 0)]
+    sm.set_paused(False)
+    # Fist never left class; must not re-press until a real release/re-entry.
+    assert kinds(sm.update(0.35, FIST)) == []
+    assert kinds(sm.update(0.50, FIST)) == []
+    assert kinds(sm.update(0.60, NO)) == []
+    assert kinds(sm.update(0.70, FIST)) == []
+    assert kinds(sm.update(0.80, FIST)) == [("down", "left", 0)]
+
+
+def test_gap_reset_does_not_strand_hand_lost_and_ignores_backwards_time():
+    sm = Hand7ActionReference(Config(fist_onset_s=0.10, max_gap_seconds=1.0, palm_reacquire_guard_s=0.0))
+    sm.on_hand_acquired(0.0)
+    assert kinds(sm.update(0.0, FIST)) == []
+    # Gap reset: fail-closed for this frame, but stream must continue.
+    assert kinds(sm.update(2.0, FIST)) == []
+    assert kinds(sm.update(2.1, FIST)) == []
+    assert kinds(sm.update(2.2, FIST)) == [("down", "left", 0)]
+
+    # Backwards timestamp is ignored safely (no crash, no state corruption).
+    assert kinds(sm.update(1.0, FIST)) == []
+    # Forward again: release works normally.
+    assert kinds(sm.update(2.3, NO)) == []
+    assert kinds(sm.update(2.5, NO)) == [("up", "left", 0)]

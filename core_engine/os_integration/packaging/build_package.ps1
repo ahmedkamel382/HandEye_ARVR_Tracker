@@ -101,10 +101,11 @@ if (-not $crt) { throw 'The Visual C++ runtime files were not found in Visual St
 Copy-Item "$($crt.FullName)\*.dll" $Stage
 
 # Python: the standard library, without what an installed app never uses.
+# python-*.exe: GitHub's build machines keep Python's own 25 MB setup program in that folder.
 $python = "$Stage\runtime\python"
 Copy-Tree $pyHome $python @("$pyHome\Doc", "$pyHome\include", "$pyHome\libs", "$pyHome\Scripts", "$pyHome\Tools",
     "$pyHome\Lib\site-packages", "$pyHome\Lib\test", "$pyHome\Lib\idlelib", "$pyHome\Lib\ensurepip",
-    "$pyHome\Lib\lib2to3", "$pyHome\Lib\turtledemo") @('NEWS.txt', '*_d.dll', '*_d.pyd', '*_d.exe', '*.pdb')
+    "$pyHome\Lib\lib2to3", "$pyHome\Lib\turtledemo") @('NEWS.txt', 'python-*.exe', '*_d.dll', '*_d.pyd', '*_d.exe', '*.pdb')
 Copy-Item "$($crt.FullName)\*.dll" $python
 # The OpenMP runtime, for tl2cgen (gaze in the tester). Windows itself does not have it.
 Copy-Item "$($crt.Parent.FullName)\Microsoft.VC14*.OpenMP\vcomp140.dll" $python
@@ -219,6 +220,8 @@ try {
 }
 $debug = Get-ChildItem $Stage -Recurse -Include '*.pdb', '*_d.dll', '*_d.pyd', '*_d.exe'
 if ($debug) { throw "Debug files in the package: $($debug[0].FullName)" }
+$setupFile = Get-ChildItem $python -File -Filter 'python-*.exe'
+if ($setupFile) { throw "Python's setup program is in the package: $($setupFile[0].FullName)" }
 
 $files = Get-ChildItem $Stage -Recurse -File
 '{0} files, {1:N0} MB' -f $files.Count, (($files | Measure-Object Length -Sum).Sum / 1MB)

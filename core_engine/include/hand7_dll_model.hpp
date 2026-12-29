@@ -2,17 +2,21 @@
 //
 // The DLL keeps the six familiar exports (predict/get_num_*/get_*_type) but
 // returns 7 raw probabilities (classes 0..6). No class is merged or dropped.
-// This adapter applies the host-side policy: rejection threshold 0.80, debounce
-// 5 consecutive frames, and only class 2 (fist) maps to the legacy Fist state
-// (2). Every other class — including palm (1), dislike, like, peace and one —
-// stays recognized (see lastRawClass()) but maps to legacy Neutral (0), because
-// the old Pinch click/drag behavior does not exist in the 7-class path.
+// Host policy (Hand7Policy): a gesture starts at 0.85, stays on at 0.55, needs
+// 5 consecutive frames, and is reported as 0 (none) or 100 + class (101..106).
 #pragma once
 #include "hand_math.hpp"
 
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <memory>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -29,30 +33,39 @@
 
 namespace core {
 
-// Pure host policy for the 7-class model (no DLL): threshold + N-frame debounce +
-// class -> legacy-state mapping. Kept separate so unit tests can drive it exactly.
+// Pure host policy for the 7-class model (no DLL). Matches classify() in
+// ai_pipeline/hand_kinematics/hand7/hand7_mapping.py with seven_class=True,
+// stay_enabled=True, threshold=0.85. Kept separate so unit tests can drive it.
 class Hand7Policy {
 public:
     static constexpr int kClasses = 7;
-    static constexpr double kThreshold = 0.80;
+    static constexpr double kThreshold = 0.85;       // a gesture starts here
+    static constexpr double kStayThreshold = 0.55;   // the stable gesture stays on here
     static constexpr int kDebounce = 5;
+    static constexpr int kStateBase = 100;           // wire state: 0 or 100 + class
 
-    // result: 7 probabilities. state: legacy {0 Neutral, 2 Fist}; raw_class: 0..6.
+    // result: 7 probabilities. state: 0 or 101..106; raw_class: 0..6.
     void update(const double* result, int& state, int& raw_class, double& confidence) {
         int best = 0;
         for (int i = 1; i < kClasses; ++i)
             if (result[i] > result[best]) best = i;
         confidence = result[best];
-        raw_class = confidence >= kThreshold ? best : 0;
+
+        const int held = stable_ > 0 ? stable_ - kStateBase : 0;
+        if (held > 0 && result[held] >= kStayThreshold)
+            raw_class = held;
+        else
+            raw_class = confidence >= kThreshold ? best : 0;
         raw_ = raw_class;
-        int mapped = raw_class == 2 ? 2 : 0;   // fist is the only OS trigger
-        if (mapped == pending_) {
+
+        const int wire = raw_class > 0 ? kStateBase + raw_class : 0;
+        if (wire == pending_) {
             ++count_;
         } else {
-            pending_ = mapped;
+            pending_ = wire;
             count_ = 1;
         }
-        if (count_ >= kDebounce) stable_ = mapped;
+        if (count_ >= kDebounce) stable_ = wire;
         state = stable_;
     }
 
@@ -70,7 +83,7 @@ class Hand7DllModel : public IHandModel {
 public:
     static constexpr int kFeatures = 24;
     static constexpr int kClasses = 7;
-    static constexpr double kThreshold = 0.80;
+    static constexpr double kThreshold = 0.85;
     static constexpr int kDebounce = 5;
 
     explicit Hand7DllModel(const std::string& path) : path_(path) {
@@ -171,8 +184,7 @@ public:
 #endif
     }
 
-    /* Recognized class id (0..6) from the last classify() call, for logging/UI.
-     * IHandModel::classify() can only return the mapped legacy state and confidence. */
+    /* Recognized class id (0..6) from the last classify() call, for logging/UI. */
     int lastRawClass() const {
         std::lock_guard<std::mutex> lock(mutex_);
         return policy_.lastRawClass();
@@ -199,5 +211,32 @@ private:
     std::string display_name_;
     mutable std::mutex mutex_;
 };
+
+// Used when the hand7 DLL is missing or broken: never reports a gesture. Hand
+// landmarks are still tracked, so the fingertip cursor keeps working.
+class NoGestureHandModel : public IHandModel {
+public:
+    void classify(const double*, int& cls, double& confidence) override { cls = 0; confidence = 0.0; }
+    const char* name() const override { return "gestures OFF (hand7 DLL unavailable)"; }
+    bool self_gating() const override { return true; }
+};
+
+// error stays empty when the DLL loaded; otherwise it says why it did not.
+inline std::unique_ptr<IHandModel> loadHand7OrDisabled(const std::string& path, std::string& error) {
+    error.clear();
+#ifdef _WIN32
+    struct QuietLoad {   // a bad DLL must fail, not wait on a "Bad Image" popup
+        DWORD old = 0;
+        QuietLoad() { SetThreadErrorMode(SEM_FAILCRITICALERRORS, &old); }
+        ~QuietLoad() { SetThreadErrorMode(old, nullptr); }
+    } quiet;
+#endif
+    try {
+        return std::unique_ptr<IHandModel>(new Hand7DllModel(path));
+    } catch (const std::exception& e) {
+        error = e.what();
+        return std::unique_ptr<IHandModel>(new NoGestureHandModel());
+    }
+}
 
 }  // namespace core

@@ -11,7 +11,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from hand7_mapping import Debounce, classify  # noqa: E402
+from hand7_mapping import Debounce, classify, decode_state, encode_state  # noqa: E402
 
 THRESHOLD = 0.80
 N = 5
@@ -75,3 +75,25 @@ def test_short_dropout_keeps_stable_fist():
 def test_no_hand_sentinel_is_not_a_gesture():
     from hand7_mapping import map_to_legacy_state
     assert map_to_legacy_state(-1) == 0
+
+
+def test_stay_threshold_and_seven_class_match_cpp_table():
+    # Same case table as core_engine/tests/unit/test_all.cpp
+    # (t_hand7_policy_stay_and_seven_class).
+    fist = [0.0, 0.0, 0.96, 0.02, 0.02, 0.0, 0.0]
+    dip = [0.0, 0.0, 0.58, 0.30, 0.12, 0.0, 0.0]
+    palm = [0.0, 0.94, 0.02, 0.0, 0.04, 0.0, 0.0]
+    db = Debounce(5)
+    states = [classify(fist, db, 0.75, stay_enabled=True,
+                       stay_threshold=0.55, seven_class=True)[0] for _ in range(5)]
+    assert states == [0, 0, 0, 0, 102]
+    st, _conf, raw = classify(dip, db, 0.75, stay_enabled=True,
+                              stay_threshold=0.55, seven_class=True)
+    assert st == 102 and raw == 2
+    db.reset()
+    states = [classify(palm, db, 0.75, stay_enabled=True,
+                       stay_threshold=0.55, seven_class=True)[0] for _ in range(5)]
+    assert states[-1] == 101
+    assert encode_state(0) == 0 and encode_state(1) == 101 and encode_state(6) == 106
+    assert decode_state(0) == 0 and decode_state(102) == 2
+    assert decode_state(1) == -1 and decode_state(2) == -1 and decode_state(6) == -1

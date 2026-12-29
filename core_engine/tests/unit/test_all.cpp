@@ -201,6 +201,36 @@ static void t_hand7_policy() {
     CHECK(run(policy, open, state, raw, conf) == 2);
 }
 
+// Amendment 1(a): optional stay threshold and seven_class output (default OFF keeps t_hand7_policy).
+static void t_hand7_policy_stay_and_seven_class() {
+    const double fist[7] = {0.0, 0.0, 0.96, 0.02, 0.02, 0.0, 0.0};
+    const double dip[7]  = {0.0, 0.0, 0.58, 0.30, 0.12, 0.0, 0.0}; // p2 >= stay 0.55
+    const double palm[7] = {0.0, 0.94, 0.02, 0.0, 0.04, 0.0, 0.0};
+    Hand7Policy::Config cfg;
+    cfg.enter_threshold = 0.75;
+    cfg.stay_enabled = true;
+    cfg.stay_threshold = 0.55;
+    cfg.seven_class = true;
+    Hand7Policy p(cfg);
+    int state = 0, raw = 0; double conf = 0.0;
+    for (int i = 0; i < 5; ++i) p.update_seven(fist, state, raw, conf);
+    CHECK(state == hand7_wire::encode(2));  // 102, never legacy 2
+    CHECK(hand7_wire::decode(state) == 2);
+    p.update_seven(dip, state, raw, conf);
+    CHECK(state == hand7_wire::encode(2));  // stay threshold holds fist through a low dip
+    CHECK(raw == 2);
+    p.reset();
+    for (int i = 0; i < 5; ++i) p.update_seven(palm, state, raw, conf);
+    CHECK(state == hand7_wire::encode(1));  // 101, never legacy 1 (Pinch)
+    CHECK(hand7_wire::decode(state) == 1);
+    CHECK(hand7_wire::decode(0) == 0);
+    CHECK(hand7_wire::decode(1) == -1);      // legacy Pinch rejected
+    CHECK(hand7_wire::decode(2) == -1);      // legacy Fist rejected
+    CHECK(hand7_wire::decode(6) == -1);      // raw class rejected
+    CHECK(hand7_wire::is_legacy_or_raw(1));
+    CHECK(!hand7_wire::is_legacy_or_raw(101));
+}
+
 // A self-gating model must not be overridden by the 0.55 gate or a second vote.
 namespace {
 struct SelfGatingModel : IHandModel {
@@ -1590,6 +1620,7 @@ int main() {
         { "hand: 24 features = Python (golden)", t_hand_features_match_python },
         { "hand: gate, vote, grace period", t_hand_vote_gate_grace },
         { "hand7: policy table (C++ == Python)", t_hand7_policy },
+        { "hand7: stay threshold and seven-class output", t_hand7_policy_stay_and_seven_class },
         { "hand7: self-gating bypass and reset on loss", t_hand7_self_gating_gate_and_reset },
         { "hand: TRACKED / HELD / LOST transitions", t_hand_tracking_state_transitions },
         { "hand: anchors, clamp, geometric fallback", t_hand_anchor_clamp_and_fallback },

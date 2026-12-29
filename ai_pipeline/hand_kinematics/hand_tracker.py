@@ -239,7 +239,7 @@ class HandTracker:
                 sys.path.insert(0, hand7_dir)
             from hand7_mapping import Debounce, classify as hand7_classify
             dll_path = hand7_dll or os.path.join(
-                assets_dir, 'hand7', 'hand_gesture_7class_s5.dll')
+                assets_dir, 'hand7', 'hand_gesture_7class_c10.dll')
             lib = ctypes.CDLL(os.path.abspath(dll_path))   # __cdecl C ABI
             lib.predict.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
             lib.get_num_feature.restype = ctypes.c_int32
@@ -298,7 +298,10 @@ class HandTracker:
                 self.hand7_debounce.reset()
                 self.last_hand7_class = None
                 return 0, 0.0
-            state, confidence, raw = self.hand7_mapping(probs, self.hand7_debounce)
+            state, confidence, raw = self.hand7_mapping(
+                probs, self.hand7_debounce,
+                threshold=0.85, stay_enabled=True, stay_threshold=0.55,
+                seven_class=True)
             self.last_hand7_class = raw
             return state, confidence
         if self.rf is not None:

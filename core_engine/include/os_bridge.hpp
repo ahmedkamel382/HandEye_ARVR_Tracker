@@ -52,6 +52,17 @@ struct OsBridgeConfig {
 
 #ifdef CORE_HAVE_OS_INTEGRATION
 
+// %APPDATA%\HandEyeTracker\os_integration.ini: shared by the tray app, the DSP
+// filter tuning and core_engine's [hand7] dll_path lookup.
+inline std::filesystem::path default_settings_path() {
+    PWSTR p = nullptr;
+    std::filesystem::path out;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &p))) out = p;
+    CoTaskMemFree(p);
+    if (out.empty()) out = std::filesystem::temp_directory_path();
+    return out / L"HandEyeTracker" / L"os_integration.ini";
+}
+
 class OsBridge {
 public:
     // Throws std::runtime_error if another instance is already running (two would fight over the cursor).
@@ -72,7 +83,7 @@ public:
         osi::app::TrayOptions opt;
         opt.dry_run = !cfg.real_mouse;
         opt.start_active = cfg.start_active;
-        opt.settings_path = knownFolder(FOLDERID_RoamingAppData) / L"HandEyeTracker" / L"os_integration.ini";
+        opt.settings_path = default_settings_path();
         opt.log_path = knownFolder(FOLDERID_LocalAppData) / L"HandEyeTracker" / L"handeye_tray.log";
         // The tray's Smoothing menu changes the filter settings: pick them up here.
         opt.on_settings_changed = [this](const osi::Settings& s) {
@@ -125,6 +136,14 @@ public:
 
     // True once the user chose Exit in the tray menu (or the tray failed to start): the engine should stop.
     bool exited() const { return ui_done_.load(); }
+
+    // Fail-closed, visible notice when the 7-class hand model could not be loaded:
+    // gesture actions are already disabled by the caller (DisabledHandModel emits
+    // state 0); cursor movement continues and stays active.
+    void report_hand_model_unavailable(const std::string& why) {
+        osi::app::AppLog::error("hand gesture model unavailable; gesture actions DISABLED, cursor movement still active: " + why);
+        if (tray_) tray_->report_hand_model_unavailable();
+    }
 
     // Releases any held button and closes the tray. Safe to call twice.
     void stop() {
@@ -264,6 +283,7 @@ public:
     explicit OsBridge(const OsBridgeConfig&) {
         std::fprintf(stderr, "[os] OS integration is Windows-only; tracking runs but no mouse output is produced.\n");
     }
+    void report_hand_model_unavailable(const std::string&) {}
     void update(const TrackingResult&) { ++sent_; }
     bool exited() const { return false; }
     void stop() {}

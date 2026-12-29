@@ -148,8 +148,13 @@ struct Config {
     std::string selftest_hand;              // same, hand forest
     std::string hand_forest = "auto";       // auto | treelite | sklearn
     std::string hand_model;                 // explicit hand .pkl (scikit-learn backend); default assets/hand_gesture_rf.pkl
-    bool        hand7 = false;              // --hand7: use the 7-class DLL backend (raw probs, fist-only OS trigger)
-    std::string hand7_dll;                  // optional explicit path to the 7-class DLL
+    bool        hand7 = true;               // product default: 7-class DLL backend (C10); --hand-model-backend three-class or --hand-model FILE turns it off
+    std::string hand7_dll;                  // optional explicit path to the 7-class DLL (default C10, or saved [hand7] dll_path)
+    bool        hand7_seven_class = true;   // emit encoded wire states 0 / 100+class (OS7 default)
+    double      hand7_enter_threshold = 0.85; // single-user derived: C10 replay plateau 0.70-0.94 (design §28)
+    double      hand7_stay_threshold = 0.55;  // single-user derived from C10 guided replay
+    bool        hand7_stay_enabled = true;    // hysteresis stay ON by default (also enabled implicitly in seven_class)
+    int         hand7_debounce = 5;
     bool        check = false;              // --check: diagnose the environment, then exit
     std::string os      = "log";            // log (dry run) | win32 (real mouse)
     bool        start_active = false;       // the OS stage starts paused unless --start-active
@@ -183,6 +188,10 @@ struct Pipeline {
     Stats stats;
     Clock::time_point t0 = Clock::now();
     std::atomic<bool> ai_ready{false}, ai_failed{false}, ai_done{false}, capture_done{false}, source_lost{false}, frame_format_changed{false}, teardown_initiated{false};
+    // Fail-closed hand model: the AI stage keeps running with a DisabledHandModel
+    // (cursor from hand landmarks, state 0 = no gesture). Written before ai_ready.
+    std::atomic<bool> hand_model_unavailable{false};
+    std::string hand_model_error;
     core::TimingWitness* timing_witness = nullptr;
 };
 
@@ -224,9 +233,12 @@ std::string hintFor(const std::string& err, const std::string& site) {
     if (err.find("gaze model") != std::string::npos)
         return "the three gaze models (gesture_model.dll, gaze_pitch.dll, gaze_yaw.dll) must be in <ai-root>/gaze_intent/models, "
                "or pass --gaze-models DIR";
+    if (err.find("hand7") != std::string::npos || err.find("hand_gesture_7class") != std::string::npos)
+        return "the 7-class hand gesture model (assets/hand7/hand_gesture_7class_c10.dll) is missing or invalid; "
+               "reinstall HandEye or pass --hand7-dll FILE (gesture actions stay off until it loads)";
     if (err.find("hand_gesture_rf.pkl") != std::string::npos || err.find("hand model") != std::string::npos)
         return "hand_gesture_rf.pkl is expected in the repo's assets/ folder (or pass --hand-model FILE); "
-               "without it the engine would only have the rough geometric fallback";
+               "without it the three-class fallback is only a rough geometric guess";
     return std::string();
 }
 
@@ -262,14 +274,47 @@ GazeModels makeGazeModels(const Config& cfg) {
 }
 
 // ----------------------------------------------------------- hand model ----
+// Saved [hand7] dll_path from the user's os_integration.ini (S5 selectable by
+// setting). Empty when the file or key is missing; never throws.
+std::string savedHand7DllPath() {
+#ifdef CORE_HAVE_OS_INTEGRATION
+    try {
+        const osi::SettingsLoadResult loaded = osi::load_settings_file(core::default_settings_path());
+        return loaded.settings.gestures.hand7.dll_path;
+    } catch (...) {
+    }
+#endif
+    return {};
+}
+
+// Command line --hand7-dll > saved [hand7] dll_path > pinned C10 default.
+// Relative paths are resolved against the repo / install root (<ai-root>/..).
+// The packaged C10 is SHA-256 enforced by packaging; a missing or invalid DLL
+// fails closed in aiBody (gesture actions off, cursor movement continues).
+std::string resolveHand7Dll(const Config& cfg) {
+    std::string dll = cfg.hand7_dll.empty() ? savedHand7DllPath() : cfg.hand7_dll;
+    if (dll.empty()) dll = "assets/hand7/hand_gesture_7class_c10.dll";
+    const bool absolute = (dll.size() > 1 && dll[1] == ':') || dll[0] == '/' || dll[0] == '\\';
+    if (!absolute) dll = cfg.ai_root + "/../" + dll;
+    return dll;
+}
+
 // Must be called with the GIL held (the scikit-learn backend uses Python).
+// Default: 7-class C10 DLL with seven_class hysteresis (0.85 enter / 0.55 stay, N=5).
+// Explicit three_class (--hand-model-backend three-class / --hand-model FILE):
 // "auto": --hand-model FILE (scikit-learn) > the compiled forest > scikit-learn on assets/hand_gesture_rf.pkl >
 //         the rough geometric fallback (what hand_tracker.py does when the pkl does not exist).
 std::unique_ptr<core::IHandModel> makeHandModel(const Config& cfg) {
     if (cfg.hand7) {
-        const std::string dll = cfg.hand7_dll.empty()
-            ? cfg.ai_root + "/../assets/hand7/hand_gesture_7class_s5.dll" : cfg.hand7_dll;
-        return std::unique_ptr<core::IHandModel>(new core::Hand7DllModel(dll));
+        const std::string dll = resolveHand7Dll(cfg);
+        core::Hand7Policy::Config pc;
+        pc.enter_threshold = cfg.hand7_seven_class ? cfg.hand7_enter_threshold : core::Hand7Policy::kThreshold;
+        pc.debounce = cfg.hand7_debounce;
+        // seven_class keeps hysteresis ON (stay 0.55) per the C10 replay sweep.
+        pc.stay_enabled = cfg.hand7_stay_enabled || cfg.hand7_seven_class;
+        pc.stay_threshold = cfg.hand7_stay_threshold;
+        pc.seven_class = cfg.hand7_seven_class;
+        return std::unique_ptr<core::IHandModel>(new core::Hand7DllModel(dll, pc));
     }
     const bool explicit_pkl = !cfg.hand_model.empty();
 #ifdef CORE_HAVE_HAND_FOREST
@@ -295,7 +340,12 @@ std::unique_ptr<core::IHandModel> makeHandModel(const Config& cfg) {
 
 // Compares the active hand model with scikit-learn's own answers (hand_forest/parity_cases.csv):
 // rows are "f0..f23,class,confidence". The class must match exactly, the confidence within 1e-9.
-int runHandSelfTest(const Config& cfg) {
+int runHandSelfTest(const Config& cfg_in) {
+    // parity_cases.csv is the compiled 3-class hand forest: this self-test always
+    // exercises the explicit three_class backend, independent of the seven-class default.
+    Config cfg = cfg_in;
+    cfg.hand7 = false;
+    cfg.hand7_seven_class = false;
     std::ifstream in(cfg.selftest_hand);
     if (!in) { std::fprintf(stderr, "Cannot open %s\n", cfg.selftest_hand.c_str()); return 1; }
     std::unique_ptr<core::IHandModel> model;
@@ -463,7 +513,20 @@ void aiBody(Pipeline& P) {
             face.load("landmark_extractors", "FaceLandmarkExtractor");
         }
         if (cfg.use_hand) {
-            hand_model = makeHandModel(cfg);
+            try {
+                hand_model = makeHandModel(cfg);
+            } catch (const std::exception& e) {
+                // Fail closed: a missing or invalid 7-class DLL (or any hand model load
+                // failure) must not kill tracking. Cursor movement from the hand
+                // landmarks continues; every gesture state stays 0 (no actions).
+                const std::string msg = shortErr(e.what());
+                std::fprintf(stderr, "[FATAL] hand gesture model unavailable: %s\n"
+                                     "        gesture actions are DISABLED; cursor movement continues.\n",
+                             msg.c_str());
+                P.hand_model_error = msg;
+                P.hand_model_unavailable.store(true);
+                hand_model.reset(new core::DisabledHandModel());
+            }
             if (cfg.hand_roi > 0) {                      // a moving crop cannot be tracked between frames: use IMAGE mode
                 py::object env = py::module_::import("os").attr("environ");
                 if (!env.contains("HAND_RUNNING_MODE")) env["HAND_RUNNING_MODE"] = "IMAGE";
@@ -615,6 +678,10 @@ void aiBody(Pipeline& P) {
             if (!cfg.dsp_record_dir.empty()) r.hand_landmarks = n;
             hand_failed.tracking_state = core::TrackingState::Lost;
             r.hand = (n >= 0) ? handn.process(hand_pts.data(), n) : hand_failed;
+            if (cfg.hand7_seven_class && n >= 0) {
+                if (auto* h7 = dynamic_cast<core::Hand7DllModel*>(hand_model.get()))
+                    r.hand.state = h7->lastStableClass();   // encoded 0 or 100+class, FramePayload unchanged
+            }
 
             // Preview-only: derive the same normalised bbox the Python diagnostic writes,
             // straight from THIS frame's 21 image landmarks. No clamping of bad values.
@@ -705,8 +772,11 @@ void usage() {
 "loop:     --pool N (frames in flight, default 8) | --process-all | --seconds N | --preview\n"
 "          --target-zone left|center|right (preview-only positioning overlay)\n"
 "modules:  --no-gaze | --no-hand | --hand-roi N (experimental crop) | --gaze-models DIR (default <ai-root>/gaze_intent/models)\n"
-"          --hand-forest auto|treelite|sklearn | --hand-model FILE.pkl (default assets/hand_gesture_rf.pkl)\n"
-"          --hand7 [--hand7-dll FILE.dll] (opt-in 7-class DLL; raw probs, fist-only OS trigger)\n"
+"          --hand-forest auto|treelite|sklearn | --hand-model FILE.pkl (three_class only; default assets/hand_gesture_rf.pkl)\n"
+"          --hand-model-backend seven-class|three-class (default seven-class = 7-class C10 DLL; three-class is the dormant legacy path)\n"
+"          --hand7-dll FILE.dll (7-class DLL override, e.g. S5; default pinned C10, or [hand7] dll_path in os_integration.ini)\n"
+"          --hand7-enter-threshold V --hand7-stay-threshold V --hand7-stay-enabled --hand7-debounce N\n"
+"                       (7-class policy; defaults 0.85 / 0.55 / stay on / N=5; --hand7 and --hand7-seven-class are accepted no-ops)\n"
 "          --gaze-diag-log FILE.csv (optional per-frame gaze diagnostic CSV; disabled by default)\n"
 "          --blink-diag-log FILE.csv (optional per-frame blink v2 diagnostic CSV; disabled by default)\n"
 "          --blink-mode hybrid|adaptive_ml|legacy (default hybrid; adaptive_ml uses blink_adaptive_et.dll and falls\n"
@@ -1019,8 +1089,14 @@ Config parseArgs(int argc, char** argv, bool& ok) {
         }
         else if (a == "--selftest-hand-forest") c.selftest_hand = next();
         else if (a == "--hand-forest")    c.hand_forest = next();
-        else if (a == "--hand-model")     c.hand_model = next();
-        else if (a == "--hand7")          c.hand7 = true;
+        else if (a == "--hand-model")     { c.hand_model = next(); c.hand7 = false; c.hand7_seven_class = false; }
+        else if (a == "--hand-model-backend") {
+            const std::string v = next();
+            if (v == "seven-class" || v == "seven_class") { c.hand7 = true; c.hand7_seven_class = true; }
+            else if (v == "three-class" || v == "three_class") { c.hand7 = false; c.hand7_seven_class = false; }
+            else { std::fprintf(stderr, "--hand-model-backend must be seven-class or three-class\n"); ok = false; }
+        }
+        else if (a == "--hand7")          { c.hand7 = true; c.hand7_seven_class = true; }
         else if (a == "--hand7-dll") {
             c.hand7_dll = next();
             if (c.hand7_dll.empty() || c.hand7_dll[0] == '-') {
@@ -1028,8 +1104,14 @@ Config parseArgs(int argc, char** argv, bool& ok) {
                 ok = false;
             } else {
                 c.hand7 = true;
+                c.hand7_seven_class = true;
             }
         }
+        else if (a == "--hand7-seven-class") { c.hand7_seven_class = true; c.hand7 = true; }
+        else if (a == "--hand7-enter-threshold") c.hand7_enter_threshold = std::atof(next());
+        else if (a == "--hand7-stay-threshold")  c.hand7_stay_threshold = std::atof(next());
+        else if (a == "--hand7-stay-enabled")    c.hand7_stay_enabled = true;
+        else if (a == "--hand7-debounce")        c.hand7_debounce = std::max(1, std::atoi(next()));
         else if (a == "--check")          c.check = true;
         else if (a == "--os")             c.os = next();
         else if (a == "--control")        c.os = "win32";
@@ -1180,7 +1262,7 @@ int runCheck(const Config& cfg) {
                 std::snprintf(b, sizeof b, "%s, test class %d (confidence %.2f)", hmodel->name(), pc, pp);
             }
             if (std::string(hmodel->name()).find("geometric") != std::string::npos)
-                warn("hand model", std::string(b) + "  - no hand_gesture_rf.pkl: the pinch/fist decision is a rough guess");
+                warn("hand model", std::string(b) + "  - no hand_gesture_rf.pkl: the three-class fallback is only a rough guess");
             else ok("hand model", b);
         } catch (const std::exception& e) {
             const std::string msg = shortErr(e.what());
@@ -1476,6 +1558,14 @@ int main(int argc, char** argv) {
             writePreReadyFailure(decision.reason, decision.exit_code);
         }
         return decision.exit_code;           // 2 = AI stage failed to start, 130 = interrupted by the user
+    }
+    if (P.hand_model_unavailable.load()) {
+        // Fail-closed hand model: the AI stage is running with DisabledHandModel,
+        // so the cursor still moves from hand landmarks while every gesture state
+        // stays 0. Make the reason visible (stderr/engine.log, tray log + balloon).
+        std::fprintf(stderr, "[FATAL] hand gesture model unavailable; gesture actions DISABLED, cursor movement continues: %s\n",
+                     P.hand_model_error.c_str());
+        if (os) os->report_hand_model_unavailable(P.hand_model_error);
     }
 
     if (witness.enabled()) {

@@ -35,7 +35,7 @@ filters when the Smoothing setting changes (`TrayOptions::on_settings_changed`).
 | `app/` | The app around the library: tray icon, main window with all settings, calibration wizard. Runs inside `core_engine.exe`, and on its own as `handeye_tray.exe`. |
 | `capi/` | `os_integration_capi.dll`: a plain-C interface to `OsController` (used by the tester). |
 | `tester/` | **HandEye Tester**: `HandEyeTester.exe` + a test-bench UI for every part of the system. |
-| `tests/` | 143 library, tray and window tests, 11 C-interface tests and a latency benchmark (no GoogleTest needed). |
+| `tests/` | 149 library, tray and window tests, 11 C-interface tests and a latency benchmark (no GoogleTest needed). |
 
 ### Library files
 
@@ -268,7 +268,7 @@ Warnings (`/W4 /permissive-`) apply only to Engineer 5 targets.
 | Check | Result |
 | --- | --- |
 | Debug and Release builds, MSVC 19.44 `/W4 /permissive-` | 0 warnings |
-| `os_integration_tests` | 143 / 143 passed |
+| `os_integration_tests` | 149 / 149 passed |
 | `os_integration_capi_tests` | 11 / 11 passed |
 | Tester logic (`pytest core_engine/os_integration/tester/tests`) | 187 / 187 passed |
 | `os_integration_benchmark` (Release, 1M frames) | 66 ns per frame p50 |

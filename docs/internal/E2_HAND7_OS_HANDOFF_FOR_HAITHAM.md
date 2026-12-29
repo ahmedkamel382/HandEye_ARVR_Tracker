@@ -1,4 +1,4 @@
-﻿# E2 -> Haitham (OS) Handoff: Hand7 7-Class C10 Model (Python + Spec)
+# E2 -> Haitham (OS) Handoff: Hand7 7-Class C10 Model (Python + Spec)
 
 **Owner of this handoff:** Engineer 2 (Python / hand_kinematics / assets)  
 **Implementation owner (C++/UI/Tester/Packaging/CI):** Haitham (Engineer 5), with Karim for the small `core_engine` hook  
@@ -44,7 +44,7 @@ This is a single, clean, contradiction-free implementation guide. It contains on
 | 0 | `no_gesture` | No action | Normal cursor movement (index fingertip landmark 8) | N/A | Safe default |
 | 6 | `one` | No action (recognized only) | Normal cursor movement (index fingertip landmark 8) | N/A | Reserved/no-op |
 | 2 | `fist` | **Hold-to-drag** (left mouse hold) | Cursor frozen for drag stability with look-back anchor + post-hold | Onset `0.10s` after N=5 policy confirmation; release `0.20s` after fist ends; max-hold watchdog `30.0s`; look-back `0.10s`; post-hold `0.15s` | `ButtonDown` on onset, `ButtonUp` on release/watchdog/safety. Immediately release on hand loss, pause, inhibit, or shutdown. |
-| 1 | `palm` | **One-shot Left Click** (see 2.2) | Cursor frozen at look-back anchor (anchor longer than onset); resume after short post-click hold | Onset `0.30s` after N=5 policy confirmation; refractory `>= 1.0s`; post-click hold `0.15s` (proposed) | One-shot only; never repeats while palm held; must leave palm class before refire. |
+| 1 | `palm` | **One-shot Left Click** (see 2.2) | Cursor frozen at look-back anchor (anchor `0.10s`, longer than onset timing path); resume after short post-click hold | Onset `0.30s` after N=5 policy confirmation; refractory `>= 1.0s`; post-click hold `0.15s` (proposed) | One-shot only; never repeats while palm held; must leave palm class before refire. |
 | 5 | `peace` | One-shot Right Click (PR B candidate) | Cursor frozen (no 30 px escape unfreeze) | Onset `0.45s`, release `0.10s`, refractory `1.2s`, must release before re-firing | **Honest risk flag:** offline HaGRID C10 test matrix showed ~40% `two_up -> peace` leakage and 278 `no_gesture -> peace` frames. Haitham decides ON by default or behind toggle after live desktop testing. |
 | 4 | `like` | Vertical scroll up (PR B candidate) | Cursor frozen while active (no 30 px escape unfreeze) | Onset `0.20s`, release `0.10s`, 1 notch per `0.25s`, delta `+120` (`WHEEL_DELTA`, `MOUSEEVENTF_WHEEL`) | Stops immediately on release, hand loss, or pause. |
 | 3 | `dislike` | Vertical scroll down (PR B candidate) | Cursor frozen while active (no 30 px escape unfreeze) | Onset `0.20s`, release `0.10s`, 1 notch per `0.25s`, delta `-120` (`MOUSEEVENTF_WHEEL`) | Stops immediately on release, hand loss, or pause. |
@@ -58,19 +58,19 @@ Specification for Haitham:
 2. **Onset:** `0.30 s` after the N=5 policy confirmation (longer than fist onset).
 3. **Refractory:** `>= 1.0 s`.
 4. **Episode rule:** must leave the palm class (`state != palm`) before it can fire again; never repeats while the open hand is held.
-5. **Cursor stabilization:** cursor frozen with a look-back anchor longer than the onset (record cursor position when palm candidate first appears and use it, not the finger position at fire time); resume after a short post-click hold.
+5. **Cursor stabilization:** cursor frozen with a look-back anchor longer than the onset (record cursor position when palm candidate first appears and use it, not the finger position at fire time). Concrete look-back window: `0.10 s` (match `lookback_fist_seconds` / fist look-back), applied to the palm candidate anchor; resume after a short post-click hold (`0.15 s` proposed).
 6. **Mandatory interaction rules:**
    - (a) No palm click while fist is held or for a configurable lockout after every fist release (default `1.0 s`), because opening the fist after a drag shows an open palm.
    - (b) No palm click while paused, inhibited, hand lost, or when the hand was just (re)acquired (min `0.3 s` after Detected).
    - (c) A palm click must not start a drag.
    - (d) Physical-mouse and refused-move guards apply as for other actions.
-   - (e) Add a settings toggle for palm click (default ON in Finger-only mode; in Finger-and-eyes mode left wink already clicks, so Haitham decides the default) so users who rest an open hand can disable it.
+   - (e) Add a settings toggle for palm click (default ON in Finger-only mode; in Finger-and-eyes mode left wink already clicks, so Haitham decides the default) so users who rest an open hand can disable it. (The Python reference `Config.palm_click_enabled` default is `True` for convenience; real mode-specific default must follow this product decision.)
 
 **Evidence to cite (single-user, label it):** replay data (single user, one camera, 7 runs, 218.1 s RELAXED+foreign exposure) should be re-run from the recorded CSVs by the evidence owner if CSVs are available: report false palm triggers/min at the chosen thresholds (expected from prior replay summary: 0 at enter >= 0.70 and 1 event / 0.275/min at <= 0.65, **only if re-confirmed**). Palm recall in replay: 599 palm frames (single-user). Offline HaGRID C10 reference (quantitative): palm recall 0.9114 on the test split at threshold 0.75; 12 of 14,681 `no_gesture` frames predicted palm (from existing hand7 evaluation artifacts). 
 
 **Limits (must be stated):** one user, one camera, 218 s, no live click-accuracy or rest-hand data, and the post-fist-release case was NOT measured live.
 
-### 2.3 Explicit UX question for Haitham â€” Left-click without Pinch
+### 2.3 Explicit UX question for Haitham - Left-click without Pinch
 
 - In multimodal mode (*Finger and eyes*), **Left Wink** handles effortless left-clicks while `fist` handles drag.
 - In **Finger only** mode (or when wink-clicks are off), a brief `fist` (`ButtonDown` + `ButtonUp` without moving `> 30 px`) acts as a slow left-click. **Estimate (computed from timing parameters, not measured):** ~`0.63 s` at 30 FPS / ~`0.80 s` at 20 FPS (`N=5` debounce + `0.10 s` onset + `0.20 s` release; actual latency depends on frame rate and model confidence).
@@ -82,7 +82,7 @@ Specification for Haitham:
 
 ## 3. Exact model artifacts, paths, checksums & runtime dependencies
 
-### 3.1 Primary model (C10 high-accuracy) â€” release asset, NOT in git
+### 3.1 Primary model (C10 high-accuracy) - release asset, NOT in git
 - GitHub Release: `hand7-assets-v1` -> `hand_gesture_7class_c10.dll`
 - Size: `68,670,976` bytes (`65.49 MiB`) (release asset fact provided; verify by hash after download)
 - Direct download URL: `https://github.com/ahmedkamel382/HandEye_ARVR_Tracker/releases/download/hand7-assets-v1/hand_gesture_7class_c10.dll`
@@ -93,7 +93,7 @@ Specification for Haitham:
 Compared with origin/first-full-working-demo, a caller that passed use_hand7=True with no hand7_dll previously loaded the committed S5 by default; after this change that same call requires C10 to be present (or an explicit hand7_dll).
 *Proposed alternative (not applied):* default to C10 if present, otherwise raise an explicit error that also mentions the S5 explicit path (or optionally accept an explicit fallback policy) - Haitham/product decides.
 
-### 3.2 Committed compact fallback (S5) â€” in repo
+### 3.2 Committed compact fallback (S5) - in repo
 - Path: `assets/hand7/hand_gesture_7class_s5.dll`
 - Size: `34,679,808` bytes (`33.07 MiB`)
 - SHA-256: `F7509E56E482C30F390A02AEA513E32F812F50AAA8B0C8FF0344AF4373FBDEE2` (matches `assets/hand7/SHA256SUMS.txt`)
@@ -107,7 +107,7 @@ Compared with origin/first-full-working-demo, a caller that passed use_hand7=Tru
 - Exports: `predict`, `get_num_feature` (`24`), `get_num_target` (`1`), `get_num_class` (`7`), `get_threshold_type` (`"float64"`), `get_leaf_output_type` (`"float64"`).
 - Dependency: `KERNEL32.dll` only (per asset record).
 - Input: `double[24]` (same 24 kinematic 3D world-landmark features from `ai_pipeline/hand_kinematics/hand_features.py` / `core_engine/include/hand_math.hpp`).
-- C10 DLL already rounds features to `float32` internally â€” verified `4,300/4,300` parity, max abs err `4.44e-16` in `assets/hand7/c10_parity_report.json`.
+- C10 DLL already rounds features to `float32` internally - verified `4,300/4,300` parity, max abs err `4.44e-16` in `assets/hand7/c10_parity_report.json`.
 
 ### 3.5 Required Python runtime files for packaging & HandEye Tester (DO NOT MISS)
 Haitham must include these when `use_hand7=True` is enabled:
@@ -115,10 +115,12 @@ Haitham must include these when `use_hand7=True` is enabled:
 - `ai_pipeline/hand_kinematics/hand_features.py`
 - `ai_pipeline/hand_kinematics/hand_preprocess.py` (verified present)
 - `ai_pipeline/hand_kinematics/index_tracker.py` (verified present)
-- **`ai_pipeline/hand_kinematics/hand7/hand7_mapping.py`** (required by `hand_tracker.py` when `use_hand7=True`)
-- `ai_pipeline/hand_kinematics/hand7/__init__.py` (if used by package layout; verify during packaging)
+- **`ai_pipeline/hand_kinematics/hand7/hand7_mapping.py`** (required by `hand_tracker.py` when `use_hand7=True`; must be staged by `build_package.ps1`)
+- `ai_pipeline/hand_kinematics/hand7/__init__.py` (optional; only if package layout/import style needs it)
 
-Also stage the model DLL under `assets/hand7/` (C10 primary).
+`ai_pipeline/hand_kinematics/hand7/gesture_actions_reference.py` is a **reference spec only** (for porting semantics to C++); it is **not required at runtime** in `build_package.ps1` and is not wired into the C++ path.
+
+Also stage the model DLL under `assets/hand7/` (C10 primary). Note: `hand_tracker.py` fails closed with `FileNotFoundError` when the default C10 DLL is absent (no S5 fallback); SHA-256 is enforced by launcher/packaging policy (Haitham-owned).
 
 ## 4. Exact host policy math & proposed core <-> OS wire contract
 
@@ -198,6 +200,7 @@ Compatibility note (Addition A): `HandTracker(use_hand7=True)` default output re
 - **Offline HaGRID (quantitative reference):** 23,807 unseen subjects, 29,109 test frames, C10 macro-F1 `0.8683` @ threshold `0.75`, `93.5%` of missed targets fail safely to `no_gesture`, `13.7 us` median latency (from recorded hand7 evaluation artifacts).
 - **Single-user live replay (single-user derived, not general proof):** 7 C10 guided runs, 7,499 frames, 589 fist / 599 palm frames; confidence plateau `0.70-0.94` -> chosen `enter = 0.85`, `stay = 0.55` (single user, one camera). Live recall is optimistic by construction.
 - **Palm click evidence for C':** offline C10 palm recall 0.9114 (test, threshold 0.75) and 12 of 14,681 `no_gesture` frames predicted palm (artifact-derived). Replay false-trigger note is single-user and must be re-run from recorded CSVs if/when used for final threshold claims.
+- **C10 confusion breakdown (per PR review note / c10 report evidence):** Row-0 (`no_gesture`) -> `palm` = 12 frames (9 real `no_gesture` + 3 `stop`); Row-0 -> `peace` = 278 frames (4 real `no_gesture` + 274 folded, including 253/630 = 40.63% FGR from `two_up`). Haitham should treat peace default as an explicit risk/toggle decision.
 
 Do not state anything as verified that was not verified.
 
@@ -233,6 +236,8 @@ An earlier, tested prototype exists as a patch set/zip that can be sent to Haith
 
 Validated by that prototype (reported): `154/154` os_integration tests, `ctest 10/10`, package `+65.76 MiB` (C10 DLL).  
 Not validated by that prototype: no live camera/mouse end-to-end tests, installer not built/signed.
+
+**Warning:** PR #32 is closed/superseded. Do not carry over its prototype C++ quirks when porting fresh (examples reported in review: `hand7_state_mismatch` missing `release_all_buttons()`, `Held` frames advancing onset timers, 13-control Hand page clipping, ledger `GetTickCount64()`). Use this PR #33 Python/spec handoff as the source of truth.
 
 This section is informational only; Haitham implements/owns C++/UI/packaging on `first-full-working-demo`.
 

@@ -1,4 +1,4 @@
-﻿"""Pure-Python host-side mapping for the 7-class hand gesture model.
+"""Pure-Python host-side mapping for the 7-class hand gesture model.
 
 No external dependencies. The DLL returns only raw 7-class probabilities; this
 module holds the policy that turns them into states used by the host:

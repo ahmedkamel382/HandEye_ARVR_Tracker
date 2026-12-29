@@ -1,4 +1,4 @@
-﻿"""Additive tests for hand7 wire encoding helpers and default-compatibility.
+"""Additive tests for hand7 wire encoding helpers and default-compatibility.
 
 These tests prove Addition A:
 - encode_state/decode_state are available

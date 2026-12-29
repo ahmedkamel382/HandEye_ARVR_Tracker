@@ -155,56 +155,106 @@ static void t_hand_vote_gate_grace() {
     CHECK(h.process(pk.p, kHandPacked).ok);
 }
 
-// 7-class host policy: same case table as
-// ai_pipeline/hand_kinematics/hand7/tests/test_hand7_policy_chain.py (keep in sync).
+// 7-class host policy: must match classify(seven_class=True, stay_enabled=True,
+// threshold=0.85) in ai_pipeline/hand_kinematics/hand7/hand7_mapping.py.
+namespace {
+// p[cls] = v, the rest of the mass on one other class (no_gesture unless cls is 0).
+struct Probs {
+    double p[7] = {};
+    Probs(int cls, double v) { p[cls] = v; p[cls == 0 ? 1 : 0] = 1.0 - v; }
+};
+struct PolicyModel : IHandModel {
+    Hand7Policy policy;
+    void classify(const double*, int& c, double& conf) override {
+        const Probs fist(2, 0.95);
+        int raw = 0;
+        policy.update(fist.p, c, raw, conf);
+    }
+    const char* name() const override { return "hand7 policy"; }
+    bool self_gating() const override { return true; }
+    void reset() override { policy.reset(); }
+};
+}  // namespace
+
+// A real hand loss resets the policy: the gesture needs 5 new frames.
+static void t_hand7_lost_reset() {
+    PolicyModel model;
+    HandNative h(&model);
+    Packed pk;
+    ModuleOut o;
+    for (int i = 0; i < 5; ++i) o = h.process(pk.p, kHandPacked);
+    CHECK(o.state == 102);
+    for (int i = 0; i < 7; ++i) o = h.process(nullptr, 0);
+    CHECK(o.state == 0);
+    for (int i = 0; i < 4; ++i) CHECK(h.process(pk.p, kHandPacked).state == 0);
+    CHECK(h.process(pk.p, kHandPacked).state == 102);
+}
+
+// Missing or broken DLL: gestures off, cursor still tracked. No C10 file needed.
+static void t_hand7_bad_dll() {
+    std::ofstream("broken_hand7.dll") << "not a dll";
+    for (const char* path : {"no_such_hand7.dll", "broken_hand7.dll"}) {
+        std::string error;
+        auto model = loadHand7OrDisabled(path, error);
+        CHECK(!error.empty());
+        HandNative h(model.get());
+        Packed pk;
+        ModuleOut o;
+        for (int i = 0; i < 8; ++i) o = h.process(pk.p, kHandPacked);
+        CHECK(o.ok && o.detected() && o.state == 0);
+        CHECK_NEAR(o.x, 0.42, 1e-6);
+    }
+    std::remove("broken_hand7.dll");
+}
+
 static void t_hand7_policy() {
-    const double fist[7] = {0.0, 0.0, 0.95, 0.0, 0.05, 0.0, 0.0};
-    const double open[7] = {0.95, 0.0, 0.0, 0.0, 0.05, 0.0, 0.0};
-    const double palm[7] = {0.05, 0.90, 0.02, 0.0, 0.03, 0.0, 0.0};
-    const double foreign[7] = {0.0, 0.0, 0.0, 0.2, 0.0, 0.8, 0.0};
-    const double low[7] = {0.0, 0.0, 0.45, 0.0, 0.55, 0.0, 0.0};
-    auto run = [](Hand7Policy& policy, const double* p, int& state, int& raw, double& conf) {
-        policy.update(p, state, raw, conf);
+    Hand7Policy policy;
+    int state = 0, raw = 0; double conf = 0.0;
+    auto feed = [&](int cls, double v) {
+        const Probs x(cls, v);
+        policy.update(x.p, state, raw, conf);
         return state;
     };
 
-    Hand7Policy policy;
-    int state = 0, raw = 0; double conf = 0.0;
-    const int expect_fist_run[7] = {0, 0, 0, 0, 2, 2, 2};
-    for (int i = 0; i < 7; ++i) CHECK(run(policy, fist, state, raw, conf) == expect_fist_run[i]);
+    // All six gestures: 5-frame wait, then 100 + class.
+    for (int c = 1; c <= 6; ++c) {
+        policy.reset();
+        for (int i = 0; i < 4; ++i) CHECK(feed(c, 0.95) == 0);
+        CHECK(feed(c, 0.95) == 100 + c);
+        CHECK(raw == c);
+    }
+    policy.reset();
+    for (int i = 0; i < 8; ++i) CHECK(feed(0, 0.95) == 0);
 
+    // Start needs 0.85.
     policy.reset();
-    for (int i = 0; i < 6; ++i) CHECK(run(policy, open, state, raw, conf) == 0);
+    for (int i = 0; i < 8; ++i) CHECK(feed(2, 0.849) == 0);
+    policy.reset();
+    for (int i = 0; i < 4; ++i) feed(2, 0.85);
+    CHECK(feed(2, 0.85) == 102);
 
-    policy.reset();
-    CHECK(run(policy, palm, state, raw, conf) == 0); CHECK(raw == 1);
+    // Stays at 0.55; below that it releases after 5 frames.
+    for (int i = 0; i < 8; ++i) CHECK(feed(2, 0.55) == 102);
+    for (int i = 0; i < 4; ++i) CHECK(feed(2, 0.549) == 102);
+    CHECK(feed(2, 0.549) == 0);
 
-    policy.reset();
-    for (int i = 0; i < 8; ++i) CHECK(run(policy, foreign, state, raw, conf) != 2);
+    // Switching gesture: the old one holds until the new one has 5 frames.
+    for (int i = 0; i < 5; ++i) feed(2, 0.95);
+    for (int i = 0; i < 4; ++i) CHECK(feed(4, 0.95) == 102);
+    CHECK(feed(4, 0.95) == 104);
 
+    // Reset forgets the gesture, including the lower stay threshold.
     policy.reset();
-    for (int i = 0; i < 5; ++i) run(policy, fist, state, raw, conf);
-    CHECK(run(policy, low, state, raw, conf) == 2);            // low-confidence blip keeps stable fist
-    CHECK(run(policy, fist, state, raw, conf) == 2);
+    for (int i = 0; i < 8; ++i) CHECK(feed(4, 0.60) == 0);
 
-    // Ahmed's case: 10 fist frames, loss reset, 6 open frames -> every one is 0.
-    policy.reset();
-    for (int i = 0; i < 10; ++i) run(policy, fist, state, raw, conf);
-    CHECK(state == 2);
-    policy.reset();
-    for (int i = 0; i < 6; ++i) CHECK(run(policy, open, state, raw, conf) == 0);
-
-    // Short dropout is not a reset: the stable state is kept.
-    policy.reset();
-    for (int i = 0; i < 5; ++i) run(policy, fist, state, raw, conf);
-    CHECK(run(policy, open, state, raw, conf) == 2);
-    CHECK(run(policy, open, state, raw, conf) == 2);
+    t_hand7_lost_reset();
+    t_hand7_bad_dll();
 }
 
 // A self-gating model must not be overridden by the 0.55 gate or a second vote.
 namespace {
 struct SelfGatingModel : IHandModel {
-    int cls = 2;
+    int cls = 102;
     double conf = 0.45;
     int resets = 0;
     void classify(const double*, int& c, double& p) override { c = cls; p = conf; }
@@ -219,9 +269,9 @@ static void t_hand7_self_gating_gate_and_reset() {
     HandNative h(&model);
     Packed pk;
     ModuleOut o = h.process(pk.p, kHandPacked);
-    CHECK(o.state == 2);                                      // 0.45 would have been gated out
+    CHECK(o.state == 102);                                      // 0.45 would have been gated out
     for (int i = 0; i < 5; ++i) o = h.process(pk.p, kHandPacked);
-    CHECK(o.state == 2);                                      // no second 5-frame vote
+    CHECK(o.state == 102);                                      // no second 5-frame vote
     for (int i = 0; i < 7; ++i) o = h.process(nullptr, 0);     // genuine loss
     CHECK(o.state == 0);
     CHECK(model.resets > 0);                                  // policy reset on Lost

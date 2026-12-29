@@ -22,6 +22,10 @@ public:
         ++buttons;
         return true;
     }
+    bool scroll(std::int32_t) noexcept override {
+        ++buttons;
+        return true;
+    }
     long long moves = 0;
     long long buttons = 0;
 };

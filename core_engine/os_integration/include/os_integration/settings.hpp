@@ -55,16 +55,21 @@ struct AppSettings {
     bool start_active = false; // kept for old files; ignored at startup (only --active / --start-active)
     double physical_mouse_yield_seconds = 1.5;
     double stale_input_seconds = 0.5; // release buttons when frames stop arriving
+    bool sounds = true; // a short sound when mouse control turns on or off
 };
 
 struct Settings {
     MappingSettings mapping;
     StabilizationSettings stabilization;
-    GestureSettings gestures;
+    GestureSettings gestures; // 3-class hand model, and the eyes
+    Hand7Settings hand7;
     FilterSettings hand_filter{1.2, 4.0, 1.0, 0.0};
     FilterSettings gaze_filter{0.4, 8.0, 1.5, 0.15};
     AppSettings app;
 };
+
+// Whether an open palm clicks, with these settings.
+bool palm_clicks(const Settings& settings) noexcept;
 
 // Every problem found, as human-readable messages; empty means valid.
 std::vector<std::string> validate(const Settings& settings);

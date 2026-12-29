@@ -22,7 +22,12 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
+
+namespace osi_hand7_tests { // tests/test_hand7.cpp
+const std::vector<std::pair<const char*, void (*)()>>& all();
+}
 
 #if defined(OSI_HAVE_TRAY)
 namespace osi_tray_tests { // tests/test_tray_app.cpp
@@ -40,6 +45,12 @@ void settings_window_controls_are_consistent();
 void hand_and_gaze_ranges_keep_their_calibration();
 void how_to_use_follows_the_settings();
 void live_view_works_while_paused();
+void live_view_shows_7_class_gestures();
+void pages_fit_the_window();
+void user_toggles_make_a_sound();
+void startup_and_the_switch_are_silent();
+void sounds_are_valid_and_different();
+void launcher_recognises_a_changed_file();
 } // namespace osi_tray_tests
 #endif
 
@@ -164,7 +175,7 @@ std::optional<PixelPoint> last_move_before(const RecordingInputSink& sink, std::
 // Refuses moves but accepts buttons: the case that clicked at the wrong place.
 struct MoveRefusingSink final : IInputSink {
     bool refuse = false;
-    int downs = 0, ups = 0, clicks = 0;
+    int downs = 0, ups = 0, clicks = 0, scrolls = 0;
     std::optional<PixelPoint> at, released_at, clicked_at;
     bool move_to(PixelPoint pixel, AbsolutePoint) noexcept override {
         if (refuse) {
@@ -178,6 +189,10 @@ struct MoveRefusingSink final : IInputSink {
             released_at = at;
         }
         ++(action == ButtonAction::Down ? downs : ups);
+        return true;
+    }
+    bool scroll(std::int32_t) noexcept override {
+        ++scrolls;
         return true;
     }
     ClickResult click(MouseButton) noexcept override {
@@ -1957,6 +1972,14 @@ int main() {
                     "button flags");
         }
     });
+    run_test("win32_scroll_input_is_tagged_and_signed", [] {
+        for (const int delta : {120, -120}) {
+            const INPUT input = win32::make_scroll_input(delta);
+            require(input.type == INPUT_MOUSE && input.mi.dwFlags == MOUSEEVENTF_WHEEL &&
+                        static_cast<int>(input.mi.mouseData) == delta && input.mi.dwExtraInfo == win32::kInjectedInputTag,
+                    "wheel input");
+        }
+    });
     run_test("win32_display_geometry", [] {
         win32::enable_per_monitor_dpi_awareness();
         const auto monitors = win32::enumerate_monitors();
@@ -1997,7 +2020,17 @@ int main() {
              osi_tray_tests::hand_and_gaze_ranges_keep_their_calibration);
     run_test("window_how_to_use_follows_the_settings", osi_tray_tests::how_to_use_follows_the_settings);
     run_test("window_live_view_works_while_paused", osi_tray_tests::live_view_works_while_paused);
+    run_test("window_live_view_shows_7_class_gestures", osi_tray_tests::live_view_shows_7_class_gestures);
+    run_test("window_pages_fit", osi_tray_tests::pages_fit_the_window);
+    run_test("sound_user_toggles_make_a_sound", osi_tray_tests::user_toggles_make_a_sound);
+    run_test("sound_startup_and_the_switch_are_silent", osi_tray_tests::startup_and_the_switch_are_silent);
+    run_test("sound_files_are_valid_and_different", osi_tray_tests::sounds_are_valid_and_different);
+    run_test("launcher_recognises_a_changed_file", osi_tray_tests::launcher_recognises_a_changed_file);
 #endif
+
+    for (const auto& [name, test] : osi_hand7_tests::all()) {
+        run_test((std::string("hand7_") + name).c_str(), test);
+    }
 
     // ================================================================ settings written before the gaze Y-sign fix
     // Version 1 files map y = 0.5 + pitch/60; version 2 maps y = 0.5 - pitch/60, so y_old = 1 - y_new.

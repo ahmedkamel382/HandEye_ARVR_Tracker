@@ -23,7 +23,7 @@
 extern "C" {
 #endif
 
-#define OSI_CAPI_VERSION 4 /* 4: osi_filter_create_ex; 3: osi_set_clicks_enabled; 2: osi_filter_update/reset */
+#define OSI_CAPI_VERSION 5 /* 5: 7-class hand model, scrolling; 4: osi_filter_create_ex; 3: osi_set_clicks_enabled; 2: osi_filter_update/reset */
 #define OSI_MAX_ACTIONS 8
 #define OSI_MAX_EVENTS 256
 
@@ -46,12 +46,20 @@ extern "C" {
 #define OSI_ACTION_BUTTON_UP 1
 #define OSI_ACTION_CLICK 2
 #define OSI_ACTION_TOGGLE_PAUSE 3
+#define OSI_ACTION_SCROLL_UP 4
+#define OSI_ACTION_SCROLL_DOWN 5
+
+/* osi_report.hand_model (osi::HandModel). */
+#define OSI_HAND_MODEL_UNKNOWN 0 /* no gesture seen yet */
+#define OSI_HAND_MODEL_3CLASS 1  /* states 0, 1 pinch, 2 fist */
+#define OSI_HAND_MODEL_HAND7 2   /* states 0, 101..106 */
 
 /* Event kinds from osi_drain_events (osi::SinkEvent::Kind). */
 #define OSI_EVENT_MOVE 0
 #define OSI_EVENT_DOWN 1
 #define OSI_EVENT_UP 2
 #define OSI_EVENT_CLICK 3
+#define OSI_EVENT_SCROLL 4
 
 typedef struct osi_tracker {
     int32_t has_point; /* 0 = no point this frame */
@@ -81,13 +89,19 @@ typedef struct osi_report {
     int32_t unknown_states;
     int32_t confirmed_hand;   /* debounced gesture after this frame */
     int32_t confirmed_eye;
+    /* since version 5 */
+    int32_t hand_model;            /* OSI_HAND_MODEL_* */
+    int32_t confirmed_hand7;       /* 0 none, 1 palm, 2 fist, 3 dislike, 4 like, 5 peace, 6 one */
+    int32_t palm_clicked;
+    int32_t hand7_max_hold_fired;  /* the fist held the button too long; it was released */
+    int32_t hand7_state_mismatch;  /* a state the 7-class model cannot send; buttons were released */
 } osi_report;
 
 typedef struct osi_event {
     int32_t kind;   /* OSI_EVENT_* */
     int32_t button; /* 0 left, 1 right, 2 middle */
     int32_t x;      /* pixel, for moves */
-    int32_t y;
+    int32_t y;      /* wheel movement, for scrolls: 120 is one notch up */
 } osi_event;
 
 typedef struct osi_rect {

@@ -53,7 +53,7 @@ try {
 
     $prevEap = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
-    $checkOut = & "$Folder\core_engine.exe" --check --blink-mode adaptive_ml --video "$tmpAvi" 2>&1
+    $checkOut = & "$Folder\core_engine.exe" --check --blink-mode adaptive_ml --hand7-dll assets/hand7/hand_gesture_7class_c10.dll --video "$tmpAvi" 2>&1
     $checkExit = $LASTEXITCODE
     $ErrorActionPreference = $prevEap
     if ($checkExit -ne 0) { throw "Installed core_engine --check failed (exit code $checkExit): $($checkOut -join "`n")" }
@@ -61,7 +61,7 @@ try {
         throw "Installed core_engine --check did not load adaptive blink: $($checkOut -join "`n")"
     }
 
-    & "$Folder\runtime\python\python.exe" -c "import ctypes; d = ctypes.CDLL(r'$Folder\os_integration_capi.dll'); assert d.osi_version() == 4"
+    & "$Folder\runtime\python\python.exe" -c "import ctypes; d = ctypes.CDLL(r'$Folder\os_integration_capi.dll'); assert d.osi_version() == 5"
     if ($LASTEXITCODE -ne 0) { throw "Installed os_integration_capi.dll smoke test failed (exit code $LASTEXITCODE)" }
     'Smoke test: installed core_engine.exe and os_integration_capi.dll passed under clean PATH'
 } finally {

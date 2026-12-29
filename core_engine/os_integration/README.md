@@ -35,7 +35,7 @@ filters when the Smoothing setting changes (`TrayOptions::on_settings_changed`).
 | `app/` | The app around the library: tray icon, main window with all settings, calibration wizard. Runs inside `core_engine.exe`, and on its own as `handeye_tray.exe`. |
 | `capi/` | `os_integration_capi.dll`: a plain-C interface to `OsController` (used by the tester). |
 | `tester/` | **HandEye Tester**: `HandEyeTester.exe` + a test-bench UI for every part of the system. |
-| `tests/` | 149 library, tray and window tests, 11 C-interface tests and a latency benchmark (no GoogleTest needed). |
+| `tests/` | 193 library, tray, window and 7-gesture tests, 12 C-interface tests and a latency benchmark (no GoogleTest needed). |
 
 ### Library files
 
@@ -76,13 +76,40 @@ struct FramePayload {
   anything outside `[0, 1]` are also treated as "no point".
 * `state` is the **raw** integer from Python. States bypass DSP, as
   `dsp_filter/README.md` specifies.
-  * Hand (`hand_tracker.py`): 0 neutral, 1 pinch, 2 fist.
+  * Hand, 7-gesture model: 0 none, 101 open palm, 102 fist, 103 thumb down, 104 thumb up, 105 peace sign,
+    106 pointing (`hand7_mapping.py: encode_state`). A raw class number (1 to 6) is not valid.
+  * Hand, older 3-gesture model (`hand_tracker.py`): 0 neutral, 1 pinch, 2 fist.
+  * The first gesture decides which model is in use (`hand_model = auto`). After that, a state of the other
+    model releases every button and does nothing (`FrameReport::hand7_state_mismatch`).
   * Gaze (`gaze_intent.py`): −1 calibrating, 0 neutral, 1 left wink, 2 right wink, 3 sustained closure.
   * Any other integer is treated as neutral and counted in `FrameReport::unknown_states`.
 * Frames with a timestamp that isn't finite, or isn't newer than the previous
   frame, are rejected and nothing changes.
 
 ## Gesture → action map (defaults)
+
+**7-gesture hand model** (`Hand7Interpreter`, settings section `[hand7]`)
+
+| Gesture | Must last | Action |
+| --- | --- | --- |
+| Pointing | - | Moves the cursor |
+| Open palm | 0.30 s | One left click. *Finger only* (default) means: only while the cursor follows the finger alone, because a resting hand is often open and a wink already clicks. *Always* and *Never* are on the Hand page. |
+| Fist | 0.10 s | Left button down until the hand opens for 0.20 s: close and open to click, move to **drag** |
+| Peace sign | 0.45 s | One right click. Can be switched off. |
+| Thumb up / down | 0.20 s | Scrolls up / down, one step every 0.25 s while held. Can be switched off. |
+
+* One gesture acts once. After a click, a dropout, a pause or a settings change, the *same* gesture still being made
+  does nothing until another gesture is seen, or none for 0.5 s.
+* Opening the hand after a fist is never a palm click, however long it stays open.
+* A repeated (`Held`) sample keeps a drag, but never starts, clicks or scrolls. A lost hand releases at once.
+* A fist longer than `max_hold_seconds` (30 s) releases the button. Nothing scrolls while a button is down.
+* Clicks land where the finger pointed *before* the hand changed shape (look-back 0.35 s; fist 0.25 s), and a drag is
+  dropped where it was 0.25 s before the hand opened.
+* Differences from `gesture_actions_reference.py`: the model is recognised by itself (`hand_model`), palm clicks have
+  three choices instead of two, a palm works again after the hand was away for a moment, and `dll_path` and
+  `scroll_release_seconds` do not exist because nothing here would use them.
+
+**Eyes, and the older 3-gesture hand model** (`GestureInterpreter`, `[gestures]`)
 
 | Gesture (confirmed after debouncing) | Action |
 | --- | --- |
@@ -160,7 +187,14 @@ new choice has been stable for 0.2 s, so a flickering hand detection can't
 make the cursor jump back and forth. *Hand only* and *gaze only* are also
 available.
 
-### 5. Safety
+### 5. Sounds
+
+Two short bell notes play when mouse control is switched **on** (rising) or **off** (falling): with Ctrl+Alt+P, from
+the window or the tray menu, and when closed eyes pause it. That is the moment the user needs to know about without
+looking. Starting and quitting HandEye, clicks and scrolling stay silent. The sounds are computed in `app/sounds.cpp`;
+no recordings or licences are involved. *Sounds* on the Cursor page (`[app] sounds`) switches them off.
+
+### 6. Safety
 
 | Risk | Protection |
 | --- | --- |
@@ -176,7 +210,7 @@ available.
 | Windows blocks the input | `SendInput` refusals are detected and reported (UIPI: an admin window has focus). |
 | Two instances fight over the cursor | A single-instance mutex prevents it. |
 
-### 6. Calibration wizard (`calibration.hpp`, `app/calibration_wizard.cpp`)
+### 7. Calibration wizard (`calibration.hpp`, `app/calibration_wizard.cpp`)
 
 **Hand range / gaze range**
 
@@ -268,9 +302,9 @@ Warnings (`/W4 /permissive-`) apply only to Engineer 5 targets.
 | Check | Result |
 | --- | --- |
 | Debug and Release builds, MSVC 19.44 `/W4 /permissive-` | 0 warnings |
-| `os_integration_tests` | 149 / 149 passed |
-| `os_integration_capi_tests` | 11 / 11 passed |
-| Tester logic (`pytest core_engine/os_integration/tester/tests`) | 187 / 187 passed |
+| `os_integration_tests` | 193 / 193 passed |
+| `os_integration_capi_tests` | 12 / 12 passed |
+| Tester logic (`pytest core_engine/os_integration/tester/tests`) | 204 / 204 passed |
 | `os_integration_benchmark` (Release, 1M frames) | 66 ns per frame p50 |
 | `os_demo trace` (real cursor, 2 monitors) | 0.00 px max error |
 | `os_demo selftest` | Left, right and middle click and drag all arrived at the exact pixel |
@@ -327,7 +361,7 @@ project's `.venv` (`setup.bat`).
 | --- | --- |
 | Camera check | Only the webcam: picture, frame rate, brightness |
 | Index finger only | Engineer 2's `IndexFingerTracker`: the cursor follows the fingertip, no clicks |
-| Hand + gestures | Engineer 2's `HandTracker`: cursor, pinch (left button / drag), fist (right click) |
+| Hand + gestures | Engineer 2's `HandTracker` with the 7-gesture model: cursor, fist (left button / drag), open palm (click), peace sign (right click), thumb (scroll) |
 | Gaze pointer | Engineer 3's `GazeIntent`: cursor from yaw/pitch (same mapping as the engine), wink clicks |
 | Blinks & winks only | Engineer 3's eye states only; the cursor does not move |
 | Full system | Hand and gaze together, with the engine's rules |
@@ -335,6 +369,9 @@ project's `.venv` (`setup.bat`).
 * The trackers run **unchanged**; their output goes through Engineer 4's 1-Euro
   filter (optional) into **Engineer 5's real `OsController`** via
   `os_integration_capi.dll`.
+* **Hand model.** The 7-gesture model needs `assets/hand7/hand_gesture_7class_c10.dll`, which is a GitHub release
+  file, not part of the repository (see `assets/hand7/README.md`). Without it the tester says so in its log and uses
+  the older pinch and fist model, which can also be chosen under Options.
 * **Simulation** (default) never touches the mouse: a map shows where the
   cursor would go. **Real mouse** starts paused; Esc pauses instantly and
   moving the real mouse takes over for 1.5 s.
@@ -414,5 +451,7 @@ Other tools can drive the controller without C++ through `capi/osi_capi.h`
 * **Calibration ownership (team decision, 22 Nov 2026):** this module's wizard
   and `os_integration.ini` are the only runtime calibration. Engineer 3's
   `run_gaze.py` stays a standalone diagnostic.
-* **Scrolling:** there is no scroll gesture yet. Adding one means a new
-  `ActionType` plus a `MOUSEEVENTF_WHEEL` input.
+* **The 7 gestures still need a person and a camera.** Peace sign and scrolling are on by default (team decision,
+  29 Dec 2026); a gesture that fires by accident in the live test is switched off for the release.
+* **The engine must send the encoded states** (0, 101 to 106). A build of `core_engine` whose `--hand7` still sends 2
+  for a fist is taken for the older model, where a fist is a right click.

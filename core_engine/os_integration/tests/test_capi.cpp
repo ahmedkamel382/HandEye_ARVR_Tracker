@@ -67,7 +67,7 @@ struct Controller {
 int main() {
     run_test("version_and_default_settings", [] {
         require(osi_version() == OSI_CAPI_VERSION, "version mismatch");
-        require(OSI_CAPI_VERSION == 4, "this branch ships C interface version 4");
+        require(OSI_CAPI_VERSION == 5, "this branch ships C interface version 5");
         const std::string ini = default_ini();
         require(ini.find("[gestures]") != std::string::npos && ini.find("pinch_onset_seconds") != std::string::npos,
                 "default INI incomplete");
@@ -115,6 +115,44 @@ int main() {
         }
         require(down && report.confirmed_hand == 1, "pinch not reported");
         require(osi_release_all(c.handle) == 1, "release failed in record mode");
+    });
+    run_test("hand7_states_report_scrolls_clicks_and_mismatches", [] {
+        Controller c("[mapping]\ncursor_source = hand_only\n");
+        osi_set_active(c.handle, 1);
+        osi_report report{};
+        const osi_tracker g = none();
+        double t = 0.0;
+        int ups = 0, downs = 0, palms = 0;
+        const auto show = [&](int state, int frames) {
+            for (int i = 0; i < frames; ++i, t += kDt) {
+                const osi_tracker h = hand(0.5, 0.5, state);
+                osi_update(c.handle, t, &h, &g, &report);
+                palms += report.palm_clicked;
+                for (int a = 0; a < report.action_count; ++a) {
+                    ups += report.action_type[a] == OSI_ACTION_SCROLL_UP;
+                    downs += report.action_type[a] == OSI_ACTION_SCROLL_DOWN;
+                }
+            }
+        };
+        show(0, 5);
+        require(report.hand_model == OSI_HAND_MODEL_UNKNOWN, "model known without a gesture");
+        show(104, 32);
+        require(ups >= 3 && downs == 0 && report.confirmed_hand7 == 4 && report.hand_model == OSI_HAND_MODEL_HAND7, "scroll up");
+        show(103, 32);
+        require(downs >= 3, "scroll down");
+        show(106, 5);
+        show(101, 32);
+        require(palms == 1, "palm click");
+        show(2, 1);
+        require(report.hand7_state_mismatch == 1 && report.unknown_states == 1, "raw state accepted");
+        osi_event events[OSI_MAX_EVENTS];
+        const int32_t n = osi_drain_events(c.handle, events, OSI_MAX_EVENTS);
+        int up = 0, down = 0;
+        for (int32_t i = 0; i < n; ++i) {
+            up += events[i].kind == OSI_EVENT_SCROLL && events[i].y == 120;
+            down += events[i].kind == OSI_EVENT_SCROLL && events[i].y == -120;
+        }
+        require(up == ups && down == downs, "scrolls not recorded");
     });
     run_test("apply_settings_live", [] {
         Controller c;

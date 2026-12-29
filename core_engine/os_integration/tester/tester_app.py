@@ -22,9 +22,9 @@ from typing import Callable, Dict, List, Optional, Tuple
 from PIL import Image, ImageTk
 
 import osi_capi
-from tester_engine import (ENGINE_MATCH, EYE_STATES, HAND_STATES, MODES, REPO, TRACKING_NAMES, IniDoc, TesterConfig,
-                           TesterEngine, effective_speed_deadzone_default, engine_differences, format_value,
-                           gaze_is_uncalibrated, prepare_ai_imports, read_settings, saved_all_monitors,
+from tester_engine import (ENGINE_MATCH, EYE_STATES, HAND7_NAMES, HAND_STATES, MODES, REPO, TRACKING_NAMES, IniDoc,
+                           TesterConfig, TesterEngine, effective_speed_deadzone_default, engine_differences,
+                           format_value, gaze_is_uncalibrated, prepare_ai_imports, read_settings, saved_all_monitors,
                            user_settings_path)
 
 # ----------------------------------------------------------------------------- theme
@@ -154,6 +154,11 @@ VALUE_CONTROLS = {
     "pinch": ("gestures", "pinch_onset_seconds", 0.06, 3),
     "release": ("gestures", "pinch_release_seconds", 0.08, 3),
     "fist": ("gestures", "fist_onset_seconds", 0.3, 3),
+    "palm7": ("hand7", "palm_onset_seconds", 0.3, 3),
+    "fist7": ("hand7", "fist_onset_seconds", 0.1, 3),
+    "open7": ("hand7", "fist_release_seconds", 0.2, 3),
+    "peace7": ("hand7", "peace_onset_seconds", 0.45, 3),
+    "scroll7": ("hand7", "scroll_period_seconds", 0.25, 3),
     "wink": ("gestures", "wink_onset_seconds", 0.25, 3),
     "closure": ("gestures", "closure_onset_seconds", 1.0, 3),
     "h_cut": ("hand_filter", "min_cutoff_hz", 1.2, 3),
@@ -161,6 +166,17 @@ VALUE_CONTROLS = {
     "g_cut": ("gaze_filter", "min_cutoff_hz", 0.4, 3),
     "g_beta": ("gaze_filter", "beta", 8.0, 2),
     "g_dz": ("gaze_filter", "speed_deadzone", 0.15, 2),
+}
+# list or checkbox: (section, key, default)
+CHOICE_CONTROLS = {
+    "source": ("mapping", "cursor_source", "hand_preferred"),
+    "fist_action": ("gestures", "fist_action", "right_click"),
+    "palm_click": ("hand7", "palm_click_enabled", "finger_only"),
+}
+SWITCH_CONTROLS = {
+    "wink_clicks": ("gestures", "wink_clicks", True),
+    "peace_click": ("hand7", "peace_right_click", True),
+    "thumb_scroll": ("hand7", "like_dislike_scroll", True),
 }
 DEFAULT_REGIONS = {"hand_region": (0.15, 0.15, 0.85, 0.85), "gaze_region": (0.25, 0.58, 0.75, 0.82)}
 # slider: (region key, axis 0 = x / 1 = y, slider units per unit of region span)
@@ -374,12 +390,14 @@ class TesterApp:
         self.landmarks_var = tk.BooleanVar(value=True)
         self.zone_var = tk.BooleanVar(value=True)
         self.trail_var = tk.BooleanVar(value=True)
+        self.hand7_var = tk.BooleanVar(value=TesterConfig.hand7)
         self.lowlight_var = tk.BooleanVar(value=TesterConfig.lowlight)
         self.roi_var = tk.BooleanVar(value=TesterConfig.roi_recovery)
-        for text, var in [("Allow clicks (pinch, fist, winks)", self.clicks_var),
+        for text, var in [("Allow clicks and scrolling (hand gestures, winks)", self.clicks_var),
                           ("Smoothing (Engineer 4's 1-Euro filter, like the engine)", self.smooth_var),
                           ("Draw landmarks", self.landmarks_var), ("Draw the hand's active zone", self.zone_var),
                           ("Draw the pointer trail", self.trail_var),
+                          ("Hand: 7-gesture model (off = the older pinch and fist model)", self.hand7_var),
                           ("Hand: low-light enhancement (not in core_engine)", self.lowlight_var),
                           ("Hand: recover a lost hand near its last position (not in core_engine)", self.roi_var)]:
             ttk.Checkbutton(options, text=text, variable=var, command=self._options_changed).pack(anchor="w")
@@ -441,24 +459,47 @@ class TesterApp:
                              state="readonly", width=16)
         combo.pack(side="right")
         combo.bind("<<ComboboxSelected>>", lambda e: ch())
-        s["snap"] = Slider(g, "Pinch and fist snap-back", 0.0, 0.3, "{:.2f} s", ch,
-                           "How far back in time the hand cursor jumps when a click starts.")
         s["g_snap"] = Slider(g, "Wink snap-back", 0.0, 0.6, "{:.2f} s", ch,
                              "The same for gaze. Longer, because the closing eyelid moves the cursor first.")
         s["g_steady"] = Slider(g, "Gaze steady zone", 0, 100, "{:.0f} px", ch,
                                "Gaze movements smaller than this do not move the cursor. 0 = off.")
         s["drag"] = Slider(g, "Drag threshold", 0, 120, "{:.0f} px", ch,
-                           "How far a held pinch must move before it becomes a drag.")
-        g = section(b, "Gestures")
-        s["pinch"] = Slider(g, "Pinch must last", 0.0, 0.3, "{:.2f} s", ch)
-        s["release"] = Slider(g, "Release must last", 0.0, 0.3, "{:.2f} s", ch)
-        s["fist"] = Slider(g, "Fist must last", 0.1, 1.0, "{:.2f} s", ch)
+                           "How far a held fist or pinch must move before it becomes a drag.")
+        g = section(b, "Hand gestures")
+        s["fist7"] = Slider(g, "Fist must last", 0.03, 0.3, "{:.2f} s", ch, "Fist = left button. Hold it to drag.")
+        s["open7"] = Slider(g, "Open hand must last to let go", 0.05, 0.6, "{:.2f} s", ch,
+                            "Always longer than the fist time.")
+        s["palm7"] = Slider(g, "Open palm must last", 0.1, 0.35, "{:.2f} s", ch)
+        self.palm_var = tk.StringVar(value="finger_only")
+        row = ttk.Frame(g, style="Panel.TFrame")
+        row.pack(fill="x", pady=4)
+        ttk.Label(row, text="Open palm clicks", style="Panel.TLabel").pack(side="left")
+        combo = ttk.Combobox(row, values=["finger_only", "true", "false"], textvariable=self.palm_var,
+                             state="readonly", width=16)
+        combo.pack(side="right")
+        combo.bind("<<ComboboxSelected>>", lambda e: ch())
+        wrapped(ttk.Label(g, text="finger_only: not while the eyes can move the cursor too, because a resting hand "
+                                  "is often open.", style="Muted.TLabel"))
+        self.peace_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(g, text="Peace sign: right click", variable=self.peace_var, command=ch).pack(anchor="w")
+        s["peace7"] = Slider(g, "Peace sign must last", 0.2, 1.0, "{:.2f} s", ch)
+        self.scroll_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(g, text="Thumb up or down: scroll", variable=self.scroll_var, command=ch).pack(anchor="w")
+        s["scroll7"] = Slider(g, "Time between scroll steps", 0.05, 1.0, "{:.2f} s", ch)
+        g = section(b, "Eyes")
         s["wink"] = Slider(g, "Wink must last", 0.05, 0.8, "{:.2f} s", ch,
                            "Longer = fewer accidental clicks from normal blinks.")
         self.wink_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(g, text="Click by winking (left eye: left, right eye: right)", variable=self.wink_var,
                         command=ch).pack(anchor="w")
         s["closure"] = Slider(g, "Eyes closed to pause", 0.3, 3.0, "{:.2f} s", ch)
+        g = section(b, "Older 3-gesture hand model", "Used only when the 7-gesture model is switched off in the "
+                                                     "Test tab.")
+        s["snap"] = Slider(g, "Pinch and fist snap-back", 0.0, 0.3, "{:.2f} s", ch,
+                           "How far back in time the hand cursor jumps when a click starts.")
+        s["pinch"] = Slider(g, "Pinch must last", 0.0, 0.3, "{:.2f} s", ch)
+        s["release"] = Slider(g, "Pinch release must last", 0.0, 0.3, "{:.2f} s", ch)
+        s["fist"] = Slider(g, "Fist must last", 0.1, 1.0, "{:.2f} s", ch)
         self.fist_var = tk.StringVar(value="right_click")
         row = ttk.Frame(g, style="Panel.TFrame")
         row.pack(fill="x", pady=4)
@@ -476,6 +517,8 @@ class TesterApp:
         s["g_dz"] = Slider(g, "Gaze speed deadzone", 0.0, 0.5, "{:.2f}", ch,
                            "Ignores small velocity jitter below this noise floor so fixation stays steady.")
         self.sliders: Dict[str, Slider] = s
+        self.choices = {"source": self.source_var, "fist_action": self.fist_var, "palm_click": self.palm_var}
+        self.switches = {"wink_clicks": self.wink_var, "peace_click": self.peace_var, "thumb_scroll": self.scroll_var}
         buttons = section(b, "Settings")
         for text, command in [("Reset to defaults", self.reset_tuning),
                               ("Load my saved settings", self.load_user_settings),
@@ -491,12 +534,14 @@ class TesterApp:
         self.live: Dict[str, ttk.Label] = {}
         groups = [
             ("Hand (Engineer 2)", ["Tracker status", "Freshness", "Pointer", "Gesture", "Confidence",
+                                   "Hand model",
                                    "Python tracker time"]),
             ("Eyes (Engineer 3)", ["Face", "Eye state", "Gaze angle", "Head angle", "Gaze pointer",
                                    "Python tracker time "]),
             ("OS stage (Engineer 5)", ["Cursor follows", "Cursor pixel", "Output", "Confirmed gesture",
                                        "Confirmed eye", "Stuck button"]),
-            ("Counters", ["Left down / up", "Left clicks", "Right clicks", "Middle clicks", "Pauses",
+            ("Counters", ["Left down / up", "Left clicks", "Right clicks", "Middle clicks",
+                          "Scroll up / down", "Pauses",
                           "Refused by Windows", "Invalid landmarks"]),
             ("Quality", ["Frame rate", "Processing", "Brightness", "Camera size"]),
         ]
@@ -537,12 +582,13 @@ class TesterApp:
              "and the 'Where the cursor goes' map. Switch tests while running; the camera stays on."),
             ("Index finger only", "Point with your index finger. The cursor should follow smoothly with no clicks. "
              "Good first test for lighting and camera position."),
-            ("Hand + gestures", "Pinch thumb and index = left button (keep pinching and move to drag). Make a fist "
-             "and hold 0.3 s = right click. The Live data tab counts every action."),
+            ("Hand + gestures", "Fist = left button: close and open for a click, keep it closed and move to drag. Open palm = "
+             "left click. Peace sign = right click. Thumb up or down = scroll while you hold it. Point again between "
+             "two gestures. The Live data tab counts every action."),
             ("Gaze and winks", "Look at the screen with both eyes open for the first second (the eye model "
              "calibrates). Wink deliberately (about half a second) to click; close both eyes for a second to pause."),
-            ("Accuracy test", "Press 'Start accuracy test'. Move the cursor onto each target: click it (pinch, wink "
-             "or fist), or rest on it for 1 s in Index finger mode. You get hits, time and error at the end."),
+            ("Accuracy test", "Press 'Start accuracy test'. Move the cursor onto each target: click it (fist, open "
+             "palm, peace sign or wink), or rest on it for 1 s in Index finger mode. You get hits, time and error at the end."),
             ("Real mouse", "Switch Output to Real mouse, press Activate. Esc pauses instantly; moving the real mouse "
              "takes over for 1.5 s. Do not run the tester and the engine at the same time (one camera)."),
             ("Comparing with core_engine", "The defaults switch off what core_engine does not have: low-light "
@@ -596,7 +642,7 @@ class TesterApp:
             camera = 0
         return dict(mode=self.mode_var.get(), camera_index=camera, width=w, height=h, real_mouse=self.real_var.get(),
                     all_monitors=self.monitors_var.get(), smoothing=self.smooth_var.get(), clicks=self.clicks_var.get(),
-                    lowlight=self.lowlight_var.get(), roi_recovery=self.roi_var.get(),
+                    hand7=self.hand7_var.get(), lowlight=self.lowlight_var.get(), roi_recovery=self.roi_var.get(),
                     index_alpha=self.index_alpha.get(), show_landmarks=self.landmarks_var.get(),
                     show_zone=self.zone_var.get(), show_trail=self.trail_var.get())
 
@@ -611,6 +657,7 @@ class TesterApp:
         self._update_notes()
 
     def match_engine(self):
+        self.hand7_var.set(ENGINE_MATCH["hand7"])
         self.lowlight_var.set(ENGINE_MATCH["lowlight"])
         self.roi_var.set(ENGINE_MATCH["roi_recovery"])
         self.smooth_var.set(ENGINE_MATCH["smoothing"])
@@ -716,8 +763,7 @@ class TesterApp:
     # ---------------------------------------------------------------- tuning
     def _control_values(self) -> dict:
         values = {name: slider.get() for name, slider in self.sliders.items()}
-        values.update(source=self.source_var.get(), fist_action=self.fist_var.get(),
-                      wink_clicks=self.wink_var.get())
+        values.update({name: var.get() for name, var in {**self.choices, **self.switches}.items()})
         return values
 
     def _cancel_tuning_push(self):
@@ -740,10 +786,11 @@ class TesterApp:
                 eff_default = (effective_speed_deadzone_default(doc, section_name, default)
                                if key == "speed_deadzone" else default)
                 self.sliders[name].set(doc.get_float(section_name, key, eff_default))
-            self.source_var.set(doc.get("mapping", "cursor_source") or "hand_preferred")
-            self.fist_var.set(doc.get("gestures", "fist_action") or "right_click")
-            wink = (doc.get("gestures", "wink_clicks") or "true").strip()
-            self.wink_var.set(wink in ("true", "1", "yes", "on"))   # what settings.cpp accepts
+            for name, (section_name, key, default) in CHOICE_CONTROLS.items():
+                self.choices[name].set(doc.get(section_name, key) or default)
+            for name, (section_name, key, default) in SWITCH_CONTROLS.items():
+                value = doc.get(section_name, key) or format_value(default)
+                self.switches[name].set(value in ("true", "1", "yes", "on"))    # what settings.cpp accepts
             self._loaded_values = self._control_values()
         finally:
             self._loading_tuning = False
@@ -761,12 +808,9 @@ class TesterApp:
         for name, (section_name, key, _, decimals) in VALUE_CONTROLS.items():
             if name in edited:
                 doc.set(section_name, key, round(now[name], decimals))
-        if "source" in edited:
-            doc.set("mapping", "cursor_source", now["source"])
-        if "fist_action" in edited:
-            doc.set("gestures", "fist_action", now["fist_action"])
-        if "wink_clicks" in edited:
-            doc.set("gestures", "wink_clicks", "true" if now["wink_clicks"] else "false")
+        for name, (section_name, key, _) in {**CHOICE_CONTROLS, **SWITCH_CONTROLS}.items():
+            if name in edited:
+                doc.set(section_name, key, now[name])
         return doc.text()
 
     def _tuning_ini(self) -> str:
@@ -1005,6 +1049,8 @@ class TesterApp:
         put("Pointer", f"{h.point[0]:.3f}, {h.point[1]:.3f}" if h.point else "-")
         put("Gesture", HAND_STATES.get(h.state, str(h.state)))
         put("Confidence", f"{h.confidence:.2f}")
+        put("Hand model", {osi_capi.HAND_MODEL_HAND7: "7 gestures", osi_capi.HAND_MODEL_3CLASS: "older, 3 gestures"}
+            .get(r.hand_model, "-"))
         put("Python tracker time", f"{h.ms:.1f} ms")
         put("Face", "yes" if g.face else "no", GOOD if g.face else MUTED)
         put("Eye state", EYE_STATES.get(g.state, str(g.state)), WARN if g.state == -1 else TEXT)
@@ -1016,13 +1062,15 @@ class TesterApp:
         put("Cursor pixel", f"{r.cursor[0]}, {r.cursor[1]}" if r.cursor else "-")
         put("Output", ("active" if r.active else "paused") + (" (inhibited)" if r.inhibited else ""),
             GOOD if r.active else WARN)
-        put("Confirmed gesture", HAND_STATES.get(r.confirmed_hand, str(r.confirmed_hand)))
+        put("Confirmed gesture", HAND7_NAMES.get(r.confirmed_hand7, "-")
+            if r.hand_model == osi_capi.HAND_MODEL_HAND7 else HAND_STATES.get(r.confirmed_hand, str(r.confirmed_hand)))
         put("Confirmed eye", EYE_STATES.get(r.confirmed_eye, str(r.confirmed_eye)))
         put("Stuck button", "YES - retrying" if r.release_pending else "no", BAD if r.release_pending else GOOD)
         put("Left down / up", f"{c.left_down} / {c.left_up}")
         put("Left clicks", str(c.left_click))
         put("Right clicks", str(c.right_click))
         put("Middle clicks", str(c.middle_click))
+        put("Scroll up / down", f"{c.scroll_up} / {c.scroll_down}")
         put("Pauses", str(c.pauses))
         put("Refused by Windows", str(c.refused), BAD if c.refused else TEXT)
         put("Invalid landmarks", str(c.invalid_input), WARN if c.invalid_input else TEXT)

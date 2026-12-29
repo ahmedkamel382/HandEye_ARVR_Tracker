@@ -224,6 +224,8 @@ std::string hintFor(const std::string& err, const std::string& site) {
     if (err.find("gaze model") != std::string::npos)
         return "the three gaze models (gesture_model.dll, gaze_pitch.dll, gaze_yaw.dll) must be in <ai-root>/gaze_intent/models, "
                "or pass --gaze-models DIR";
+    if (err.find("hand7 gesture DLL") != std::string::npos)
+        return "put a valid hand_gesture_7class_c10.dll in the repo's assets/hand7/ folder (or pass --hand7-dll FILE)";
     if (err.find("hand_gesture_rf.pkl") != std::string::npos || err.find("hand model") != std::string::npos)
         return "hand_gesture_rf.pkl is expected in the repo's assets/ folder (or pass --hand-model FILE); "
                "without it the engine would only have the rough geometric fallback";
@@ -262,15 +264,16 @@ GazeModels makeGazeModels(const Config& cfg) {
 }
 
 // ----------------------------------------------------------- hand model ----
+static std::string hand7DllPath(const Config& cfg) {
+    return cfg.hand7_dll.empty() ? cfg.ai_root + "/../assets/hand7/hand_gesture_7class_c10.dll" : cfg.hand7_dll;
+}
+
 // Must be called with the GIL held (the scikit-learn backend uses Python).
 // "auto": --hand-model FILE (scikit-learn) > the compiled forest > scikit-learn on assets/hand_gesture_rf.pkl >
 //         the rough geometric fallback (what hand_tracker.py does when the pkl does not exist).
 std::unique_ptr<core::IHandModel> makeHandModel(const Config& cfg) {
-    if (cfg.hand7) {
-        const std::string dll = cfg.hand7_dll.empty()
-            ? cfg.ai_root + "/../assets/hand7/hand_gesture_7class_s5.dll" : cfg.hand7_dll;
-        return std::unique_ptr<core::IHandModel>(new core::Hand7DllModel(dll));
-    }
+    if (cfg.hand7)
+        return std::unique_ptr<core::IHandModel>(new core::Hand7DllModel(hand7DllPath(cfg)));
     const bool explicit_pkl = !cfg.hand_model.empty();
 #ifdef CORE_HAVE_HAND_FOREST
     if (!explicit_pkl && cfg.hand_forest != "sklearn") return std::unique_ptr<core::IHandModel>(new core::TreeliteHandModel());
@@ -463,7 +466,16 @@ void aiBody(Pipeline& P) {
             face.load("landmark_extractors", "FaceLandmarkExtractor");
         }
         if (cfg.use_hand) {
-            hand_model = makeHandModel(cfg);
+            if (cfg.hand7) {                             // a bad DLL must not stop the eyes or the cursor
+                std::string why;
+                hand_model = core::loadHand7OrDisabled(hand7DllPath(cfg), why);
+                if (!why.empty())
+                    std::fprintf(stderr, "[warning] hand gestures are OFF: %s\n"
+                                         "          eyes and cursor keep working (core_engine --hand7 --check shows details)\n",
+                                 shortErr(why.c_str()).c_str());
+            } else {
+                hand_model = makeHandModel(cfg);
+            }
             if (cfg.hand_roi > 0) {                      // a moving crop cannot be tracked between frames: use IMAGE mode
                 py::object env = py::module_::import("os").attr("environ");
                 if (!env.contains("HAND_RUNNING_MODE")) env["HAND_RUNNING_MODE"] = "IMAGE";

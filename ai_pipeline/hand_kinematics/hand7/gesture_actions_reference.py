@@ -73,6 +73,7 @@ class Hand7ActionReference:
         self.last_fist_release_t = -999.0
         self.fist_max_hold_fired = False
         self.palm_fired_episode = False
+        self.palm_blocked_until_leave = False
         self.last_palm_fire_t = -999.0
         self.palm_candidate_since = -1.0
         self.peace_fired_episode = False
@@ -98,6 +99,8 @@ class Hand7ActionReference:
         self.candidate_since = t
         self.palm_candidate_since = -1.0
         self.peace_fired_episode = False
+        # Do not clear palm_blocked_until_leave here: after loss/gap the user must
+        # show a non-palm class before palm can click again.
         self.palm_fired_episode = False
         self.fist_released_since = -1.0
         self.fist_max_hold_fired = False
@@ -111,6 +114,7 @@ class Hand7ActionReference:
         self.fist_released_since = -1.0
         self.fist_max_hold_fired = False
         self.palm_fired_episode = False
+        self.palm_blocked_until_leave = True
         self.palm_candidate_since = -1.0
         self.peace_fired_episode = False
         self.candidate = 0
@@ -132,6 +136,7 @@ class Hand7ActionReference:
             self.peace_fired_episode = False
         if cls != 1:
             self.palm_fired_episode = False
+            self.palm_blocked_until_leave = False
         if cls not in (3, 4):
             self.scroll_last_t = -999.0
 
@@ -156,6 +161,8 @@ class Hand7ActionReference:
                 self.fist_released_since = -1.0
                 self.fist_max_hold_fired = False
                 self.palm_fired_episode = False
+                # After a gap/loss, require a non-palm class before palm can click again.
+                self.palm_blocked_until_leave = True
                 self.palm_candidate_since = -1.0
                 self.peace_fired_episode = False
                 self.scroll_last_t = -999.0
@@ -229,10 +236,11 @@ class Hand7ActionReference:
             reacquire_guard = (t - self.last_acquired_t) < self.cfg.palm_reacquire_guard_s
             can_palm = (not self.fist_down) and (not palm_lockout) and (not reacquire_guard)
             if confirmed == 1:
-                if not can_palm:
-                    # Do not accumulate onset time while guarded/locked out.
+                if not can_palm or self.palm_blocked_until_leave:
+                    # Do not accumulate onset time while guarded/locked out/blocked.
                     self.palm_candidate_since = -1.0
-                    self.palm_fired_episode = False
+                    if not self.palm_blocked_until_leave:
+                        self.palm_fired_episode = False
                 elif not self.palm_fired_episode:
                     if self.palm_candidate_since < 0:
                         self.palm_candidate_since = t  # fresh onset after guard/lockout

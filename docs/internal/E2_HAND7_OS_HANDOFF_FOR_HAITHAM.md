@@ -89,6 +89,10 @@ Specification for Haitham:
 - Expected SHA-256: `155FD14D81AB2D539F08E021B0F0744228350ACD4F24EC3E6BF08D9BF9C833D9` (also recorded in `assets/hand7/SHA256SUMS.txt` as release-only)
 - Expected repo/staged relative path: `assets/hand7/hand_gesture_7class_c10.dll`
 
+**Behavior change (verified in clean-room):** HandTracker(use_hand7=True) now defaults to hand_gesture_7class_c10.dll. If C10 is absent, constructor raises FileNotFoundError with a clear message (fail-closed, no fallback to S5). HandTracker(use_hand7=False) is unaffected. The committed S5 still works when passed explicitly: HandTracker(use_hand7=True, hand7_dll='assets/hand7/hand_gesture_7class_s5.dll').
+Compared with origin/first-full-working-demo, a caller that passed use_hand7=True with no hand7_dll previously loaded the committed S5 by default; after this change that same call requires C10 to be present (or an explicit hand7_dll).
+*Proposed alternative (not applied):* default to C10 if present, otherwise raise an explicit error that also mentions the S5 explicit path (or optionally accept an explicit fallback policy) - Haitham/product decides.
+
 ### 3.2 Committed compact fallback (S5) â€” in repo
 - Path: `assets/hand7/hand_gesture_7class_s5.dll`
 - Size: `34,679,808` bytes (`33.07 MiB`)

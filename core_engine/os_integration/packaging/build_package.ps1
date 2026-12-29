@@ -159,7 +159,8 @@ foreach ($file in @(
 New-Item -ItemType Directory -Force "$Stage\assets\hand7" | Out-Null
 Copy-Item $Hand7DllPath "$Stage\assets\hand7\hand_gesture_7class_c10.dll"
 @"
-# Packaged default settings profile (HandEye_Setup copies it to %APPDATA%\HandEyeTracker\os_integration.ini).
+# Packaged default settings profile (staged in the install folder; the engine's built-in defaults are identical,
+# and a missing %APPDATA% ini is created with these values. Copy it there by hand to pin a user profile).
 # 7-class C10 hand model: fist hold-to-drag, open palm pause-only.
 # peace_right_click and like_dislike_scroll are OFF by default.
 [app]

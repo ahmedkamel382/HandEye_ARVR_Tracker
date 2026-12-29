@@ -2288,14 +2288,14 @@ int main() {
         // ThreeClass is only a dormant explicit opt-in (hand_model = three_class).
         Settings def;
         require(def.gestures.hand_model == HandModel::SevenClass, "code default must be seven_class");
-        // PR B (peace right-click, like/dislike scroll) is OFF by default.
-        require(!def.gestures.hand7.peace_right_click, "peace right-click must default OFF");
-        require(!def.gestures.hand7.like_dislike_scroll, "like/dislike scroll must default OFF");
+        // PR B (peace right-click, like/dislike scroll) is ON by default.
+        require(def.gestures.hand7.peace_right_click, "peace right-click must default ON");
+        require(def.gestures.hand7.like_dislike_scroll, "like/dislike scroll must default ON");
         const std::string v3 = serialize_settings(def);
         require(v3.find("settings_version = 3") != std::string::npos, "v3 settings version");
         require(v3.find("hand_model = seven_class") != std::string::npos, "v3 writes seven_class default");
-        require(v3.find("peace_right_click = false") != std::string::npos, "v3 writes peace switch false");
-        require(v3.find("like_dislike_scroll = false") != std::string::npos, "v3 writes scroll switch false");
+        require(v3.find("peace_right_click = true") != std::string::npos, "v3 writes peace switch true");
+        require(v3.find("like_dislike_scroll = true") != std::string::npos, "v3 writes scroll switch true");
         require(v3.find("[hand7]") != std::string::npos, "v3 writes [hand7]");
         Settings seven = def;
         seven.gestures.hand_model = HandModel::SevenClass;
@@ -2396,11 +2396,13 @@ int main() {
         const auto moves = count(sink, SinkEvent::Kind::Move);
         c.update(seven_frame(Hand7Gesture::NoGesture, std::nullopt, TrackerState::Lost));
         require(count(sink, SinkEvent::Kind::Move) == moves, "cursor must stay when hand lost");
-        // Palm pause-only, never resumes.
+        // Palm: freezes movement for 3 s (actions still work), does not pause control.
         for (int i = 0; i < 25; ++i) c.update(seven_frame(Hand7Gesture::Palm, kCentre, TrackerState::Tracked));
-        require(!c.active(), "palm must pause");
-        for (int i = 0; i < 10; ++i) c.update(seven_frame(Hand7Gesture::NoGesture, kCentre, TrackerState::Tracked));
-        require(!c.active(), "palm release must never resume");
+        require(c.active(), "palm freeze must not pause control");
+        require(count(sink, SinkEvent::Kind::Move) == moves, "palm freeze must stop cursor movement");
+        for (int i = 0; i < 110; ++i) c.update(seven_frame(Hand7Gesture::NoGesture, kCentre, TrackerState::Tracked)); // > 3s
+        c.update(seven_frame(Hand7Gesture::NoGesture, NormalizedPoint{0.9, 0.9}, TrackerState::Tracked));
+        require(c.active(), "control stays active after palm freeze ends");
     });
 
     run_test("hand7: a continued fist is not pressed again after a safety release", [] {
@@ -2497,33 +2499,47 @@ int main() {
         // raw 7-class binary ids 1..6 into OS seven: also rejected (not wire-encoded).
         auto m3 = run_matrix(HandModel::SevenClass, {1, 2, 3, 4, 5, 6});
         require(std::get<0>(m3) && !std::get<1>(m3), "raw ids into OS seven rejected");
-        // Matching builds: seven+seven produces fist drag and palm pause.
+        // Matching builds: seven+seven produces fist drag and palm freeze (palm_paused reported, control stays active).
         auto m4 = run_matrix(HandModel::SevenClass, {102, 102, 102, 102, 102, 102, 102, 102,
                                                     101, 101, 101, 101, 101, 101, 101, 101,
                                                     101, 101, 101, 101, 101, 101, 101, 101,
                                                     101, 101, 101, 101, 101, 101, 101, 101});
         require(!std::get<0>(m4), "matching seven builds: no mismatch");
         require(std::get<2>(m4) > 0, "matching seven builds: fist produces ButtonDown");
-        require(!std::get<5>(m4) && std::get<6>(m4), "matching seven builds: palm pauses");
+        require(std::get<5>(m4) && std::get<6>(m4), "matching seven builds: palm freezes (active, palm_paused reported)");
         // Matching legacy builds unchanged: three+three Pinch still presses.
         auto m5 = run_matrix(HandModel::ThreeClass, {1, 1, 1, 1, 1, 1, 1, 1});
         require(!std::get<0>(m5), "matching three builds: no mismatch");
         require(std::get<2>(m5) > 0, "matching three builds: Pinch produces ButtonDown");
     });
 
-    // --------------------------------------------------- PR B: peace + scroll (gated OFF by default)
-    run_test("hand7 PR B: peace right-click OFF by default; one-shot, 1.2 s refractory, release before refire", [] {
-        require(!Hand7GestureSettings{}.peace_right_click, "peace switch default off");
-        require(!Hand7GestureSettings{}.like_dislike_scroll, "scroll switch default off");
+    // --------------------------------------------------- PR B: peace + scroll (ON by default)
+    run_test("hand7 PR B: peace right-click ON by default; one-shot, 1.2 s refractory, release before refire", [] {
+        require(Hand7GestureSettings{}.peace_right_click, "peace switch default on");
+        require(Hand7GestureSettings{}.like_dislike_scroll, "scroll switch default on");
         struct Fired { double t; Action action; };
         auto feed = [](Hand7GestureInterpreter& h, Hand7Gesture g, double& t, int frames, std::vector<Fired>& out) {
             for (int i = 0; i < frames; ++i, t += kDt) {
                 for (const Action& a : h.update(g, t)) out.push_back({t, a});
             }
         };
-        // Default (OFF): holding peace for 2.4 s produces nothing.
+        // Default (ON): holding peace for 2.4 s produces exactly one right click.
         {
             Hand7GestureInterpreter h(Hand7GestureSettings{});
+            double t = 0.0;
+            std::vector<Fired> out;
+            feed(h, Hand7Gesture::NoGesture, t, 4, out);
+            feed(h, Hand7Gesture::Peace, t, 76, out);
+            feed(h, Hand7Gesture::NoGesture, t, 10, out);
+            require(out.size() == 1, "peace must fire once by default, got " + std::to_string(out.size()));
+            require(out[0].action.type == ActionType::Click && out[0].action.button == MouseButton::Right,
+                    "default peace must emit a right click");
+        }
+        // Switch OFF: holding peace produces nothing.
+        {
+            Hand7GestureSettings off;
+            off.peace_right_click = false;
+            Hand7GestureInterpreter h(off);
             double t = 0.0;
             std::vector<Fired> out;
             feed(h, Hand7Gesture::NoGesture, t, 4, out);
@@ -2610,16 +2626,27 @@ int main() {
                 "peace must fire again after hand loss + release + refractory");
     });
 
-    run_test("hand7 PR B: like/dislike scroll OFF by default; rate limit, direction, stop on release", [] {
+    run_test("hand7 PR B: like/dislike scroll ON by default; rate limit, direction, stop on release", [] {
         struct Fired { double t; Action action; };
         auto feed = [](Hand7GestureInterpreter& h, Hand7Gesture g, double& t, int frames, std::vector<Fired>& out) {
             for (int i = 0; i < frames; ++i, t += kDt) {
                 for (const Action& a : h.update(g, t)) out.push_back({t, a});
             }
         };
-        // Default (OFF): like and dislike do nothing.
+        // Default (ON): like and dislike produce scrolls.
         {
             Hand7GestureInterpreter h(Hand7GestureSettings{});
+            double t = 0.0;
+            std::vector<Fired> out;
+            feed(h, Hand7Gesture::NoGesture, t, 4, out);
+            feed(h, Hand7Gesture::Like, t, 32, out);
+            require(!out.empty(), "scroll must be active by default");
+        }
+        // Switch OFF: inert.
+        {
+            Hand7GestureSettings off;
+            off.like_dislike_scroll = false;
+            Hand7GestureInterpreter h(off);
             double t = 0.0;
             std::vector<Fired> out;
             feed(h, Hand7Gesture::NoGesture, t, 4, out);
@@ -2701,19 +2728,19 @@ int main() {
         const std::size_t before_loss = scroll_events().size();
         for (int i = 0; i < 40; ++i) c.update(frame(Hand7Gesture::Like, std::nullopt, TrackerState::Lost));
         require(scroll_events().size() == before_loss, "scroll must stop on hand loss");
-        // Palm pause (palm is always on): once paused, like must not scroll.
+        // Palm freeze: movement freezes for palm_freeze_seconds, but scroll still works.
         for (int i = 0; i < 30; ++i) c.update(frame(Hand7Gesture::Palm, kCentre, TrackerState::Tracked));
-        require(!c.active(), "palm must pause control");
+        require(c.active(), "palm freeze must not pause control");
         for (int i = 0; i < 20; ++i) c.update(frame(Hand7Gesture::NoGesture, kCentre, TrackerState::Tracked));
-        const std::size_t before_paused = scroll_events().size();
+        const std::size_t before_freeze_scroll = scroll_events().size();
         for (int i = 0; i < 32; ++i) c.update(frame(Hand7Gesture::Like, kCentre, TrackerState::Tracked));
-        require(scroll_events().size() == before_paused, "scroll must not run while paused by palm");
+        require(scroll_events().size() > before_freeze_scroll, "scroll must still run during palm freeze window");
     });
 
-    run_test("hand7 PR B: settings switches default off, round-trip and validate", [] {
+    run_test("hand7 PR B: settings switches default on, round-trip and validate", [] {
         const Settings def;
-        require(!def.gestures.hand7.peace_right_click && !def.gestures.hand7.like_dislike_scroll,
-                "settings defaults must keep PR B off");
+        require(def.gestures.hand7.peace_right_click && def.gestures.hand7.like_dislike_scroll,
+                "settings defaults must keep PR B on");
         require(parse_settings(serialize_settings(def)).warnings.empty(), "defaults serialize cleanly");
         const auto loaded = parse_settings(
             "[hand7]\npeace_right_click = true\nlike_dislike_scroll = true\nscroll_wheel_delta = 60\n");
@@ -2725,7 +2752,7 @@ int main() {
         require(bad.warnings.size() == 2, "bad wheel delta/bool must warn");
         require(bad.settings.gestures.hand7.scroll_wheel_delta == def.gestures.hand7.scroll_wheel_delta,
                 "bad wheel delta keeps default");
-        require(!bad.settings.gestures.hand7.peace_right_click, "bad bool keeps default");
+        require(bad.settings.gestures.hand7.peace_right_click, "bad bool keeps default (on)");
         Settings invalid;
         invalid.gestures.hand7.scroll_wheel_delta = 0;
         require(!validate(invalid).empty(), "programmatic zero wheel delta must be invalid");

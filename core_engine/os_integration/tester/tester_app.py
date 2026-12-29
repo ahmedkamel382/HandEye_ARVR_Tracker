@@ -452,7 +452,7 @@ class TesterApp:
         g = section(b, "Gestures")
         # These three sliders tune the dormant 3-class Pinch/Fist model (legacy
         # settings keys); the tester's Hand + gestures mode uses the 7-class C10
-        # model by default (fist hold-to-drag, open palm pause-only).
+        # model by default (fist hold-to-drag, palm freezes movement for 3 s).
         s["pinch"] = Slider(g, "Pinch must last (3-class only)", 0.0, 0.3, "{:.2f} s", ch)
         s["release"] = Slider(g, "Pinch release must last (3-class only)", 0.0, 0.3, "{:.2f} s", ch)
         s["fist"] = Slider(g, "3-class fist must last", 0.1, 1.0, "{:.2f} s", ch)
@@ -499,7 +499,8 @@ class TesterApp:
                                    "Python tracker time "]),
             ("OS stage (Engineer 5)", ["Cursor follows", "Cursor pixel", "Output", "Confirmed gesture",
                                        "Confirmed eye", "Stuck button"]),
-            ("Counters", ["Left down / up", "Left clicks", "Right clicks", "Middle clicks", "Pauses",
+            ("Counters", ["Left down / up", "Left clicks", "Right clicks", "Middle clicks",
+                          "Scroll up", "Scroll down", "Pauses",
                           "Refused by Windows", "Invalid landmarks"]),
             ("Quality", ["Frame rate", "Processing", "Brightness", "Camera size"]),
         ]
@@ -540,9 +541,10 @@ class TesterApp:
              "and the 'Where the cursor goes' map. Switch tests while running; the camera stays on."),
             ("Index finger only", "Point with your index finger. The cursor should follow smoothly with no clicks. "
              "Good first test for lighting and camera position."),
-            ("Hand + gestures", "7-class C10 model: hold a fist to drag (left button down), open palm pauses "
-             "control (resume with Ctrl+Alt+P or Activate). Peace right-click and like/dislike scroll are off by "
-             "default. The Live data tab counts every action."),
+            ("Hand + gestures", "7-class C10 model: hold a fist to drag (left button down). Open palm freezes "
+             "movement for 3 seconds (you can't move the cursor, but right click, scroll up/down and drag still work); "
+             "movement resumes automatically after 3 s. Peace right-click and like/dislike scroll are on by default. "
+             "The Live data tab counts every action."),
             ("Gaze and winks", "Look at the screen with both eyes open for the first second (the eye model "
              "calibrates). Wink deliberately (about half a second) to click; close both eyes for a second to pause."),
             ("Accuracy test", "Press 'Start accuracy test'. Move the cursor onto each target: click it (wink, or "
@@ -1032,6 +1034,8 @@ class TesterApp:
         put("Left clicks", str(c.left_click))
         put("Right clicks", str(c.right_click))
         put("Middle clicks", str(c.middle_click))
+        put("Scroll up", str(getattr(c, "scroll_up", 0)))
+        put("Scroll down", str(getattr(c, "scroll_down", 0)))
         put("Pauses", str(c.pauses))
         put("Refused by Windows", str(c.refused), BAD if c.refused else TEXT)
         put("Invalid landmarks", str(c.invalid_input), WARN if c.invalid_input else TEXT)

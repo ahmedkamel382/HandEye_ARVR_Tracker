@@ -99,6 +99,11 @@ private:
     enum class Outcome : std::uint8_t { Sent, Skipped, Failed };
 
     bool can_output() const noexcept { return active_ && !inhibited_; }
+    // Palm freeze: movement is blocked for palm_freeze_seconds after palm is
+    // confirmed, but actions (click/scroll/drag) still work.
+    [[nodiscard]] bool is_palm_frozen(double t) const noexcept {
+        return palm_freeze_until_ >= 0.0 && t < palm_freeze_until_;
+    }
     Outcome execute(const Action& action) noexcept;
     bool release(MouseButton button) noexcept;
     void reset_tracking_state() noexcept;
@@ -131,6 +136,8 @@ private:
     bool active_ = false;
     bool inhibited_ = false;
     bool clicks_enabled_ = true;
+    // Movement freeze deadline set when palm is confirmed; -1.0 = not frozen.
+    double palm_freeze_until_ = -1.0;
 };
 
 } // namespace osi

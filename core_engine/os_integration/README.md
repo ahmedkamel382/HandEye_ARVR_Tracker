@@ -97,13 +97,13 @@ struct FramePayload {
 | Gesture (confirmed after policy debounce + onset) | Action |
 | --- | --- |
 | Fist, held (0.10 s onset) | Left button **down**, and up after release (0.20 s). Hold fist and move to **drag**; 30 s watchdog releases it safely. |
-| Open palm (0.55 s onset) | **Pause** control only (`Pause`, never resumes). Resume with Ctrl+Alt+P, Start in the main window, the tray menu, or Activate in the tester. |
+| Open palm (0.55 s onset) | Freeze movement for 3 s; right click, scroll up/down and drag still work during the freeze. Movement resumes automatically after 3 s (no resume command needed). |
 | Left wink (held 0.25 s) | Left click. Winks can be switched off. |
 | Right wink (held 0.25 s) | Right click |
 | Eyes closed (held 1.0 s) | Pause. A gesture never resumes control. |
 | Gaze state −1 (calibrating) | Gaze cursor holds still, as `gaze_intent.py` requests |
-| Peace, held (0.45 s) — **OFF by default** | Right click (one-shot, 1.2 s refractory, must release before re-firing). Enable with `[hand7] peace_right_click = true`. |
-| Like / dislike — **OFF by default** | Scroll up / down while held (1 notch / 0.25 s, 120 = WHEEL_DELTA). Enable with `[hand7] like_dislike_scroll = true`. |
+| Peace, held (0.45 s) — **ON by default** | Right click (one-shot, 1.2 s refractory, must release before re-firing). |
+| Like / dislike — **ON by default** | Scroll up / down while held (1 notch / 0.25 s, 120 = WHEEL_DELTA). |
 
 **7-class policy defaults** (single-user derived from the C10 guided replay, design §28):
 enter threshold **0.85**, stay threshold **0.55** for the held class, N=**5**
@@ -359,7 +359,7 @@ project's `.venv` (`setup.bat`).
 | --- | --- |
 | Camera check | Only the webcam: picture, frame rate, brightness |
 | Index finger only | Engineer 2's `IndexFingerTracker`: the cursor follows the fingertip, no clicks |
-| Hand + gestures | Engineer 2's `HandTracker` with the 7-class C10 model: cursor, fist hold-to-drag, open palm pause-only (peace right-click and like/dislike scroll off by default) |
+| Hand + gestures | Engineer 2's `HandTracker` with the 7-class C10 model: cursor, fist hold-to-drag, open palm freezes movement for 3 s (actions still work), peace right-click and like/dislike scroll on by default |
 | Gaze pointer | Engineer 3's `GazeIntent`: cursor from yaw/pitch (same mapping as the engine), wink clicks |
 | Blinks & winks only | Engineer 3's eye states only; the cursor does not move |
 | Full system | Hand and gaze together, with the engine's rules |
@@ -452,6 +452,6 @@ Other tools can drive the controller without C++ through `capi/osi_capi.h`
 * **Scrolling and peace (PR B):** like/dislike scroll (`ActionType::ScrollUp` /
   `ScrollDown`, Win32 `MOUSEEVENTF_WHEEL`, 120 = WHEEL_DELTA) and peace
   right-click are implemented and tested (one-shot/refractory; rate limit; stop
-  on release, hand loss and pause) but **OFF by default** in code and in the
-  packaged profile until they pass live validation. Enable per user with
-  `[hand7] like_dislike_scroll = true` / `peace_right_click = true`.
+  on release and hand loss) and **ON by default** in code and in the packaged
+  profile. Disable per user with `[hand7] peace_right_click = false` /
+  `[hand7] like_dislike_scroll = false`.

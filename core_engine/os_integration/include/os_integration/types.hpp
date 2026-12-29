@@ -69,11 +69,11 @@ struct Hand7GestureSettings {
     double post_hold_seconds = 0.15;
     double glitch_tolerance_seconds = 0.05;
     double max_gap_seconds = 0.25;
-    // PR B: peace right-click and like/dislike scroll are OFF by default. The
-    // timing values below only take effect when the matching switch is true;
+    // PR B: peace right-click and like/dislike scroll are ON by default.
+    // The timing values below only take effect when the matching switch is true;
     // with the switch false the interpreter row stays disabled (onset = 0).
-    bool peace_right_click = false;
-    bool like_dislike_scroll = false;
+    bool peace_right_click = true;
+    bool like_dislike_scroll = true;
     double peace_onset_seconds = 0.45;
     double peace_release_seconds = 0.10;
     double peace_refractory_seconds = 1.2;
@@ -83,6 +83,10 @@ struct Hand7GestureSettings {
     int scroll_wheel_delta = 120;        // WHEEL_DELTA units per notch
     double lookback_peace_seconds = 0.10;
     double lookback_scroll_seconds = 0.10;
+    // Palm: movement is frozen for this many seconds after the palm is confirmed.
+    // During the freeze the cursor cannot move, but right-click, scroll and drag
+    // actions still work. After the freeze expires, movement resumes automatically.
+    double palm_freeze_seconds = 3.0;
     // Optional override of the 7-class DLL path used by core_engine. Empty =
     // the pinned assets/hand7/hand_gesture_7class_c10.dll (S5 can be selected
     // here or with --hand7-dll).

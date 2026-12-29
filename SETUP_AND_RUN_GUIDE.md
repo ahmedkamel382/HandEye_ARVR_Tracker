@@ -191,11 +191,12 @@ core_engine --control --start-active
 * Make a **fist** to hold the left button down; open the fist to drop. Moving while fisted drags.
   A drag is released automatically after 30 s, and a fist that is still held after a pause, a
   settings change or a lost hand must be opened and made again before it can drag again.
-* Hold an **open palm** for about 0.55 s to pause. The palm is pause-only: it never clicks, drags
-  or resumes. Resume with Ctrl+Alt+P, the tray menu, the main window's Start button, or Activate
-  in the tester.
-* **Peace sign** (= right click) and **like / dislike** (= scroll up / down) do nothing by default:
-  both are gated off in settings (`peace_right_click`, `like_dislike_scroll`) until their tests pass.
+* Hold an **open palm** for about 0.55 s to freeze movement for 3 s. During the freeze the
+  cursor cannot move but right click, scroll up/down and drag still work; movement resumes
+  automatically after 3 s (no resume command needed).
+* **Peace sign** (= right click) and **like / dislike** (= scroll up / down) work by default:
+  both are enabled in settings (`peace_right_click`, `like_dislike_scroll` in `[hand7]`).
+  Disable either with `= false` in the settings file.
 * Left wink = left click, right wink = right click, eyes closed for 1 s = pause/resume.
   (Pinch click/drag no longer exists in the default 7-class model; it is only in the old 3-class
   model, which can be selected explicitly with `hand_model = three_class` in the settings file.)
@@ -327,10 +328,11 @@ what the packaged profile, the tester and the launcher use). It gives 7 classes:
 * Tracker-to-engine wire encoding: `0` = no gesture, `100 + class` (100–106). Raw legacy
   states 1..6 are rejected, so an old/new mismatch fails closed instead of pressing buttons.
 * Actions: fist held = left button down/up (drag; 30 s watchdog), open palm held 0.55 s =
-  pause only (never resumes; resume with Ctrl+Alt+P / tray Start / main window Start / tester
-  Activate), left/right wink unchanged (left = left click, right = right click, eyes closed
-  1 s = pause). Peace right-click and like/dislike scroll are wired but **off by default**
-  (`peace_right_click`, `like_dislike_scroll` in `[hand7]`; off until their tests pass).
+  freezes movement for 3 s (right click, scroll and drag still work during the freeze;
+  movement resumes after 3 s), left/right wink unchanged (left = left click, right =
+  right click, eyes closed 1 s = pause). Peace right-click and like/dislike scroll are
+  **on by default** (`peace_right_click`, `like_dislike_scroll` in `[hand7]`; set to
+  `false` to disable).
 * The old 3-class model (`assets/hand_gesture_rf.pkl`, Pinch click/drag, `fist_action`) is
   **dormant**: set `hand_model = three_class` in `[gestures]` to reproduce the previous
   behaviour exactly. It is never selected by default.

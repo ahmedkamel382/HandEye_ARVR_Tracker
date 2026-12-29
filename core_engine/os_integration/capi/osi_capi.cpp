@@ -53,6 +53,11 @@ public:
         record({OSI_EVENT_CLICK, static_cast<int32_t>(which), 0, 0});
         return real_mouse_ ? injector_.click(which) : ClickResult::Clicked;
     }
+    bool scroll(int delta) noexcept override {
+        // Scroll is not recorded as an osi_event (no scroll event kind in the C
+        // ABI); execute/counting uses the controller report actions instead.
+        return !real_mouse_ || injector_.scroll(delta);
+    }
 
     int32_t drain(osi_event* out, int32_t capacity) noexcept {
         int32_t count = 0;

@@ -386,23 +386,20 @@ void how_to_use_follows_the_settings() {
         return false;
     };
     Settings s;
-    // Default: 7-class C10 model -> fist hold-to-drag and palm pause; no Pinch row;
-    // PR B (peace right-click, like/dislike scroll) is off by default.
+    // Default: 7-class C10 model -> fist hold-to-drag and palm freeze; no Pinch row;
+    // PR B (peace right-click, like/dislike scroll) is ON by default.
     require(has(s, L"Wink") && has(s, L"Fist") && has(s, L"Open palm") && has(s, L"Eyes") &&
-                has(s, L"Index finger"),
+                has(s, L"Index finger") && has(s, L"Peace sign") && has(s, L"Like / dislike"),
             "seven_class defaults");
-    require(!has(s, L"Pinch") && !has(s, L"Peace sign") && !has(s, L"Like / dislike"),
-            "seven_class default must not list dormant/PR B gestures");
-    s.gestures.hand7.peace_right_click = true;
-    s.gestures.hand7.like_dislike_scroll = true;
-    require(has(s, L"Peace sign") && has(s, L"Like / dislike"), "PR B rows appear only when enabled");
+    require(!has(s, L"Pinch"), "seven_class default must not list dormant Pinch gesture");
+    s.gestures.hand7.peace_right_click = false;
+    s.gestures.hand7.like_dislike_scroll = false;
+    require(!has(s, L"Peace sign") && !has(s, L"Like / dislike"), "PR B rows hidden when disabled");
     // Dormant three_class keeps the legacy Pinch / fist_action rows.
     Settings legacy;
     legacy.gestures.hand_model = HandModel::ThreeClass;
     require(has(legacy, L"Pinch") && has(legacy, L"Fist") && !has(legacy, L"Open palm"), "legacy three_class listing");
     s.gestures.wink_clicks = false;
-    s.gestures.hand7.peace_right_click = false;
-    s.gestures.hand7.like_dislike_scroll = false;
     s.mapping.cursor_source = CursorSourceMode::HandOnly;
     require(!has(s, L"Wink") && !has(s, L"Eyes") && has(s, L"Fist") && has(s, L"Open palm"),
             "switched-off eye gestures are not listed");

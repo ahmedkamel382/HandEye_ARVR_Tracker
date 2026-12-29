@@ -286,6 +286,8 @@ const std::vector<Field>& fields() {
                                   [](Settings& s) -> double& { return s.gestures.hand7.palm_onset_seconds; }, 5.0));
         f.push_back(seconds_field("hand7", "palm_release_seconds",
                                   [](Settings& s) -> double& { return s.gestures.hand7.palm_release_seconds; }, 5.0));
+        f.push_back(seconds_field("hand7", "palm_freeze_seconds",
+                                  [](Settings& s) -> double& { return s.gestures.hand7.palm_freeze_seconds; }, 30.0));
         f.push_back(seconds_field("hand7", "max_hold_seconds",
                                   [](Settings& s) -> double& { return s.gestures.hand7.max_hold_seconds; }, 600.0));
         f.push_back(seconds_field("hand7", "lookback_fist_seconds",

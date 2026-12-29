@@ -154,22 +154,23 @@ foreach ($file in @(
 }
 
 # Packaged hand7 profile (v3): the 7-class C10 model is the product default.
-# Fist hold-to-drag and palm pause-only are ON; PR B (peace right-click and
-# like/dislike scroll) stays OFF. Three_class is only a dormant explicit opt-in.
+# Fist hold-to-drag is ON; open palm freezes movement for 3 s (actions still work);
+# PR B (peace right-click and like/dislike scroll) is ON by default.
+# Three_class is only a dormant explicit opt-in.
 New-Item -ItemType Directory -Force "$Stage\assets\hand7" | Out-Null
 Copy-Item $Hand7DllPath "$Stage\assets\hand7\hand_gesture_7class_c10.dll"
 @"
 # Packaged default settings profile (staged in the install folder; the engine's built-in defaults are identical,
 # and a missing %APPDATA% ini is created with these values. Copy it there by hand to pin a user profile).
-# 7-class C10 hand model: fist hold-to-drag, open palm pause-only.
-# peace_right_click and like_dislike_scroll are OFF by default.
+# 7-class C10 hand model: fist hold-to-drag, palm freezes movement for 3 s (actions still work).
+# peace_right_click and like_dislike_scroll are ON by default.
 [app]
 settings_version = 3
 [gestures]
 hand_model = seven_class
 [hand7]
-peace_right_click = false
-like_dislike_scroll = false
+peace_right_click = true
+like_dislike_scroll = true
 fist_onset_seconds = 0.10
 fist_release_seconds = 0.20
 palm_onset_seconds = 0.55
@@ -178,6 +179,7 @@ max_hold_seconds = 30.0
 lookback_fist_seconds = 0.10
 lookback_palm_seconds = 0.10
 post_hold_seconds = 0.15
+palm_freeze_seconds = 3.0
 "@ | Set-Content -Path "$Stage\os_integration_hand7.ini" -Encoding utf8
 
 # Licences of the bundled C++ libraries (the Python packages carry theirs in *.dist-info).

@@ -98,7 +98,7 @@ std::vector<SettingsPage> make_pages() {
         [](Settings& s) -> double& { return s.app.physical_mouse_yield_seconds; }));
 
     SettingsPage hand{L"Hand", L"Point with your index finger. Hold a fist to drag (left button); an open palm "
-                               L"pauses control. Peace right-click and like/dislike scroll stay off by default.", {}};
+                               L"freezes movement for 3 s (actions still work). Peace right-click and like/dislike scroll are on by default.", {}};
     Control reach{Control::Kind::Slider, L"Hand movement", L"Lower: small movements go far. Higher: more precise.",
                   {}, 20.0, 100.0, 5.0, percent};
     reach.get = [](const Settings& s) { return std::abs(s.mapping.hand_region.x_max - s.mapping.hand_region.x_min) * 100.0; };
@@ -140,8 +140,10 @@ std::vector<SettingsPage> make_pages() {
            [](Settings& s) -> double& { return s.gestures.hand7.fist_onset_seconds; });
     add_h7(L"hand7 fist release", L"Must exceed fist onset; longer prevents accidental drops.", 0.15, 0.60, 0.05,
            [](Settings& s) -> double& { return s.gestures.hand7.fist_release_seconds; });
-    add_h7(L"hand7 palm pause", L"Open palm pauses control; palm never resumes.", 0.1, 2.0, 0.05,
+    add_h7(L"hand7 palm onset", L"Open palm freezes cursor movement; actions still work.", 0.1, 2.0, 0.05,
            [](Settings& s) -> double& { return s.gestures.hand7.palm_onset_seconds; });
+    add_h7(L"hand7 palm freeze", L"How long movement stays frozen after palm (seconds).", 0.5, 10.0, 0.5,
+           [](Settings& s) -> double& { return s.gestures.hand7.palm_freeze_seconds; });
     add_h7(L"hand7 max hold", L"Watchdog releases a held mouse button after this long.", 5.0, 120.0, 5.0,
            [](Settings& s) -> double& { return s.gestures.hand7.max_hold_seconds; });
     add_h7(L"hand7 look-back", L"Cursor snap-back before a fist or palm.", 0.0, 0.5, 0.05,

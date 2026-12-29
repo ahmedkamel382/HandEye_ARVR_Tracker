@@ -20,7 +20,7 @@ before the defense without their explicit approval.
     recovery copy; the engine's built-in defaults are identical and a missing
     `%APPDATA%\HandEyeTracker\os_integration.ini` is created with these values):
     `settings_version = 3`, `[gestures] hand_model = seven_class`,
-    `[hand7] peace_right_click = false`, `like_dislike_scroll = false`. `handeye.iss` copies
+    `[hand7] peace_right_click = true`, `like_dislike_scroll = true`. `handeye.iss` copies
     the whole stage into the install folder; it does **not** copy this file to `%APPDATA%`.
   - `HandEye.exe` launcher always passes `--hand-model-backend seven-class` and passes
     `--hand7-dll <install>\assets\hand7\hand_gesture_7class_c10.dll` only after checking the
@@ -43,9 +43,7 @@ before the defense without their explicit approval.
   selects `three_class` on both sides (engine backend and OS setting, see section 6). Deleting
   it is deferred and needs Haitham + Ahmed sign-off (inventory: `design.md` section 24; no
   deletion was done here).
-- **PR B (peace right-click, like/dislike scroll) is implemented and tested but OFF by
-  default** in code, in the packaged profile, and in the gesture rows of the interpreter
-  (switch false -> row onset 0 -> no action, no cursor freeze, no effect on cursor movement).
+- **PR B (peace right-click, like/dislike scroll) is implemented, tested, and ON by default** in code and in the packaged profile.
 - **S5 is selectable, not default.** `--hand7-dll FILE.dll` (for example
   `assets\hand7\hand_gesture_7class_s5.dll`, SHA-256
   `F7509E56E482C30F390A02AEA513E32F812F50AAA8B0C8FF0344AF4373FBDEE2`) loads another 7-class
@@ -70,9 +68,9 @@ before the defense without their explicit approval.
 | --- | --- | --- |
 | `no_gesture` (100), `one` (106) | none | cursor follows landmark 8 normally |
 | **Fist** (102), held | Left `ButtonDown` on onset, `ButtonUp` on release = **hold-to-drag** | onset 0.10 s after policy confirmation; release 0.20 s after the fist ends; 30 s watchdog releases and latches until the fist clearly ends; a fist still held after pause / inhibit / settings apply / hand loss must end before it can press again; cursor freezes/snaps back 0.10 s look-back and returns after 0.15 s post-hold |
-| **Open palm** (101), held | **Pause only** (`ActionType::Pause`, never resumes) | onset 0.55 s after policy confirmation (~0.80 s total at 20 FPS at N=5); one-shot per palm episode; ignored while already paused/inhibited; cursor frozen with its own 0.10 s look-back lock. Resume only with Ctrl+Alt+P, tray Start, main-window Start, or tester Activate/Space |
-| **Peace** (105) - **OFF by default** | Right `Click`, one-shot (only when `[hand7] peace_right_click = true`) | onset 0.45 s, release 0.10 s, refractory 1.2 s, must release before re-firing; no action while hand lost; refractory survives hand loss; cursor freezes only when the switch is on |
-| **Like** (104) / **Dislike** (103) - **OFF by default** | Scroll up / down while held (only when `[hand7] like_dislike_scroll = true`) | onset 0.20 s, 1 notch = `WHEEL_DELTA` 120 per 0.25 s, Win32 `MOUSEEVENTF_WHEEL`; stops on release, hand loss, pause; allowed even when the cursor is off target; cursor freezes only when the switch is on |
+| **Open palm** (101), held | **Freeze movement for 3 s** — cursor cannot move, but right click, scroll up/down, and drag still work during the freeze; movement resumes automatically after 3 s | onset 0.55 s after policy confirmation (~0.80 s total at 20 FPS at N=5); freeze lasts exactly `palm_freeze_seconds` (3.0 s); ignored while hand lost; cursor frozen via `hand7_palm_lock_` with 0.10 s look-back lock |
+| **Peace** (105) - **ON by default** | Right `Click`, one-shot | onset 0.45 s, release 0.10 s, refractory 1.2 s, must release before re-firing; no action while hand lost; refractory survives hand loss; cursor freezes only when the switch is on |
+| **Like** (104) / **Dislike** (103) - **ON by default** | Scroll up / down while held | onset 0.20 s, 1 notch = `WHEEL_DELTA` 120 per 0.25 s, Win32 `MOUSEEVENTF_WHEEL`; stops on release, hand loss, palm freeze; allowed even when the cursor is off target; cursor freezes only when the switch is on |
 | **Left wink** | Left click | existing eye settings unchanged |
 | **Right wink** | Right click | existing eye settings unchanged |
 | **Eyes closed** (held 1.0 s) | Pause | existing eye path; a gesture never resumes control |
@@ -98,9 +96,10 @@ toggle pause / right click).
 | palm onset | 0.55 s | design-chosen (~0.80 s total at 20 FPS with N=5), configurable, not replay-swept |
 | look-back fist / palm / peace / scroll, post-hold | 0.10 s / 0.15 s | design-chosen (existing anchor mechanism), configurable |
 | glitch tolerance / max gap | 0.05 s / 0.25 s | interpreter defaults, configurable |
-| `peace_right_click` / `like_dislike_scroll` | **false / false** | PR B gated off until live validation |
-| peace onset / release / refractory | 0.45 s / 0.10 s / 1.2 s | design-chosen conservative safety values (PR B off) |
-| scroll onset / release / period / wheel delta | 0.20 s / 0.10 s / 0.25 s / 120 | design-chosen conservative values (PR B off); 120 = `WHEEL_DELTA` |
+| `peace_right_click` / `like_dislike_scroll` | **true / true** | PR B on by default; set to `false` to disable |
+| peace onset / release / refractory | 0.45 s / 0.10 s / 1.2 s | design-chosen conservative safety values |
+| scroll onset / release / period / wheel delta | 0.20 s / 0.10 s / 0.25 s / 120 | design-chosen values; 120 = `WHEEL_DELTA` |
+| palm freeze seconds | 3.0 | movement frozen for 3 s after palm confirmation; actions still work |
 | dormant three_class `fist_action`, pinch/fist timings | unchanged from v1.0.0 | old keys preserved and active only in `three_class` |
 
 The thresholds 0.85 / 0.55 and the sweep numbers come from **one user's seven guided C10
@@ -108,7 +107,7 @@ recordings**; they are not a population calibration. The C10 offline confusion m
 separately (about 23% of true fist frames rejected to `no_gesture` at 0.75) disagrees with the
 1.2% seen in the guided CSVs (different data cut) and is documented in `design.md` section 9.1.
 Peak risk from the same offline matrix: `two_up` folds leak into `peace` ~40% and
-`no_gesture -> peace` 278 frames - one reason PR B stays off by default.
+`no_gesture -> peace` 278 frames - one reason PR B was previously gated; now enabled by default pending live validation.
 
 ## 4. Verified in this worktree (what was actually run)
 
@@ -205,9 +204,9 @@ powershell -ExecutionPolicy Bypass -File core_engine\os_integration\packaging\bu
 ## 5. Not verified (what remains open)
 
 - **Live camera / real gestures / real mouse**: no camera and no real mouse input were used.
-  Fist drag feel, palm accidental pauses, peace false right-clicks (including `two_up` leakage),
+  Fist drag feel, palm freeze (3 s) accidental triggers, peace false right-clicks (including `two_up` leakage),
   scroll direction/feel, cursor look-back/snap-back quality and pointing accuracy need Haitham's
-  live test plan (`design.md` section 11). PR B stays off until then.
+  live test plan (`design.md` section 11). PR B is on by default now and still needs live validation.
 - **Other users / unguided conditions / rare events**: thresholds are single-user derived from
   7 guided runs (~9.3 FPS); 11 fist segments and 589 fist frames cannot prove rare false
   positives/negatives over long use. The 23% offline fist-rejection discrepancy is unresolved.
@@ -216,7 +215,7 @@ powershell -ExecutionPolicy Bypass -File core_engine\os_integration\packaging\bu
   (including `assets\hand7\hand_gesture_7class_c10.dll` and `os_integration_hand7.ini`) into
   the install folder, but it does **not** copy `os_integration_hand7.ini` to `%APPDATA%`; the
   engine's built-in defaults already equal that profile (`hand_model = seven_class`, PR B
-  off), so a first run without an INI behaves the same. None of the installer steps were
+  on), so a first run without an INI behaves the same. None of the installer steps were
   executed here.
 - **GUI end-to-end run of the staged package**: `HandEye.exe`/`HandEyeTester.exe` GUI windows,
   tray balloon on `HandModelUnavailable`, and live tray behaviour were not exercised (staged

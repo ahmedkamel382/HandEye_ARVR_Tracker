@@ -46,7 +46,7 @@ MODES: Dict[str, Mode] = {m.key: m for m in [
     Mode("index", "Index finger only", "The cursor follows your index fingertip. No gestures, no clicks. "
          "Uses Engineer 2's IndexFingerTracker.", "index", None, "Engineer 2"),
     Mode("hand", "Hand + gestures", "7-class C10 model: the index fingertip moves the cursor, hold a fist to "
-         "drag (left button), open palm pauses. Peace right-click and like/dislike scroll are off by default. "
+         "drag (left button), open palm freezes movement for 3 s (actions still work). Peace right-click and like/dislike scroll are on by default. "
          "Uses Engineer 2's HandTracker.", "gesture", None, "Engineer 2"),
     Mode("gaze", "Gaze pointer", "The cursor follows where you look; winks click, eyes closed 1 s pauses. "
          "Uses Engineer 3's GazeIntent.", None, "pointer", "Engineer 3"),
@@ -245,6 +245,8 @@ class Counters:
     left_click: int = 0
     right_click: int = 0
     middle_click: int = 0
+    scroll_up: int = 0
+    scroll_down: int = 0
     pauses: int = 0
     frames: int = 0
     refused: int = 0
@@ -1064,6 +1066,12 @@ class TesterEngine:
             elif action == osi_capi.ACTION_CLICK:
                 setattr(c, f"{button}_click", getattr(c, f"{button}_click") + 1)
                 self.event(f"{button.capitalize()} CLICK")
+            elif action == osi_capi.ACTION_SCROLL_UP:
+                c.scroll_up += 1
+                self.event("SCROLL UP (like)")
+            elif action == osi_capi.ACTION_SCROLL_DOWN:
+                c.scroll_down += 1
+                self.event("SCROLL DOWN (dislike)")
         if report.pause_toggled:
             c.pauses += 1
             self.event("Pause gesture: output paused (Activate or Space resumes)")

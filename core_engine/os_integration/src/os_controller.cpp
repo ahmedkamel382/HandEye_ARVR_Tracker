@@ -202,9 +202,15 @@ FrameReport OsController::update(const FramePayload& frame) noexcept {
         // (an inert row must not affect cursor movement).
         const bool scroll_on = settings_.gestures.hand7.like_dislike_scroll;
         const bool peace_on = settings_.gestures.hand7.peace_right_click;
-        const bool freeze = (h7_raw == Hand7Gesture::Fist || h7_raw == Hand7Gesture::Palm ||
+        const bool palm_frozen = is_palm_frozen(t);
+        // Cursor freezes for active gesture rows only: fist is always active;
+        // peace and like/dislike freeze only when their switch is on (an inert
+        // row must not affect cursor movement). Palm freezes only for
+        // palm_freeze_seconds after confirmation, then movement resumes.
+        const bool freeze = (h7_raw == Hand7Gesture::Fist ||
                              (scroll_on && (h7_raw == Hand7Gesture::Dislike || h7_raw == Hand7Gesture::Like)) ||
-                             (peace_on && h7_raw == Hand7Gesture::Peace));
+                             (peace_on && h7_raw == Hand7Gesture::Peace) ||
+                             (h7_raw == Hand7Gesture::Palm && palm_frozen));
         const bool button_held = hand7_.button_down();
         // Palm uses its own lock (PR A); other freeze gestures share hand_lock_.
         if (h7_raw == Hand7Gesture::Palm) {
@@ -231,16 +237,31 @@ FrameReport OsController::update(const FramePayload& frame) noexcept {
     report.source = source;
     report.cursor = last_cursor_;
 
-    // Safety policy: a gesture may pause control, but only an explicit command (hotkey, menu, Activate) resumes it.
-    // So a pause gesture acts only while control is on, and never while inhibited.
+    // Safety policy: a gesture may pause control, but only an explicit command
+    // (hotkey, menu, Activate) resumes it. So a pause gesture acts only while
+    // control is on, and never while inhibited. Palm freeze is different: it
+    // blocks movement for palm_freeze_seconds but keeps actions (click/scroll/
+    // drag) working; movement resumes automatically when the freeze expires.
     for (const Action& action : actions) {
-        if ((action.type == ActionType::TogglePause || action.type == ActionType::Pause) &&
-            active_ && !inhibited_) {
+        if (action.type == ActionType::Pause && active_ && !inhibited_) {
+            palm_freeze_until_ = t + settings_.gestures.hand7.palm_freeze_seconds;
+            report.pause_toggled = true;
+            report.palm_paused = true;
+            release_all_buttons();
+            hand7_.force_release();
+        } else if (action.type == ActionType::TogglePause && active_ && !inhibited_) {
             set_active(false);
             report.pause_toggled = true;
-            if (action.type == ActionType::Pause) report.palm_paused = true;
         }
     }
+
+    // When a palm freeze expires, resend the cursor position on the next frame.
+    const bool palm_frozen_now = is_palm_frozen(t);
+    if (palm_freeze_until_ >= 0.0 && t >= palm_freeze_until_) {
+        palm_freeze_until_ = -1.0;
+        last_sent_.reset();
+    }
+    const bool palm_frozen = palm_frozen_now;
 
     if (can_output()) {
         // A refused move stays owed until Windows accepts it, also after the
@@ -248,32 +269,40 @@ FrameReport OsController::update(const FramePayload& frame) noexcept {
         const std::optional<PixelPoint> target =
             drop_ ? std::optional<PixelPoint>(drop_->target) : (cursor ? cursor : refused_target_);
         bool on_target = true;
-        if (target && target != last_sent_) {
-            // Only an accepted move counts as sent: a refused one is retried on
-            // the next frame, also when the target pixel has not changed.
-            if (sink_.move_to(*target, mapper_.to_absolute(*target))) {
-                report.moved = true;
-                last_sent_ = target;
-            } else {
-                report.injection_failed = true;
-                on_target = false;
+        if (!palm_frozen) {
+            if (target && target != last_sent_) {
+                // Only an accepted move counts as sent: a refused one is retried on
+                // the next frame, also when the target pixel has not changed.
+                if (sink_.move_to(*target, mapper_.to_absolute(*target))) {
+                    report.moved = true;
+                    last_sent_ = target;
+                } else {
+                    report.injection_failed = true;
+                    on_target = false;
+                }
             }
-        }
-        if (on_target) {
-            refused_target_.reset();
+            if (on_target) {
+                refused_target_.reset();
+            } else {
+                refused_target_ = target;
+            }
+            if (drop_ && (on_target || t >= drop_->deadline)) {
+                const MouseButton button = drop_->button;
+                if (release(button)) { // also clears drop_
+                    report.executed.push({ActionType::ButtonUp, button});
+                } else {
+                    report.injection_failed = true;
+                }
+            }
+            if (cursor && cursor != target) {
+                on_target = false; // this frame's move went to the drop, not to where the user aims now
+            }
         } else {
-            refused_target_ = target;
-        }
-        if (drop_ && (on_target || t >= drop_->deadline)) {
-            const MouseButton button = drop_->button;
-            if (release(button)) { // also clears drop_
-                report.executed.push({ActionType::ButtonUp, button});
-            } else {
-                report.injection_failed = true;
+            // Palm freeze: no cursor movement. Keep owed target; allow actions.
+            if (refused_target_ && cursor) {
+                refused_target_ = cursor;
             }
-        }
-        if (cursor && cursor != target) {
-            on_target = false; // this frame's move went to the drop, not to where the user aims now
+            on_target = true;
         }
         for (const Action& action : actions) {
             if (action.type == ActionType::TogglePause) {
@@ -491,6 +520,7 @@ void OsController::reset_tracking_state() noexcept {
     gaze_steady_.reset();
     last_sent_.reset();
     last_cursor_.reset();
+    palm_freeze_until_ = -1.0;
 }
 
 } // namespace osi

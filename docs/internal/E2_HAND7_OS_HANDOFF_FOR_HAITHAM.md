@@ -44,7 +44,7 @@ This is a single, clean, contradiction-free implementation guide. It contains on
 | 0 | `no_gesture` | No action | Normal cursor movement (index fingertip landmark 8) | N/A | Safe default |
 | 6 | `one` | No action (recognized only) | Normal cursor movement (index fingertip landmark 8) | N/A | Reserved/no-op |
 | 2 | `fist` | **Hold-to-drag** (left mouse hold) | Cursor frozen for drag stability with look-back anchor + post-hold | Onset `0.10s` after N=5 policy confirmation; release `0.20s` after fist ends; max-hold watchdog `30.0s`; look-back `0.10s`; post-hold `0.15s` | `ButtonDown` on onset, `ButtonUp` on release/watchdog/safety. Immediately release on hand loss, pause, inhibit, or shutdown. |
-| 1 | `palm` | **One-shot Left Click** (see 2.2) | Cursor frozen at look-back anchor (anchor `0.10s`, longer than onset timing path); resume after short post-click hold | Onset `0.30s` after N=5 policy confirmation; refractory `>= 1.0s`; post-click hold `0.15s` (proposed) | One-shot only; never repeats while palm held; must leave palm class before refire. |
+| 1 | `palm` | **One-shot Left Click** (see 2.2) | Cursor frozen at look-back anchor (`0.35-0.40s` proposed, >= onset; anchor recorded when palm candidate first appears); resume after short post-click hold | Onset `0.30s` after N=5 policy confirmation; refractory `>= 1.0s`; post-click hold `0.15s` (proposed) | One-shot only; never repeats while palm held; must leave palm class before refire. |
 | 5 | `peace` | One-shot Right Click (PR B candidate) | Cursor frozen (no 30 px escape unfreeze) | Onset `0.45s`, release `0.10s`, refractory `1.2s`, must release before re-firing | **Honest risk flag:** offline HaGRID C10 test matrix showed ~40% `two_up -> peace` leakage and 278 `no_gesture -> peace` frames. Haitham decides ON by default or behind toggle after live desktop testing. |
 | 4 | `like` | Vertical scroll up (PR B candidate) | Cursor frozen while active (no 30 px escape unfreeze) | Onset `0.20s`, release `0.10s`, 1 notch per `0.25s`, delta `+120` (`WHEEL_DELTA`, `MOUSEEVENTF_WHEEL`) | Stops immediately on release, hand loss, or pause. |
 | 3 | `dislike` | Vertical scroll down (PR B candidate) | Cursor frozen while active (no 30 px escape unfreeze) | Onset `0.20s`, release `0.10s`, 1 notch per `0.25s`, delta `-120` (`MOUSEEVENTF_WHEEL`) | Stops immediately on release, hand loss, or pause. |
@@ -58,7 +58,7 @@ Specification for Haitham:
 2. **Onset:** `0.30 s` after the N=5 policy confirmation (longer than fist onset).
 3. **Refractory:** `>= 1.0 s`.
 4. **Episode rule:** must leave the palm class (`state != palm`) before it can fire again; never repeats while the open hand is held.
-5. **Cursor stabilization:** cursor frozen with a look-back anchor longer than the onset (record cursor position when palm candidate first appears and use it, not the finger position at fire time). Concrete look-back window: `0.10 s` (match `lookback_fist_seconds` / fist look-back), applied to the palm candidate anchor; resume after a short post-click hold (`0.15 s` proposed).
+5. **Cursor stabilization:** cursor frozen with a look-back anchor longer than the onset (record cursor position when palm candidate first appears and use it, not the finger position at fire time). Concrete palm look-back anchor duration: `0.35-0.40 s` (proposed; must be >= palm onset). Note: N=5 debounce adds ~`0.17-0.50 s` on top depending on FPS; total is still inside `PositionHistory`'s 64-entry buffer at 30 FPS. Resume after a short post-click hold (`0.15 s` proposed).
 6. **Mandatory interaction rules:**
    - (a) No palm click while fist is held or for a configurable lockout after every fist release (default `1.0 s`), because opening the fist after a drag shows an open palm.
    - (b) No palm click while paused, inhibited, hand lost, or when the hand was just (re)acquired (min `0.3 s` after Detected).
@@ -116,7 +116,7 @@ Haitham must include these when `use_hand7=True` is enabled:
 - `ai_pipeline/hand_kinematics/hand_preprocess.py` (verified present)
 - `ai_pipeline/hand_kinematics/index_tracker.py` (verified present)
 - **`ai_pipeline/hand_kinematics/hand7/hand7_mapping.py`** (required by `hand_tracker.py` when `use_hand7=True`; must be staged by `build_package.ps1`)
-- `ai_pipeline/hand_kinematics/hand7/__init__.py` (optional; only if package layout/import style needs it)
+- `ai_pipeline/hand_kinematics/hand7/__init__.py` does **not** exist in this branch (optional; only add if package layout/import style needs it)
 
 `ai_pipeline/hand_kinematics/hand7/gesture_actions_reference.py` is a **reference spec only** (for porting semantics to C++); it is **not required at runtime** in `build_package.ps1` and is not wired into the C++ path.
 
@@ -164,6 +164,84 @@ Compatibility note (Addition A): `HandTracker(use_hand7=True)` default output re
 - On wire mismatch (legacy/raw 1..6 or unknown encoded value): no new gesture action; only safe release behavior where needed.
 - On hand loss / non-finite features: reset debounce and emit no gesture action.
 
+### 4.4 Cursor-lock & safety invariants (must follow; avoids PR #32 bugs)
+
+- **Palm look-back anchor duration (concrete):** `0.35-0.40 s` (proposed), and must be >= palm onset. Record cursor position when the palm candidate first appears; fire click at that anchor (not at fire-time fingertip position). N=5 debounce adds ~`0.17-0.50 s` depending on FPS; total remains inside `PositionHistory`'s 64-entry buffer at 30 FPS.
+- **Non-drag gestures must not be unfrozen by `CursorLock` 30 px escape:** `Palm`, `Peace`, `Like`, `Dislike` gesture-lock states must NOT be released by the existing 30 px escape check used for drag stabilization. Only explicit gesture release / safety release may unlock them.
+- **Any separate gesture lock (e.g. Palm lock) must be updated every tracked frame and reset on `apply_settings()` / `reset_tracking_state()`.**
+- **Safety rules (explicit):**
+  - `TrackerState::Held` frames may only keep an already-held `Fist` drag alive - never advance onset timers or trigger new clicks/scrolls.
+  - `hand7_state_mismatch` must call `release_all_buttons()` alongside `force_release()` so `VK_LBUTTON` can never stay stuck down.
+  - `max_gap_seconds` must reset all onset timers (`fist_since_`, `palm_since_`, `peace_since_`, `scroll_since_`).
+  - `set_clicks_enabled(false)`, `refused_target_`, `Yielding`, and `apply_settings()` must be respected across all 7-class actions.
+  - Hand7 crash-recovery ledger writes should be atomic (`.tmp` + rename) and must avoid using raw `GetTickCount64()` uptime as a boot ID.
+
+### 4.5 C-API (`osi_capi.h`) & wire contract additions (append-only v5)
+
+**`osi_report` v5 append-only fields (proposed names/types):**
+
+| Field | Type | Meaning |
+|---|---|---|
+| `hand_model` | `int32`/enum (ABI-stable) | active hand model (`legacy_3class` / `hand7`) |
+| `confirmed_hand7` | `int32` | confirmed decoded hand7 class/state (fail-closed; 0/1..6 or encoded as decided, but must be unambiguous) |
+| `palm_clicked` | `bool`/`uint8` | one-shot palm click fired this report/tick |
+| `hand7_max_hold_fired` | `bool`/`uint8` | fist max-hold watchdog fired |
+| `hand7_state_mismatch` | `bool`/`uint8` | invalid/unexpected hand7 wire/state observed (fail-closed path taken) |
+
+Add matching Python ctypes bindings and tester display fields. Keep append-only ABI discipline.
+
+**Action constants (must match `ActionType` / Python bindings):**
+- `OSI_ACTION_NONE = 0`
+- `OSI_ACTION_BUTTON_DOWN = 1` (existing)
+- `OSI_ACTION_BUTTON_UP = 2` (existing)
+- `OSI_ACTION_MOVE = 3` (existing)
+- `OSI_ACTION_CLICK_LEFT = 4` (existing, if present in codebase; verify name)
+- `OSI_ACTION_SCROLL_UP = 5` (add)
+- `OSI_ACTION_SCROLL_DOWN = 6` (add)
+
+> Verify exact existing constant names/values in `core_engine/os_integration/capi/osi_capi.h` before editing; preserve existing values and append only.
+
+### 4.6 Exact `[hand7]` / `[gestures]` INI schema & migration rules (proposed)
+
+**Migration (`settings_version = 3`):**
+- Silent migration from v2 -> v3.
+- Keep old keys intact (do not delete unknown/legacy keys).
+- Never rewrite calibrated `gaze_region`.
+- `parse_settings()` must validate cross-field rules on load; invalid values fall back to safe defaults (clean startup, no throw/crash).
+
+**Proposed keys/defaults/ranges:**
+
+| Key | Type | Default | Valid range / rule |
+|---|---|---:|---|
+| `settings_version` | int | `3` | migrate v2->v3 silently |
+| `hand_model` | enum/string | `hand7` (proposed) | `legacy_3class` or `hand7`; invalid -> safe default |
+| `dll_path` | string | empty / default C10 path | optional override; empty = default C10; missing/invalid DLL => fail closed (no gestures) |
+| `palm_click_enabled` | bool | mode-dependent (see Open Decisions) | only when hand7 active; default ON in Finger-only proposed |
+| `palm_onset_seconds` | float | `0.30` | `> 0`; recommend `>= 0.20` |
+| `palm_refractory_seconds` | float | `1.0` | `>= 0` (recommend `>= 1.0`) |
+| `palm_post_fist_lockout_seconds` | float | `1.0` | `>= 0` |
+| `palm_reacquire_guard_seconds` | float | `0.30` | `>= 0` |
+| `palm_post_click_hold_seconds` | float | `0.15` | `>= 0` |
+| `palm_lookback_seconds` | float | `0.35` (or `0.40`) | must be `>= palm_onset_seconds`; must fit history buffer |
+| `max_gap_seconds` | float | `1.0` (proposed) | `> 0`; on gap reset all onset timers/state (fail closed) |
+| `fist_onset_seconds` | float | `0.10` | `> 0` |
+| `fist_release_seconds` | float | `0.20` | must satisfy `fist_release_seconds > fist_onset_seconds` |
+| `max_hold_seconds` | float | `30.0` | `>= 1.0` |
+| `peace_right_click` | bool | TBD (Open Decision) | hand7 only |
+| `peace_onset_seconds` | float | `0.45` | `> 0` |
+| `peace_refractory_seconds` | float | `1.2` | `>= 0` |
+| `like_dislike_scroll` | bool | TBD | hand7 only |
+| `scroll_period_seconds` | float | `0.25` | `> 0` |
+| `scroll_wheel_delta` | int | `120` | `1..10000` (Windows `WHEEL_DELTA` units per notch; default 120) |
+
+**Cross-field / load validation rules (must enforce on load):**
+- `fist_release_seconds > fist_onset_seconds`
+- `max_hold_seconds >= 1.0`
+- `scroll_period_seconds > 0`
+- `scroll_wheel_delta` in `1..10000`
+- `palm_lookback_seconds >= palm_onset_seconds` (and non-negative)
+- no negative durations; bad INI values => fallback to defaults + visible warning/log (no throw)
+
 ## 5. Haitham's C++ / UI / Tester / Packaging implementation checklist
 
 > Names/paths below are verified against `first-full-working-demo` base where noted; items marked NOT FOUND are proposed additions.
@@ -183,6 +261,7 @@ Compatibility note (Addition A): `HandTracker(use_hand7=True)` default output re
 
 3. **`app/` UI**
    - `core_engine/os_integration/app/settings_model.cpp` (FOUND), `main_window.cpp` (FOUND), `tray_app.cpp` (FOUND): replace retired 3-class controls on Hand page so everything fits inside fixed `940x600`; expose palm/peace/scroll toggles as decided; update `how_to_use` and live preview labels.
+   - `MainWindow` is fixed/non-scrollable `940x600` (fits ~8 rows above footer): hide dormant 3-class controls when `SevenClass` is active (or add scrolling) and expose PR B / Palm toggles cleanly.
    - Do not leave broken dormant GUI toggle for 3-class if 3-class is dormant.
 
 4. **`capi/` & `tester/`**
@@ -190,9 +269,9 @@ Compatibility note (Addition A): `HandTracker(use_hand7=True)` default output re
    - `core_engine/os_integration/tester/tester_engine.py` (FOUND): add `use_hand7` / `hand7_wire` selection and scroll counters/logging (NOT FOUND in base).
 
 5. **`packaging/` & `.github/workflows/`** (Haitham-owned; no edits in this branch)
-   - Download & SHA-verify C10 via `Invoke-WebRequest` (no `gh` CLI dependency in installer build step where appropriate).
-   - Stage `assets/hand7/hand_gesture_7class_c10.dll` AND `ai_pipeline/hand_kinematics/hand7/hand7_mapping.py`.
-   - Packaging probe must verify `HandTracker(use_hand7=True)` can load/validate the packaged DLL (or fail with clear error).
+   - Download & SHA-verify C10 via `Invoke-WebRequest` (matching `ci.yml`; no `gh` CLI dependency in installer build step where appropriate).
+   - Stage `assets/hand7/hand_gesture_7class_c10.dll` AND `ai_pipeline/hand_kinematics/hand7/hand7_mapping.py` in `build_package.ps1` stage list. `gesture_actions_reference.py` is reference-only and NOT needed at runtime.
+   - Add/extend `build_package.ps1` Verify probe to check `HandTracker(use_hand7=True)` can load/validate the packaged DLL (or fail with clear error).
 
 ## 6. Honest evidence summary & reproduction commands
 
@@ -234,7 +313,7 @@ Run from repo root:
 
 An earlier, tested prototype exists as a patch set/zip that can be sent to Haitham (not included in this branch; no local machine paths). 
 
-Validated by that prototype (reported): `154/154` os_integration tests, `ctest 10/10`, package `+65.76 MiB` (C10 DLL).  
+Validated by that prototype (reported at the time): os_integration tests + ctest passed, package `+65.76 MiB` (C10 DLL). Haitham is building fresh on top of the current baseline (`149/149` on PR #30), not by copying the prototype.
 Not validated by that prototype: no live camera/mouse end-to-end tests, installer not built/signed.
 
 **Warning:** PR #32 is closed/superseded. Do not carry over its prototype C++ quirks when porting fresh (examples reported in review: `hand7_state_mismatch` missing `release_all_buttons()`, `Held` frames advancing onset timers, 13-control Hand page clipping, ledger `GetTickCount64()`). Use this PR #33 Python/spec handoff as the source of truth.

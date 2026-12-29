@@ -11,6 +11,12 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -218,6 +224,13 @@ public:
 // error stays empty when the DLL loaded; otherwise it says why it did not.
 inline std::unique_ptr<IHandModel> loadHand7OrDisabled(const std::string& path, std::string& error) {
     error.clear();
+#ifdef _WIN32
+    struct QuietLoad {   // a bad DLL must fail, not wait on a "Bad Image" popup
+        DWORD old = 0;
+        QuietLoad() { SetThreadErrorMode(SEM_FAILCRITICALERRORS, &old); }
+        ~QuietLoad() { SetThreadErrorMode(old, nullptr); }
+    } quiet;
+#endif
     try {
         return std::unique_ptr<IHandModel>(new Hand7DllModel(path));
     } catch (const std::exception& e) {

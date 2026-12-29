@@ -5,15 +5,23 @@
 //   HandEye.exe --check      diagnosis in a console window
 //
 // All three use the adaptive blink model (the engine itself falls back to the
-// hybrid detector if that model cannot be loaded). Anything after those options is
-// passed to core_engine.exe unchanged, and wins: "--blink-mode hybrid". The packaged
+// hybrid detector if that model cannot be loaded) and the 7-class C10 hand model
+// (SHA-256 checked; a missing/damaged DLL warns and disables gesture actions
+// while cursor movement keeps working). Anything after those options is
+// passed to core_engine.exe unchanged, and wins: "--blink-mode hybrid",
+// "--hand-model-backend three-class", "--hand7-dll <s5.dll>". The packaged
 // engine looks for Python and the models relative to the working directory, so
 // it must be started from the install folder; this program takes care of that.
 
 #include "launcher_common.hpp"
 #include "start_window.hpp"
+#include "os_integration/win32_input.hpp"
 
 #include <shellapi.h>
+#include <bcrypt.h>
+
+#include <string>
+#include <vector>
 
 namespace {
 
@@ -23,6 +31,57 @@ constexpr wchar_t kTitle[] = L"HandEye Tracker";
 constexpr DWORD kInterrupted = 130;
 constexpr DWORD kPollMs = 100;
 constexpr ULONGLONG kSlowStartMs = 20000;
+
+// Pinned hand7 C10 model (the same SHA-256 enforced by packaging/build_package.ps1).
+constexpr wchar_t kHand7C10Sha[] = L"155FD14D81AB2D539F08E021B0F0744228350ACD4F24EC3E6BF08D9BF9C833D9";
+
+// Uppercase hex SHA-256 of a file, or empty when the file cannot be read.
+std::wstring file_sha256(const fs::path& path) {
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                              FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return {};
+    }
+    BCRYPT_ALG_HANDLE alg = nullptr;
+    BCRYPT_HASH_HANDLE hash = nullptr;
+    DWORD obj_size = 0, hash_size = 0, got = 0;
+    std::vector<unsigned char> obj, digest, buffer(1u << 16);
+    bool ok = BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0) == 0 &&
+              BCryptGetProperty(alg, BCRYPT_OBJECT_LENGTH, reinterpret_cast<PUCHAR>(&obj_size), sizeof(obj_size), &got, 0) == 0 &&
+              BCryptGetProperty(alg, BCRYPT_HASH_LENGTH, reinterpret_cast<PUCHAR>(&hash_size), sizeof(hash_size), &got, 0) == 0;
+    if (ok) {
+        obj.resize(obj_size);
+        digest.resize(hash_size);
+        ok = BCryptCreateHash(alg, &hash, obj.data(), obj_size, nullptr, 0, 0) == 0;
+    }
+    while (ok) {
+        DWORD read = 0;
+        if (!ReadFile(file, buffer.data(), static_cast<DWORD>(buffer.size()), &read, nullptr)) {
+            ok = false;
+        } else if (read == 0) {
+            break;
+        } else {
+            ok = BCryptHashData(hash, buffer.data(), read, 0) == 0;
+        }
+    }
+    if (ok) {
+        ok = BCryptFinishHash(hash, digest.data(), hash_size, 0) == 0;
+    }
+    if (hash != nullptr) BCryptDestroyHash(hash);
+    if (alg != nullptr) BCryptCloseAlgorithmProvider(alg, 0);
+    CloseHandle(file);
+    if (!ok) {
+        return {};
+    }
+    const wchar_t* digits = L"0123456789ABCDEF";
+    std::wstring hex;
+    hex.reserve(hash_size * 2);
+    for (unsigned char byte : digest) {
+        hex.push_back(digits[byte >> 4]);
+        hex.push_back(digits[byte & 0x0F]);
+    }
+    return hex;
+}
 
 int fail(const std::wstring& message) {
     MessageBoxW(nullptr, message.c_str(), kTitle, MB_ICONERROR | MB_OK | MB_SETFOREGROUND);
@@ -98,6 +157,26 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
             next = 2;
         }
         arguments += L" --blink-mode adaptive_ml";
+        // Product default: the 7-class C10 model (seven_class). HandEye passes the
+        // DLL explicitly after checking its pinned SHA-256. If the file is missing
+        // or damaged the launcher warns, and passes a deliberately invalid path so
+        // core_engine fails closed: visible error, gesture actions off, cursor
+        // movement still works. User arguments below are appended last and win.
+        arguments += L" --hand-model-backend seven-class";
+        const fs::path c10 = here / L"assets" / L"hand7" / L"hand_gesture_7class_c10.dll";
+        if (fs::exists(c10, ec) && file_sha256(c10) == kHand7C10Sha) {
+            arguments += L" --hand7-dll \"" + c10.wstring() + L"\"";
+        } else {
+            arguments += L" --hand7-dll \"" +
+                         (here / L"assets" / L"hand7" / L"hand_gesture_7class_c10.invalid.dll").wstring() + L"\"";
+            if (!check) {
+                MessageBoxW(nullptr,
+                            L"The hand gesture model (hand_gesture_7class_c10.dll) is missing or damaged.\n\n"
+                            L"Gesture actions are disabled; cursor movement still works.\n"
+                            L"Reinstall HandEye to repair the model file.",
+                            kTitle, MB_ICONWARNING | MB_OK | MB_SETFOREGROUND);
+            }
+        }
         for (; next < argc; ++next) {
             arguments += L" " + quoted(argv[next]);
         }
@@ -197,6 +276,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
 
     DWORD exit_code = 0;
     WaitForSingleObject(process.hProcess, INFINITE);
+    osi::win32::release_held_buttons_on_exit(); // ledger + GetAsyncKeyState gated
     GetExitCodeProcess(process.hProcess, &exit_code);
     CloseHandle(process.hProcess);
     if (exit_code != 0 && exit_code != kInterrupted) {

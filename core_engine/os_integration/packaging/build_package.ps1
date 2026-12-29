@@ -14,6 +14,7 @@ param(
     [string]$VcpkgInstalled,   # reuse an existing vcpkg_installed folder instead of building OpenCV again
     [switch]$SkipBuild,        # assemble again from the last build
     [switch]$SkipInstaller,
+    [string]$Hand7Dll,         # optional path to hand_gesture_7class_c10.dll; SHA-256 enforced
     [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '1.0.0'   # release.yml passes the version of the tag
 )
 $ErrorActionPreference = 'Stop'
@@ -32,6 +33,21 @@ function Copy-Tree([string]$From, [string]$To, [string[]]$ExcludeDirs = @(), [st
                  @('/XF', '*.pyc') + $ExcludeFiles
     & robocopy.exe @arguments | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "Copy failed: $From -> $To (robocopy $LASTEXITCODE)" }
+}
+
+# hand7 C10 DLL acquisition and SHA-256 enforcement (never prints tokens).
+$Hand7ExpectedSha = '155FD14D81AB2D539F08E021B0F0744228350ACD4F24EC3E6BF08D9BF9C833D9'
+$Hand7DllPath = if ($Hand7Dll) { (Resolve-Path $Hand7Dll).Path } else { "$Repo\assets\hand7\hand_gesture_7class_c10.dll" }
+if (-not (Test-Path $Hand7DllPath)) {
+    Invoke-Native 'Download hand7 C10 DLL' {
+        gh release download hand7-assets-v1 --repo ahmedkamel382/HandEye_ARVR_Tracker `
+           --pattern 'hand_gesture_7class_c10.dll' --dir "$Repo\assets\hand7" --clobber
+    }
+}
+if (-not (Test-Path $Hand7DllPath)) { throw "hand7 C10 DLL not found: $Hand7DllPath" }
+$Hand7ActualSha = (Get-FileHash -LiteralPath $Hand7DllPath -Algorithm SHA256).Hash
+if ($Hand7ActualSha -ne $Hand7ExpectedSha) {
+    throw "hand7 C10 DLL SHA-256 mismatch: expected $Hand7ExpectedSha, got $Hand7ActualSha"
 }
 
 $venvPython = "$Venv\Scripts\python.exe"
@@ -137,6 +153,32 @@ foreach ($file in @(
     Copy-Item "$Repo\$file" "$Stage\$file"
 }
 
+# Packaged hand7 profile (v3): the 7-class C10 model is the product default.
+# Fist hold-to-drag and palm pause-only are ON; PR B (peace right-click and
+# like/dislike scroll) stays OFF. Three_class is only a dormant explicit opt-in.
+New-Item -ItemType Directory -Force "$Stage\assets\hand7" | Out-Null
+Copy-Item $Hand7DllPath "$Stage\assets\hand7\hand_gesture_7class_c10.dll"
+@"
+# Packaged default settings profile (HandEye_Setup copies it to %APPDATA%\HandEyeTracker\os_integration.ini).
+# 7-class C10 hand model: fist hold-to-drag, open palm pause-only.
+# peace_right_click and like_dislike_scroll are OFF by default.
+[app]
+settings_version = 3
+[gestures]
+hand_model = seven_class
+[hand7]
+peace_right_click = false
+like_dislike_scroll = false
+fist_onset_seconds = 0.10
+fist_release_seconds = 0.20
+palm_onset_seconds = 0.55
+palm_release_seconds = 0.10
+max_hold_seconds = 30.0
+lookback_fist_seconds = 0.10
+lookback_palm_seconds = 0.10
+post_hold_seconds = 0.15
+"@ | Set-Content -Path "$Stage\os_integration_hand7.ini" -Encoding utf8
+
 # Licences of the bundled C++ libraries (the Python packages carry theirs in *.dist-info).
 $share = if ($VcpkgInstalled) { "$VcpkgInstalled\x64-windows\share" } else { "$Build\vcpkg_installed\x64-windows\share" }
 New-Item -ItemType Directory -Force "$Stage\licenses" | Out-Null
@@ -158,6 +200,17 @@ foreach ($private in @($pyHome, $pySite, $Repo)) {
     if ($text.Contains(($private -replace '\\', '/'))) { throw "core_engine.exe still contains a path of this PC: $private" }
 }
 if (-not $text.Contains('runtime/python/Lib/site-packages')) { throw 'core_engine.exe was not built with relative paths.' }
+$stagedC10 = "$Stage\assets\hand7\hand_gesture_7class_c10.dll"
+if (-not (Test-Path $stagedC10)) { throw 'Staged hand7 C10 DLL is missing.' }
+if ((Get-FileHash -LiteralPath $stagedC10 -Algorithm SHA256).Hash -ne $Hand7ExpectedSha) {
+    throw 'Staged hand7 C10 DLL SHA-256 mismatch.'
+}
+if (-not (Test-Path "$Stage\os_integration_hand7.ini")) { throw 'Staged hand7 seven_class profile is missing.' }
+$stagedProfile = Get-Content -Raw "$Stage\os_integration_hand7.ini"
+if ($stagedProfile -notmatch 'hand_model = seven_class') { throw 'Staged profile does not select the 7-class hand model.' }
+if ($stagedProfile -notmatch 'peace_right_click = false' -or $stagedProfile -notmatch 'like_dislike_scroll = false') {
+    throw 'Staged profile must keep PR B (peace right-click, like/dislike scroll) OFF.'
+}
 
 # The engine refuses any other adaptive blink model and would quietly use the hybrid detector instead.
 $digest = (Get-FileHash "$Stage\ai_pipeline\gaze_intent\models\blink_adaptive_et.dll" -Algorithm SHA256).Hash.ToLower()

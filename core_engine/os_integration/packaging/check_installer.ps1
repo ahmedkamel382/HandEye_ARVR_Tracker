@@ -61,7 +61,7 @@ try {
         throw "Installed core_engine --check did not load adaptive blink: $($checkOut -join "`n")"
     }
 
-    & "$Folder\runtime\python\python.exe" -c "import ctypes; d = ctypes.CDLL(r'$Folder\os_integration_capi.dll'); assert d.osi_version() == 4"
+    & "$Folder\runtime\python\python.exe" -c "import ctypes; d = ctypes.CDLL(r'$Folder\os_integration_capi.dll'); assert d.osi_version() == 5"
     if ($LASTEXITCODE -ne 0) { throw "Installed os_integration_capi.dll smoke test failed (exit code $LASTEXITCODE)" }
     'Smoke test: installed core_engine.exe and os_integration_capi.dll passed under clean PATH'
 } finally {

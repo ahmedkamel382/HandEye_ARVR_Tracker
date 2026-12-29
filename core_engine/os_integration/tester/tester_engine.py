@@ -45,8 +45,9 @@ MODES: Dict[str, Mode] = {m.key: m for m in [
          None, None, "Engineer 1 (camera)"),
     Mode("index", "Index finger only", "The cursor follows your index fingertip. No gestures, no clicks. "
          "Uses Engineer 2's IndexFingerTracker.", "index", None, "Engineer 2"),
-    Mode("hand", "Hand + gestures", "Index fingertip moves the cursor, pinch = left button (hold to drag), "
-         "fist = right click. Uses Engineer 2's HandTracker.", "gesture", None, "Engineer 2"),
+    Mode("hand", "Hand + gestures", "7-class C10 model: the index fingertip moves the cursor, hold a fist to "
+         "drag (left button), open palm pauses. Peace right-click and like/dislike scroll are off by default. "
+         "Uses Engineer 2's HandTracker.", "gesture", None, "Engineer 2"),
     Mode("gaze", "Gaze pointer", "The cursor follows where you look; winks click, eyes closed 1 s pauses. "
          "Uses Engineer 3's GazeIntent.", None, "pointer", "Engineer 3"),
     Mode("winks", "Blinks & winks only", "Only the eye states: left/right wink clicks and the eyes-closed pause. "
@@ -56,6 +57,17 @@ MODES: Dict[str, Mode] = {m.key: m for m in [
 ]}
 
 HAND_STATES = {0: "neutral", 1: "pinch", 2: "fist"}
+# 7-class hand gestures (C10). Includes wire-encoded states (100+class).
+HAND7_STATES = {
+    0: "no_gesture", 1: "palm", 2: "fist", 3: "dislike", 4: "like", 5: "peace", 6: "one",
+    100: "no_gesture", 101: "palm", 102: "fist", 103: "dislike", 104: "like", 105: "peace", 106: "one",
+}
+
+def hand_state_name(state: int, use_hand7: bool = False) -> str:
+    if use_hand7:
+        return HAND7_STATES.get(int(state), f"unknown({int(state)})")
+    return HAND_STATES.get(int(state), str(int(state)))
+
 HAND_FIST, EYES_CLOSED = 2, 3
 EYE_STATES = {-1: "calibrating", 0: "neutral", 1: "left wink", 2: "right wink", 3: "eyes closed"}
 TRACKING_NAMES = {osi_capi.TRACKED: "tracked", osi_capi.HELD: "held", osi_capi.LOST: "lost"}
@@ -160,6 +172,8 @@ class TesterConfig:
     clicks: bool = True
     lowlight: bool = False       # HandTracker option; core_engine has no such stage
     roi_recovery: bool = False   # HandTracker option; core_engine has no such stage
+    use_hand7: bool = True       # default to 7-gesture C10 model for the tester
+    hand7_dll: str = ""          # optional explicit C10 DLL path; empty = HandTracker default (C10)
     index_alpha: float = 1.0     # IndexFingerTracker's own smoothing; 1 = off, so the 1-Euro filter is the only one
     show_landmarks: bool = True
     show_zone: bool = True
@@ -358,7 +372,14 @@ class HandSource:
             self.tracker = IndexFingerTracker(smoothing_alpha=max(0.01, min(1.0, config.index_alpha)))
         else:
             from hand_tracker import HandTracker
-            self.tracker = HandTracker(enable_lowlight=config.lowlight, enable_roi_recovery=config.roi_recovery)
+            hand7_dll = config.hand7_dll or None
+            if config.use_hand7 and not hand7_dll:
+                # Prefer the pinned C10 model for the 7-gesture path.
+                c10 = REPO / "assets" / "hand7" / "hand_gesture_7class_c10.dll"
+                if c10.is_file():
+                    hand7_dll = str(c10)
+            self.tracker = HandTracker(enable_lowlight=config.lowlight, enable_roi_recovery=config.roi_recovery,
+                                       use_hand7=config.use_hand7, hand7_dll=hand7_dll)
         self._guards = _guard(self.tracker, ("detector", "roi_detector", "_detector"), _hand_accepted, _NO_HAND)
 
     @property
@@ -659,6 +680,24 @@ class TesterEngine:
                     config_dirty, self._config_dirty = self._config_dirty, False
                     settings_dirty, self._settings_dirty = self._settings_dirty, False
                     config, settings = replace(self._config), self._settings_ini
+                    # HandEye tester: default to the 7-gesture C10 model.
+                    # Ensure the OS controller and the Python tracker agree (avoid fail-closed mismatch).
+                    if config.use_hand7:
+                        if "hand_model" not in settings.lower():
+                            settings = settings.rstrip() + "\n[gestures]\nhand_model = seven_class\n"
+                        else:
+                            lines = []
+                            replaced = False
+                            for line in settings.splitlines():
+                                if line.strip().lower().startswith("hand_model"):
+                                    lines.append("hand_model = seven_class")
+                                    replaced = True
+                                else:
+                                    lines.append(line)
+                            settings = "\n".join(lines) + ("\n" if settings.endswith("\n") else "")
+                    else:
+                        config.use_hand7 = any(line.strip().lower() in ("hand_model = seven_class", "hand_model=seven_class")
+                                              for line in settings.splitlines())
                     want_active, self._want_active = self._want_active, None
                     record_request, self._record_request = self._record_request, None
                 if config_dirty:
@@ -943,6 +982,24 @@ class TesterEngine:
             controller.drain_events()   # bounded buffer; the report already lists the actions
         self._count(state, report, hand, gaze, mode)
 
+        # Log gesture changes so the tester log shows what the model detected.
+        if mode.hand:
+            gname = hand_state_name(hand.state, config.use_hand7)
+            last = getattr(state, "_last_gesture_name", None)
+            if gname != last:
+                state._last_gesture_name = gname
+                if hand.tracking != osi_capi.LOST and gname not in ("neutral", "no_gesture"):
+                    self.event(f"Hand gesture: {gname} (conf={hand.confidence:.2f}, state={hand.state})")
+                elif last not in (None, "neutral", "no_gesture"):
+                    self.event(f"Hand gesture: {gname}")
+        if mode.gaze:
+            ename = EYE_STATES.get(gaze.state, str(gaze.state))
+            last_e = getattr(state, "_last_eye_name", None)
+            if ename != last_e:
+                state._last_eye_name = ename
+                if gaze.face and ename not in ("neutral", "calibrating"):
+                    self.event(f"Eye state: {ename}")
+
         # Overlays and statistics
         frame = draw_overlays(cv2, mirrored, config, mode, hand, gaze, report, state)
         dt = now - state.last_frame if state.last_frame else 0.0
@@ -1000,7 +1057,7 @@ class TesterEngine:
         for action, button in report.actions:
             if action == osi_capi.ACTION_DOWN and button == "left":
                 c.left_down += 1
-                self.event("Left button DOWN (pinch)")
+                self.event("Left button DOWN (hold-to-drag: fist / 3-class pinch)")
             elif action == osi_capi.ACTION_UP and button == "left":
                 c.left_up += 1
                 self.event("Left button UP")

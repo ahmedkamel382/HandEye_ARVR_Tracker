@@ -156,6 +156,7 @@ def test_csv_recorder(tmp_path):
 def test_library_controller_round_trip(lib):
     ini = lib.default_settings_ini()
     assert "[gestures]" in ini
+    assert "hand_model = seven_class" in ini, "the default settings must select the 7-class hand model"
     c = lib.controller(ini, all_monitors=False, real_mouse=False)
     try:
         r = c.update(0.0, osi_capi.TrackerInput((0.5, 0.5)), None)
@@ -163,9 +164,10 @@ def test_library_controller_round_trip(lib):
         c.set_active(True)
         actions = []
         for i in range(10):
-            r = c.update((i + 1) / 32, osi_capi.TrackerInput((0.5, 0.5), state=1), None)
+            # 7-class wire encoding: 0 = no gesture, 100 + class. 102 = fist = hold-to-drag.
+            r = c.update((i + 1) / 32, osi_capi.TrackerInput((0.5, 0.5), state=102), None)
             actions += r.actions
-        assert (osi_capi.ACTION_DOWN, "left") in actions and r.confirmed_hand == 1
+        assert (osi_capi.ACTION_DOWN, "left") in actions and r.hand_model == 1 and r.confirmed_hand7 == 2
         events = c.drain_events()
         assert any(e.kind == osi_capi.EVENT_DOWN for e in events)
         assert c.apply_settings("[mapping]\nhand_region = 1 2\n") is not None   # rejected, with a reason
@@ -385,7 +387,10 @@ class FakeHand:
         pass
 
     def process(self, frame):
-        return HandObs(point=(0.5, 0.5), state=1, tracking=TRACKED, status="DETECTED")
+        # The tester defaults to the 7-class C10 model: state 100 + 2 = 102 is a
+        # fist, which holds the left button down (drag). Raw legacy 1 (Pinch) is
+        # rejected fail-closed under seven_class.
+        return HandObs(point=(0.5, 0.5), state=102, tracking=TRACKED, status="DETECTED")
 
     def close(self):
         pass
@@ -489,9 +494,9 @@ def worker(lib, monkeypatch):
 def test_every_mode_change_releases_a_held_button(worker, old_mode, new_mode):
     engine, state, log, cv2 = worker(old_mode)
     controller = state.controller
-    pinch = osi_capi.TrackerInput((0.5, 0.5), 1)
+    fist = osi_capi.TrackerInput((0.5, 0.5), 102)        # 7-class wire fist: holds the left button
     for i in range(8):
-        controller.inner.update(i / 32, pinch, None)
+        controller.inner.update(i / 32, fist, None)
     assert controller.count(osi_capi.EVENT_DOWN) == 1, "setup: no button held"
     engine._apply_config(state, replace(state.config, mode=new_mode), engine.settings_text(), cv2)
     assert controller.count(osi_capi.EVENT_UP) == 1
@@ -504,7 +509,7 @@ def test_camera_mode_releases_and_keeps_updating_without_output(worker):
         time.sleep(0.02)
         engine._step(state, state.config, cv2)
     controller = state.controller
-    assert controller.count(osi_capi.EVENT_DOWN) == 1, "setup: no pinch"
+    assert controller.count(osi_capi.EVENT_DOWN) == 1, "setup: no fist hold"
     camera = replace(state.config, mode="camera")
     engine._apply_config(state, camera, engine.settings_text(), cv2)
     assert controller.count(osi_capi.EVENT_UP) == 1
@@ -517,7 +522,7 @@ def test_camera_mode_releases_and_keeps_updating_without_output(worker):
     assert state.last_report.inhibited and state.last_report.cursor is None
 
 
-def test_a_continued_pinch_is_not_pressed_again_after_a_mode_change(worker):
+def test_a_continued_fist_is_not_pressed_again_after_a_mode_change(worker):
     engine, state, log, cv2 = worker("hand")
     for _ in range(10):
         time.sleep(0.02)
@@ -1206,9 +1211,10 @@ def test_camera_asks_for_mjpg_before_the_size(running_engine):
 # ---------------------------------------------------------------- R8
 
 def pinch_until_held(engine, made):
+    # FakeHand sends the 7-class wire fist (102), which holds the left button.
     engine.configure(mode="hand")
     engine.start()
-    assert wait_for(lambda: engine.snapshot().counters.left_down == 1), "setup: no pinch"
+    assert wait_for(lambda: engine.snapshot().counters.left_down == 1), "setup: no fist hold"
     return made[-1]
 
 
@@ -1715,7 +1721,11 @@ def test_real_mouse_fist_toggle_never_switches_output_on(worker, monkeypatch, li
     engine, state, log, cv2 = worker("hand")
     monkeypatch.setattr(engine, "_escape_pressed", lambda: False)
     monkeypatch.setattr(engine, "_physical_mouse_check", lambda *args: False)
+    # Fist-set-to-toggle-pause is a dormant 3-class option (in the 7-class
+    # default a fist is hold-to-drag and an open palm pauses). Opt into the
+    # legacy model explicitly so this still exercises the toggle-pause path.
     doc = IniDoc(lib.default_settings_ini())
+    doc.set("gestures", "hand_model", "three_class")
     doc.set("gestures", "fist_action", "toggle_pause")
     assert state.controller.apply_settings(doc.text()) is None
     state.zone = IniDoc(doc.text())

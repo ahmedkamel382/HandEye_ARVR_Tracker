@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 
 DLL_NAME = "os_integration_capi.dll"
-EXPECTED_VERSION = 4
+EXPECTED_VERSION = 5
 MAX_ACTIONS = 8
 
 OUTPUT_RECORD = 0
@@ -23,7 +23,7 @@ OUTPUT_MOUSE = 1
 TRACKED, HELD, LOST = 0, 1, 2
 FILTER_INVALID, FILTER_OK, FILTER_REJECTED = 0, 1, 2
 
-ACTION_DOWN, ACTION_UP, ACTION_CLICK, ACTION_TOGGLE_PAUSE = 0, 1, 2, 3
+ACTION_DOWN, ACTION_UP, ACTION_CLICK, ACTION_TOGGLE_PAUSE, ACTION_PAUSE = 0, 1, 2, 3, 4
 EVENT_MOVE, EVENT_DOWN, EVENT_UP, EVENT_CLICK = 0, 1, 2, 3
 BUTTON_NAMES = ("left", "right", "middle")
 SOURCE_NAMES = ("none", "hand", "gaze")
@@ -43,7 +43,10 @@ class _Report(ctypes.Structure):
                 ("injection_failed", ctypes.c_int32), ("release_pending", ctypes.c_int32),
                 ("gaze_calibrating", ctypes.c_int32), ("hand_held", ctypes.c_int32),
                 ("unknown_states", ctypes.c_int32), ("confirmed_hand", ctypes.c_int32),
-                ("confirmed_eye", ctypes.c_int32)]
+                ("confirmed_eye", ctypes.c_int32),
+                ("hand_model", ctypes.c_int32), ("confirmed_hand7", ctypes.c_int32),
+                ("palm_paused", ctypes.c_int32), ("hand7_max_hold_fired", ctypes.c_int32),
+                ("hand7_state_mismatch", ctypes.c_int32)]
 
 
 class _Event(ctypes.Structure):
@@ -80,6 +83,11 @@ class Report:
     unknown_states: int = 0
     confirmed_hand: int = 0
     confirmed_eye: int = 0
+    hand_model: int = 0
+    confirmed_hand7: int = 0
+    palm_paused: bool = False
+    hand7_max_hold_fired: bool = False
+    hand7_state_mismatch: bool = False
 
 
 @dataclass
@@ -252,7 +260,10 @@ class Controller:
             pause_toggled=bool(r.pause_toggled), active=bool(r.active), inhibited=bool(r.inhibited),
             injection_failed=bool(r.injection_failed), release_pending=bool(r.release_pending),
             gaze_calibrating=bool(r.gaze_calibrating), hand_held=bool(r.hand_held),
-            unknown_states=r.unknown_states, confirmed_hand=r.confirmed_hand, confirmed_eye=r.confirmed_eye)
+            unknown_states=r.unknown_states, confirmed_hand=r.confirmed_hand, confirmed_eye=r.confirmed_eye,
+            hand_model=r.hand_model, confirmed_hand7=r.confirmed_hand7,
+            palm_paused=bool(r.palm_paused), hand7_max_hold_fired=bool(r.hand7_max_hold_fired),
+            hand7_state_mismatch=bool(r.hand7_state_mismatch))
 
     def drain_events(self) -> List[Event]:
         with self._lock:

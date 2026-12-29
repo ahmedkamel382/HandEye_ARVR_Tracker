@@ -22,7 +22,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 from PIL import Image, ImageTk
 
 import osi_capi
-from tester_engine import (ENGINE_MATCH, EYE_STATES, HAND_STATES, MODES, REPO, TRACKING_NAMES, IniDoc, TesterConfig,
+from tester_engine import (ENGINE_MATCH, EYE_STATES, HAND_STATES, HAND7_STATES, hand_state_name, MODES, REPO, TRACKING_NAMES, IniDoc, TesterConfig,
                            TesterEngine, effective_speed_deadzone_default, engine_differences, format_value,
                            gaze_is_uncalibrated, prepare_ai_imports, read_settings, saved_all_monitors,
                            user_settings_path)
@@ -376,7 +376,7 @@ class TesterApp:
         self.trail_var = tk.BooleanVar(value=True)
         self.lowlight_var = tk.BooleanVar(value=TesterConfig.lowlight)
         self.roi_var = tk.BooleanVar(value=TesterConfig.roi_recovery)
-        for text, var in [("Allow clicks (pinch, fist, winks)", self.clicks_var),
+        for text, var in [("Allow clicks (fist drag, palm pause, winks)", self.clicks_var),
                           ("Smoothing (Engineer 4's 1-Euro filter, like the engine)", self.smooth_var),
                           ("Draw landmarks", self.landmarks_var), ("Draw the hand's active zone", self.zone_var),
                           ("Draw the pointer trail", self.trail_var),
@@ -441,18 +441,21 @@ class TesterApp:
                              state="readonly", width=16)
         combo.pack(side="right")
         combo.bind("<<ComboboxSelected>>", lambda e: ch())
-        s["snap"] = Slider(g, "Pinch and fist snap-back", 0.0, 0.3, "{:.2f} s", ch,
-                           "How far back in time the hand cursor jumps when a click starts.")
+        s["snap"] = Slider(g, "Fist drag snap-back", 0.0, 0.3, "{:.2f} s", ch,
+                           "How far back in time the hand cursor jumps when a drag starts.")
         s["g_snap"] = Slider(g, "Wink snap-back", 0.0, 0.6, "{:.2f} s", ch,
                              "The same for gaze. Longer, because the closing eyelid moves the cursor first.")
         s["g_steady"] = Slider(g, "Gaze steady zone", 0, 100, "{:.0f} px", ch,
                                "Gaze movements smaller than this do not move the cursor. 0 = off.")
         s["drag"] = Slider(g, "Drag threshold", 0, 120, "{:.0f} px", ch,
-                           "How far a held pinch must move before it becomes a drag.")
+                           "How far a held fist (7-class drag) or pinch (dormant 3-class) must move before it drags.")
         g = section(b, "Gestures")
-        s["pinch"] = Slider(g, "Pinch must last", 0.0, 0.3, "{:.2f} s", ch)
-        s["release"] = Slider(g, "Release must last", 0.0, 0.3, "{:.2f} s", ch)
-        s["fist"] = Slider(g, "Fist must last", 0.1, 1.0, "{:.2f} s", ch)
+        # These three sliders tune the dormant 3-class Pinch/Fist model (legacy
+        # settings keys); the tester's Hand + gestures mode uses the 7-class C10
+        # model by default (fist hold-to-drag, open palm pause-only).
+        s["pinch"] = Slider(g, "Pinch must last (3-class only)", 0.0, 0.3, "{:.2f} s", ch)
+        s["release"] = Slider(g, "Pinch release must last (3-class only)", 0.0, 0.3, "{:.2f} s", ch)
+        s["fist"] = Slider(g, "3-class fist must last", 0.1, 1.0, "{:.2f} s", ch)
         s["wink"] = Slider(g, "Wink must last", 0.05, 0.8, "{:.2f} s", ch,
                            "Longer = fewer accidental clicks from normal blinks.")
         self.wink_var = tk.BooleanVar(value=True)
@@ -462,7 +465,7 @@ class TesterApp:
         self.fist_var = tk.StringVar(value="right_click")
         row = ttk.Frame(g, style="Panel.TFrame")
         row.pack(fill="x", pady=4)
-        ttk.Label(row, text="Fist does", style="Panel.TLabel").pack(side="left")
+        ttk.Label(row, text="3-class fist does", style="Panel.TLabel").pack(side="left")
         combo = ttk.Combobox(row, values=["right_click", "middle_click", "toggle_pause", "none"],
                              textvariable=self.fist_var, state="readonly", width=16)
         combo.pack(side="right")
@@ -537,12 +540,14 @@ class TesterApp:
              "and the 'Where the cursor goes' map. Switch tests while running; the camera stays on."),
             ("Index finger only", "Point with your index finger. The cursor should follow smoothly with no clicks. "
              "Good first test for lighting and camera position."),
-            ("Hand + gestures", "Pinch thumb and index = left button (keep pinching and move to drag). Make a fist "
-             "and hold 0.3 s = right click. The Live data tab counts every action."),
+            ("Hand + gestures", "7-class C10 model: hold a fist to drag (left button down), open palm pauses "
+             "control (resume with Ctrl+Alt+P or Activate). Peace right-click and like/dislike scroll are off by "
+             "default. The Live data tab counts every action."),
             ("Gaze and winks", "Look at the screen with both eyes open for the first second (the eye model "
              "calibrates). Wink deliberately (about half a second) to click; close both eyes for a second to pause."),
-            ("Accuracy test", "Press 'Start accuracy test'. Move the cursor onto each target: click it (pinch, wink "
-             "or fist), or rest on it for 1 s in Index finger mode. You get hits, time and error at the end."),
+            ("Accuracy test", "Press 'Start accuracy test'. Move the cursor onto each target: click it (wink, or "
+             "hold a fist in Hand + gestures mode), or rest on it for 1 s in Index finger mode. You get hits, time "
+             "and error at the end."),
             ("Real mouse", "Switch Output to Real mouse, press Activate. Esc pauses instantly; moving the real mouse "
              "takes over for 1.5 s. Do not run the tester and the engine at the same time (one camera)."),
             ("Comparing with core_engine", "The defaults switch off what core_engine does not have: low-light "
@@ -999,11 +1004,12 @@ class TesterApp:
             v[name].configure(text=text, foreground=colour)
 
         h, g, r, c = snap.hand, snap.gaze, snap.report, snap.counters
+        use_hand7 = bool(getattr(r, "hand_model", 0) == 1)
         put("Tracker status", h.status)
         put("Freshness", TRACKING_NAMES.get(h.tracking, "-"),
             {osi_capi.TRACKED: GOOD, osi_capi.HELD: WARN}.get(h.tracking, BAD))
         put("Pointer", f"{h.point[0]:.3f}, {h.point[1]:.3f}" if h.point else "-")
-        put("Gesture", HAND_STATES.get(h.state, str(h.state)))
+        put("Gesture", hand_state_name(h.state, use_hand7))
         put("Confidence", f"{h.confidence:.2f}")
         put("Python tracker time", f"{h.ms:.1f} ms")
         put("Face", "yes" if g.face else "no", GOOD if g.face else MUTED)
@@ -1016,7 +1022,10 @@ class TesterApp:
         put("Cursor pixel", f"{r.cursor[0]}, {r.cursor[1]}" if r.cursor else "-")
         put("Output", ("active" if r.active else "paused") + (" (inhibited)" if r.inhibited else ""),
             GOOD if r.active else WARN)
-        put("Confirmed gesture", HAND_STATES.get(r.confirmed_hand, str(r.confirmed_hand)))
+        if use_hand7:
+            put("Confirmed gesture", hand_state_name(getattr(r, "confirmed_hand7", 0), True))
+        else:
+            put("Confirmed gesture", HAND_STATES.get(r.confirmed_hand, str(r.confirmed_hand)))
         put("Confirmed eye", EYE_STATES.get(r.confirmed_eye, str(r.confirmed_eye)))
         put("Stuck button", "YES - retrying" if r.release_pending else "no", BAD if r.release_pending else GOOD)
         put("Left down / up", f"{c.left_down} / {c.left_up}")

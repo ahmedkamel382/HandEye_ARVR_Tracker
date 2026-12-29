@@ -49,6 +49,13 @@ struct ScreenGeometry {
 // State integers as returned by ai_pipeline/hand_kinematics/hand_tracker.py.
 enum class HandGesture : std::int32_t { Neutral = 0, Pinch = 1, Fist = 2 };
 
+// The 7-class hand model. The engine sends 0 or 100 + class (101..106), so these can never be mistaken for the
+// 3-class integers above (ai_pipeline/hand_kinematics/hand7/hand7_mapping.py: encode_state).
+enum class Hand7Class : std::int32_t { None = 0, Palm = 1, Fist = 2, Dislike = 3, Like = 4, Peace = 5, One = 6 };
+
+// Which hand model the states come from. Unknown until the first gesture says so.
+enum class HandModel : std::uint8_t { Unknown = 0, ThreeClass = 1, Hand7 = 2 };
+
 // State integers as returned by ai_pipeline/gaze_intent/gaze_intent.py.
 enum class EyeState : std::int32_t {
     Calibrating = -1,
@@ -61,6 +68,8 @@ enum class EyeState : std::int32_t {
 // Unknown integers yield an empty optional; callers treat them as Neutral.
 std::optional<HandGesture> hand_gesture_from_int(std::int32_t value) noexcept;
 std::optional<EyeState> eye_state_from_int(std::int32_t value) noexcept;
+// 0 and 101..106 only. A raw class index (1..6) is not a valid 7-class state.
+std::optional<Hand7Class> hand7_from_wire(std::int32_t value) noexcept;
 
 // How fresh a tracker sample is. Mirrors core::TrackingState; the host maps it explicitly so this
 // library does not depend on the core headers.
@@ -98,7 +107,7 @@ inline constexpr std::size_t kMouseButtonCount = 3;
 
 enum class ButtonAction : std::uint8_t { Down, Up };
 
-enum class ActionType : std::uint8_t { ButtonDown, ButtonUp, Click, TogglePause };
+enum class ActionType : std::uint8_t { ButtonDown, ButtonUp, Click, TogglePause, ScrollUp, ScrollDown };
 
 struct Action {
     ActionType type = ActionType::Click;

@@ -138,4 +138,195 @@ void GestureInterpreter::continue_from(const GestureInterpreter& other) noexcept
     eye_.assume(other.eye_.confirmed());
 }
 
+// ---------------------------------------------------------------- 7-class hand model
+
+namespace {
+
+constexpr double kQuietSeconds = 0.5;
+constexpr double kRounding = 1e-9; // sums of frame times
+
+bool lasted(double seconds, double required) noexcept { return seconds + kRounding >= required; }
+
+} // namespace
+
+ActionList Hand7Interpreter::update(Hand7Class seen, TrackerState tracking, bool allowed, double t) noexcept {
+    ActionList actions;
+    const bool was_aiming = aiming_;
+    aiming_ = released_ = let_go_ = palm_clicked_ = max_hold_fired_ = false;
+
+    const double elapsed = t - last_time_;
+    const bool stalled = has_time_ && (elapsed > max_gap_seconds_ || elapsed < 0.0);
+    has_time_ = true;
+    last_time_ = t;
+    if (stalled || tracking == TrackerState::Lost) {
+        if (down_) {
+            release(actions, t);
+        }
+        lose_hand();
+        if (tracking == TrackerState::Lost) {
+            return actions;
+        }
+    }
+
+    if (tracking == TrackerState::Tracked) {
+        const bool counts = fresh_ && !stalled;
+        if (!present_) {
+            present_ = true;
+            acquired_at_ = t;
+        }
+        if (seen != class_) {
+            class_ = seen;
+            class_seconds_ = 0.0;
+        } else if (counts) {
+            class_seconds_ += elapsed;
+        }
+        if (class_ == Hand7Class::Fist) {
+            away_seconds_ = -1.0;
+        } else {
+            away_seconds_ = away_seconds_ < 0.0 ? 0.0 : away_seconds_ + (counts ? elapsed : 0.0);
+        }
+        rearm(palm_, Hand7Class::Palm);
+        rearm(fist_, Hand7Class::Fist);
+        rearm(peace_, Hand7Class::Peace);
+    }
+    fresh_ = tracking == TrackerState::Tracked;
+
+    if (!allowed) {
+        suspend();
+        return actions;
+    }
+    if (down_ && lasted(t - down_since_, settings_.max_hold_seconds)) {
+        release(actions, t);
+        fist_.disarm(kQuietSeconds);
+        max_hold_fired_ = true;
+    } else if (fresh_ && down_ && class_ != Hand7Class::Fist && lasted(away_seconds_, settings_.fist_release_seconds)) {
+        release(actions, t);
+        let_go_ = true;
+    } else if (fresh_ && !down_ && !released_) { // never on the frame that lets go
+        act(actions, t);
+    } else if (!fresh_) { // a dropout does not move the cursor away from what is about to be clicked
+        aiming_ = was_aiming && (class_ != Hand7Class::Palm || palm_.ready) && (class_ != Hand7Class::Peace || peace_.ready);
+    }
+    return actions;
+}
+
+void Hand7Interpreter::act(ActionList& actions, double t) noexcept {
+    switch (class_) {
+    case Hand7Class::Fist:
+        if (fist_.ready && lasted(class_seconds_, settings_.fist_onset_seconds)) {
+            down_ = true;
+            down_since_ = t;
+            actions.push({ActionType::ButtonDown, MouseButton::Left});
+        }
+        break;
+    case Hand7Class::Palm:
+        if (!lasted(t - last_release_, settings_.palm_post_fist_lockout_seconds)) {
+            palm_.disarm(kQuietSeconds); // the hand opened to end a drag, and may stay open: that is no click later either
+        } else if (!lasted(t - acquired_at_, settings_.palm_reacquire_guard_seconds)) {
+            class_seconds_ = 0.0;
+        } else if (palm_clicks_ && palm_.ready) {
+            aiming_ = true;
+            if (lasted(class_seconds_, settings_.palm_onset_seconds) &&
+                lasted(t - last_palm_, settings_.palm_refractory_seconds)) {
+                actions.push({ActionType::Click, MouseButton::Left});
+                palm_.disarm(kQuietSeconds);
+                last_palm_ = t;
+                palm_clicked_ = true;
+            }
+        }
+        break;
+    case Hand7Class::Peace:
+        if (settings_.peace_right_click && peace_.ready) {
+            aiming_ = true;
+            if (lasted(class_seconds_, settings_.peace_onset_seconds) &&
+                lasted(t - last_peace_, settings_.peace_refractory_seconds)) {
+                actions.push({ActionType::Click, MouseButton::Right});
+                peace_.disarm(settings_.peace_release_seconds);
+                last_peace_ = t;
+            }
+        }
+        break;
+    case Hand7Class::Like:
+    case Hand7Class::Dislike:
+        if (settings_.like_dislike_scroll) {
+            aiming_ = true;
+            if (lasted(class_seconds_, settings_.scroll_onset_seconds) &&
+                lasted(t - last_scroll_, settings_.scroll_period_seconds)) {
+                actions.push({class_ == Hand7Class::Like ? ActionType::ScrollUp : ActionType::ScrollDown, MouseButton::Left});
+                last_scroll_ = t;
+            }
+        }
+        break;
+    case Hand7Class::None:
+    case Hand7Class::One:
+        break;
+    }
+}
+
+void Hand7Interpreter::rearm(Arm& arm, Hand7Class own) const noexcept {
+    if (!arm.ready && class_ != own && (class_ != Hand7Class::None || lasted(class_seconds_, arm.quiet_seconds))) {
+        arm.ready = true;
+    }
+}
+
+void Hand7Interpreter::release(ActionList& actions, double t) noexcept {
+    actions.push({ActionType::ButtonUp, MouseButton::Left});
+    down_ = false;
+    released_ = true;
+    last_release_ = t;
+    if (class_ == Hand7Class::Fist) {
+        fist_.disarm(kQuietSeconds); // it did not end by opening the hand
+    }
+}
+
+void Hand7Interpreter::lose_hand() noexcept {
+    palm_.disarm(kQuietSeconds);
+    peace_.disarm(kQuietSeconds);
+    class_ = Hand7Class::None;
+    class_seconds_ = 0.0;
+    away_seconds_ = 0.0;
+    present_ = false;
+    fresh_ = false;
+}
+
+void Hand7Interpreter::suspend() noexcept {
+    if (down_) {
+        down_ = false;
+        last_release_ = last_time_;
+        fist_.disarm(kQuietSeconds);
+    }
+    if (class_ == Hand7Class::Fist) {
+        fist_.disarm(kQuietSeconds);
+    }
+    if (class_ == Hand7Class::Palm) {
+        palm_.disarm(kQuietSeconds);
+    }
+    if (class_ == Hand7Class::Peace) {
+        peace_.disarm(kQuietSeconds);
+    }
+    if (class_ != Hand7Class::None) {
+        class_seconds_ = 0.0;
+    }
+    aiming_ = false;
+}
+
+void Hand7Interpreter::abort() noexcept {
+    suspend();
+    lose_hand();
+    aiming_ = released_ = let_go_ = palm_clicked_ = max_hold_fired_ = false;
+}
+
+void Hand7Interpreter::continue_from(const Hand7Interpreter& other) noexcept {
+    const Hand7Interpreter fresh = *this;
+    *this = other;
+    settings_ = fresh.settings_;
+    palm_clicks_ = fresh.palm_clicks_;
+    max_gap_seconds_ = fresh.max_gap_seconds_;
+    suspend();
+}
+
+bool Hand7Interpreter::fist_active() const noexcept {
+    return down_ || released_ || (class_ == Hand7Class::Fist && fist_.ready);
+}
+
 } // namespace osi

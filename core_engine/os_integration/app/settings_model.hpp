@@ -38,7 +38,8 @@ void reset_page(const SettingsPage& page, Settings& settings);
 inline constexpr std::size_t kMinCentreSamples = 10;
 bool centre_gaze(Settings& settings, std::vector<NormalizedPoint> samples);
 
-// "Pinch" -> "Left click; hold it to drag", for these settings.
-std::vector<std::pair<std::wstring, std::wstring>> how_to_use(const Settings& settings, bool hotkey);
+// "Fist" -> "Left click; keep it closed and move to drag", for these settings.
+std::vector<std::pair<std::wstring, std::wstring>> how_to_use(const Settings& settings, bool hotkey,
+                                                             HandModel model = HandModel::Hand7);
 
 } // namespace osi::app

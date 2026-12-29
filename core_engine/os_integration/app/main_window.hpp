@@ -24,7 +24,9 @@ struct LiveView {
     CursorSource source = CursorSource::None;
     std::optional<PixelPoint> cursor; // where the cursor is, or would be
     ScreenRect screen{0, 0, 1920, 1080};
-    HandGesture hand = HandGesture::Neutral;
+    HandModel model = HandModel::Unknown;
+    HandGesture hand = HandGesture::Neutral;   // 3-class model
+    Hand7Class hand7 = Hand7Class::None;       // 7-class model
     EyeState eye = EyeState::Neutral;
     // An observation with the eyes open, and its frame's time, for centring. Not compared.
     std::optional<NormalizedPoint> gaze;

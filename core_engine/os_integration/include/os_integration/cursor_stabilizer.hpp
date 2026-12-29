@@ -62,6 +62,7 @@ public:
         double lookback_seconds = 0.10;
         double post_hold_seconds = 0.15;
         double escape_px = 30.0; // <= 0 disables escaping (used for gaze)
+        double drop_lookback_seconds = 0.0; // for `letting_go`, see update()
     };
 
     explicit CursorLock(const Params& params) noexcept : params_(params) {}
@@ -69,9 +70,11 @@ public:
     // live: this frame's mapped position (empty if the tracker lost its target).
     // gesture_active: a click gesture is forming or held on this channel.
     // button_held: the gesture currently holds a mouse button (drag allowed).
+    // letting_go: the hand is opening but the button is still down. Opening the hand moves the fingertip, so a drag
+    // goes back to where it was `drop_lookback` seconds ago and stays there: that is where the user drops it.
     // Returns the position to show, or empty to leave the cursor where it is.
-    std::optional<PixelPoint> update(std::optional<PixelPoint> live, bool gesture_active,
-                                     bool button_held, double timestamp_seconds) noexcept;
+    std::optional<PixelPoint> update(std::optional<PixelPoint> live, bool gesture_active, bool button_held,
+                                     double timestamp_seconds, bool letting_go = false) noexcept;
 
     [[nodiscard]] bool locked() const noexcept { return locked_; }
     [[nodiscard]] bool dragging() const noexcept { return dragging_; }
@@ -80,6 +83,8 @@ public:
 private:
     Params params_;
     PositionHistory history_;
+    PositionHistory drag_path_; // positions shown during this drag
+    bool was_letting_go_ = false;
     bool locked_ = false;
     bool dragging_ = false;
     bool suppressed_ = false; // escaped without a button; wait for the gesture to end

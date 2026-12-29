@@ -125,6 +125,10 @@ public:
         log(std::string(name(which)) + (action == ButtonAction::Down ? " down" : " up"));
         return true;
     }
+    bool scroll(std::int32_t delta) noexcept override {
+        log("scroll " + std::to_string(delta));
+        return true;
+    }
     ClickResult click(MouseButton which) noexcept override {
         log(std::string(name(which)) + " click");
         return ClickResult::Clicked;
@@ -302,6 +306,7 @@ void TrayApp::shutdown() {
         DestroyWindow(hwnd_);
         hwnd_ = nullptr;
     }
+    stop_sounds();
     AppLog::info("---- HandEye tray stopped");
 }
 
@@ -333,7 +338,9 @@ void TrayApp::submit_frame(const FramePayload& frame) noexcept {
         report = controller_->update(frame);
         live_.source = report.source;
         live_.cursor = report.cursor;
+        live_.model = report.hand_model;
         live_.hand = controller_->confirmed_hand();
+        live_.hand7 = report.confirmed_hand7;
         live_.eye = controller_->confirmed_eye();
         live_.gaze = frame.gaze.state == static_cast<std::int32_t>(EyeState::Neutral) ? fresh_point(frame.gaze) : std::nullopt;
         live_.gaze_seconds = frame.timestamp_seconds;
@@ -504,12 +511,7 @@ LRESULT TrayApp::handle(UINT message, WPARAM wparam, LPARAM lparam) {
         return 0;
     case WM_HOTKEY:
         if (wparam == kToggleHotkey) {
-            bool active = false;
-            {
-                std::lock_guard<std::mutex> lock(mutex_);
-                active = controller_->active();
-            }
-            set_active(!active, "hotkey");
+            toggle("hotkey");
         }
         return 0;
     case WM_TIMER:
@@ -525,7 +527,8 @@ LRESULT TrayApp::handle(UINT message, WPARAM wparam, LPARAM lparam) {
             AppLog::info("first tracker frame received");
             break;
         case GesturePause:
-            AppLog::info("control paused by a gesture (sustained eye closure or fist)");
+            AppLog::info("control paused by a gesture");
+            sound(Sound::ControlOff); // the eyes are closed: this is what tells the user it worked
             notify(L"Control paused", L"Press Ctrl+Alt+P or use the tray menu to resume.");
             break;
         case ReleaseBlocked:
@@ -671,6 +674,27 @@ void TrayApp::apply_startup_activation() {
     }
 }
 
+void TrayApp::toggle(const char* reason) {
+    bool active = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        active = !controller_->active();
+    }
+    set_active(active, reason);
+    sound(active ? Sound::ControlOn : Sound::ControlOff);
+}
+
+void TrayApp::sound(Sound which) {
+    bool wanted = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        wanted = settings_.app.sounds;
+    }
+    if (wanted && play_) {
+        play_(which);
+    }
+}
+
 void TrayApp::set_active(bool active, const char* reason) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -768,15 +792,9 @@ void TrayApp::show_window() {
 
 void TrayApp::on_command(UINT id) {
     switch (id) {
-    case IdToggle: {
-        bool active = false;
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            active = controller_->active();
-        }
-        set_active(!active, "menu or main window");
+    case IdToggle:
+        toggle("menu or main window");
         break;
-    }
     case IdWindow:
         show_window();
         break;

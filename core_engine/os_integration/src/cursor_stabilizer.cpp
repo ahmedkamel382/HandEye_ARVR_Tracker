@@ -53,8 +53,11 @@ std::optional<PixelPoint> PositionHistory::at_or_before(double timestamp_seconds
 }
 
 std::optional<PixelPoint> CursorLock::update(std::optional<PixelPoint> live, bool gesture_active,
-                                             bool button_held, double timestamp_seconds) noexcept {
+                                             bool button_held, double timestamp_seconds,
+                                             bool letting_go) noexcept {
     const double t = timestamp_seconds;
+    const bool starts_letting_go = letting_go && !was_letting_go_;
+    was_letting_go_ = letting_go;
     gesture_active = gesture_active || button_held;
     if (live) {
         history_.push(t, *live);
@@ -67,11 +70,13 @@ std::optional<PixelPoint> CursorLock::update(std::optional<PixelPoint> live, boo
         if (gesture_active) {
             last_active_ = t;
         }
-        const bool moved_far = !dragging_ && live && params_.escape_px > 0.0 &&
+        const bool moved_far = !dragging_ && !letting_go && live && params_.escape_px > 0.0 &&
                                distance(*live, live_at_lock_) > params_.escape_px;
         if (moved_far && button_held) {
             dragging_ = true;
             drag_offset_ = {anchor_.x - live_at_lock_.x, anchor_.y - live_at_lock_.y};
+            drag_path_.clear();
+            drag_path_.push(t, anchor_);
         } else if (moved_far) {
             // Not a click after all; release the cursor to the live position.
             locked_ = false;
@@ -82,8 +87,11 @@ std::optional<PixelPoint> CursorLock::update(std::optional<PixelPoint> live, boo
         }
 
         if (locked_) {
-            if (dragging_ && gesture_active && live) {
+            if (dragging_ && starts_letting_go) {
+                last_output_ = drag_path_.at_or_before(t - params_.drop_lookback_seconds);
+            } else if (dragging_ && !letting_go && gesture_active && live) {
                 last_output_ = PixelPoint{live->x + drag_offset_.x, live->y + drag_offset_.y};
+                drag_path_.push(t, *last_output_);
             }
             return last_output_;
         }
@@ -110,6 +118,8 @@ std::optional<PixelPoint> CursorLock::update(std::optional<PixelPoint> live, boo
 
 void CursorLock::reset() noexcept {
     history_.clear();
+    drag_path_.clear();
+    was_letting_go_ = false;
     locked_ = false;
     dragging_ = false;
     suppressed_ = false;

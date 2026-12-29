@@ -53,6 +53,15 @@ INPUT make_button_input(MouseButton button, ButtonAction action) noexcept {
     return input;
 }
 
+INPUT make_scroll_input(std::int32_t delta) noexcept {
+    INPUT input{};
+    input.type = INPUT_MOUSE;
+    input.mi.dwFlags = MOUSEEVENTF_WHEEL;
+    input.mi.mouseData = static_cast<DWORD>(delta); // signed, passed in an unsigned field
+    input.mi.dwExtraInfo = kInjectedInputTag;
+    return input;
+}
+
 bool InputInjector::move_to(PixelPoint, AbsolutePoint absolute) noexcept {
     INPUT input = make_move_input(absolute);
     return SendInput(1, &input, sizeof(INPUT)) == 1;
@@ -60,6 +69,11 @@ bool InputInjector::move_to(PixelPoint, AbsolutePoint absolute) noexcept {
 
 bool InputInjector::button(MouseButton which, ButtonAction action) noexcept {
     INPUT input = make_button_input(which, action);
+    return SendInput(1, &input, sizeof(INPUT)) == 1;
+}
+
+bool InputInjector::scroll(std::int32_t delta) noexcept {
+    INPUT input = make_scroll_input(delta);
     return SendInput(1, &input, sizeof(INPUT)) == 1;
 }
 

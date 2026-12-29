@@ -46,6 +46,10 @@ public:
         record({action == ButtonAction::Down ? OSI_EVENT_DOWN : OSI_EVENT_UP, static_cast<int32_t>(which), 0, 0});
         return !real_mouse_ || injector_.button(which, action);
     }
+    bool scroll(std::int32_t delta) noexcept override {
+        record({OSI_EVENT_SCROLL, 0, 0, delta});
+        return !real_mouse_ || injector_.scroll(delta);
+    }
     ClickResult click(MouseButton which) noexcept override {
         record({OSI_EVENT_CLICK, static_cast<int32_t>(which), 0, 0});
         return real_mouse_ ? injector_.click(which) : ClickResult::Clicked;
@@ -276,6 +280,11 @@ int32_t osi_update(void* handle, double timestamp_seconds, const osi_tracker* ha
         out.unknown_states = static_cast<int32_t>(r.unknown_states);
         out.confirmed_hand = static_cast<int32_t>(h->controller->confirmed_hand());
         out.confirmed_eye = static_cast<int32_t>(h->controller->confirmed_eye());
+        out.hand_model = static_cast<int32_t>(r.hand_model);
+        out.confirmed_hand7 = static_cast<int32_t>(r.confirmed_hand7);
+        out.palm_clicked = r.palm_clicked ? 1 : 0;
+        out.hand7_max_hold_fired = r.hand7_max_hold_fired ? 1 : 0;
+        out.hand7_state_mismatch = r.hand7_state_mismatch ? 1 : 0;
         *report = out;
     }
     return processed;

@@ -4,12 +4,14 @@
 //   HandEye.exe --practice   camera window, mouse never touched
 //   HandEye.exe --check      diagnosis in a console window
 //
-// All three use the adaptive blink model (the engine itself falls back to the
-// hybrid detector if that model cannot be loaded). Anything after those options is
+// All three use the 7-gesture hand model, after checking that the file is the released one, and the adaptive
+// blink model (the engine itself falls back to the hybrid detector if that one cannot be loaded).
+// "--legacy-hand" goes back to the older pinch and fist model. Anything else after those options is
 // passed to core_engine.exe unchanged, and wins: "--blink-mode hybrid". The packaged
 // engine looks for Python and the models relative to the working directory, so
 // it must be started from the install folder; this program takes care of that.
 
+#include "file_hash.hpp"
 #include "launcher_common.hpp"
 #include "start_window.hpp"
 
@@ -23,6 +25,10 @@ constexpr wchar_t kTitle[] = L"HandEye Tracker";
 constexpr DWORD kInterrupted = 130;
 constexpr DWORD kPollMs = 100;
 constexpr ULONGLONG kSlowStartMs = 20000;
+
+// The 7-gesture hand model (C10). build_package.ps1 checks that this is the digest of the file it packs.
+constexpr wchar_t kHandModel[] = L"assets/hand7/hand_gesture_7class_c10.dll";
+constexpr char kHandModelSha256[] = "155fd14d81ab2d539f08e021b0f0744228350acd4f24ec3e6bf08d9bf9c833d9";
 
 int fail(const std::wstring& message) {
     MessageBoxW(nullptr, message.c_str(), kTitle, MB_ICONERROR | MB_OK | MB_SETFOREGROUND);
@@ -48,6 +54,15 @@ bool tracking_started(const fs::path& log) {
         }
     }
     return false;
+}
+
+// Then this start only brings the window of the running one to the front.
+bool already_running() {
+    const HANDLE other = OpenMutexW(SYNCHRONIZE, FALSE, L"Local\\HandEyeLauncher");
+    if (other != nullptr) {
+        CloseHandle(other);
+    }
+    return other != nullptr;
 }
 
 // Asks the running engine for its main window (app/tray_app.hpp has both names). False: it has none yet.
@@ -84,6 +99,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
 
     bool check = false;
     bool practice = false;
+    bool legacy_hand = false;
     std::wstring arguments = L" --control";
     int argc = 0;
     if (LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc)) {
@@ -97,11 +113,29 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
             check = true;
             next = 2;
         }
-        arguments += L" --blink-mode adaptive_ml";
+        std::wstring extra;
         for (; next < argc; ++next) {
-            arguments += L" " + quoted(argv[next]);
+            if (std::wstring(argv[next]) == L"--legacy-hand") {
+                legacy_hand = true;
+            } else {
+                extra += L" " + quoted(argv[next]);
+            }
         }
         LocalFree(argv);
+        arguments += L" --blink-mode adaptive_ml";
+        if (!legacy_hand) {
+            // Never load a DLL that is not the one we released. Without it the engine still runs: it is given a name
+            // that does not exist, so there are no hand gestures instead of gestures that do something else.
+            const bool good = sha256_of(here / kHandModel) == kHandModelSha256;
+            if (!good && !already_running()) {
+                MessageBoxW(nullptr,
+                            L"The file for the hand gestures is missing or damaged, so hand gestures are switched off.\n\n"
+                            L"Pointing with your finger and the eye controls still work. Reinstall HandEye to repair it.",
+                            kTitle, MB_ICONWARNING | MB_OK | MB_SETFOREGROUND);
+            }
+            arguments += L" --hand7-dll " + quoted(good ? kHandModel : L"assets/hand7/unavailable");
+        }
+        arguments += extra;
     }
 
     // Use only the bundled Python, and never write into the install folder.

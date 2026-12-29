@@ -36,6 +36,31 @@ function Copy-Tree([string]$From, [string]$To, [string[]]$ExcludeDirs = @(), [st
 
 $venvPython = "$Venv\Scripts\python.exe"
 if (-not (Test-Path $venvPython)) { throw "No Python environment at $Venv. Run setup.bat first, or pass -Venv." }
+
+# The 7-gesture hand model is too large for the repository. It must be exactly this file.
+$handModel    = 'assets\hand7\hand_gesture_7class_c10.dll'
+$handModelSha = '155fd14d81ab2d539f08e021b0f0744228350acd4f24ec3e6bf08d9bf9c833d9'
+$handModelUrl = 'https://github.com/ahmedkamel382/HandEye_ARVR_Tracker/releases/download/hand7-assets-v1/hand_gesture_7class_c10.dll'
+function Test-HandModel([string]$Path) {
+    (Test-Path -LiteralPath $Path) -and (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -eq $handModelSha
+}
+# The repository's copy if there is one, else the one downloaded before, else a download into out\.
+function Get-HandModel {
+    $cached = "$Repo\out\downloads\hand_gesture_7class_c10.dll"
+    foreach ($candidate in "$Repo\$handModel", $cached) { if (Test-HandModel $candidate) { return $candidate } }
+    Write-Host "Downloading $handModelUrl"
+    New-Item -ItemType Directory -Force (Split-Path $cached) | Out-Null
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $ProgressPreference = 'SilentlyContinue'      # the progress bar makes Windows PowerShell many times slower
+    for ($try = 1; ; $try++) {
+        try { Invoke-WebRequest $handModelUrl -OutFile "$cached.part" -UseBasicParsing; break }
+        catch { if ($try -ge 3) { throw "The hand model could not be downloaded: $_" }; Start-Sleep -Seconds (5 * $try) }
+    }
+    if (-not (Test-HandModel "$cached.part")) { throw "The downloaded hand model is not the released file (wrong SHA-256): $cached.part" }
+    Move-Item -Force "$cached.part" $cached
+    return $cached
+}
+
 $pyHome = (& $venvPython -c "import sys; print(sys.base_prefix)").Trim()
 $pySite = "$Venv\Lib\site-packages"
 
@@ -129,6 +154,7 @@ foreach ($file in @(
     'ai_pipeline\gaze_intent\models\gesture_model.dll', 'ai_pipeline\gaze_intent\models\blink_adaptive_et.dll',
     'ai_pipeline\gaze_intent\models\blink_adaptive_et_spec.json',
     'ai_pipeline\hand_kinematics\hand_tracker.py', 'ai_pipeline\hand_kinematics\hand_features.py',
+    'ai_pipeline\hand_kinematics\hand7\hand7_mapping.py',
     'ai_pipeline\hand_kinematics\hand_preprocess.py', 'ai_pipeline\hand_kinematics\index_tracker.py',
     'core_engine\os_integration\tester\handeye_tester.py', 'core_engine\os_integration\tester\tester_app.py',
     'core_engine\os_integration\tester\tester_engine.py', 'core_engine\os_integration\tester\osi_capi.py',
@@ -137,6 +163,9 @@ foreach ($file in @(
     New-Item -ItemType Directory -Force (Split-Path "$Stage\$file") | Out-Null
     Copy-Item "$Repo\$file" "$Stage\$file"
 }
+
+New-Item -ItemType Directory -Force (Split-Path "$Stage\$handModel") | Out-Null
+Copy-Item -LiteralPath (Get-HandModel) "$Stage\$handModel"
 
 # Licences of the bundled C++ libraries (the Python packages carry theirs in *.dist-info).
 $share = if ($VcpkgInstalled) { "$VcpkgInstalled\x64-windows\share" } else { "$Build\vcpkg_installed\x64-windows\share" }
@@ -164,6 +193,11 @@ if (-not $text.Contains('runtime/python/Lib/site-packages')) { throw 'core_engin
 $digest = (Get-FileHash "$Stage\ai_pipeline\gaze_intent\models\blink_adaptive_et.dll" -Algorithm SHA256).Hash.ToLower()
 if (-not $text.Contains($digest)) { throw 'blink_adaptive_et.dll is not the model that core_engine.exe was built for.' }
 
+# HandEye.exe switches the hand gestures off when this file is not the one it knows.
+$launcher = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes("$Stage\HandEye.exe"))
+if (-not $launcher.Contains($handModelSha)) { throw 'HandEye.exe was built for another hand model.' }
+if (-not (Test-HandModel "$Stage\$handModel")) { throw 'The hand model in the package is damaged.' }
+
 # Loads both MediaPipe models from the package and runs them on a blank picture. No camera, no mouse.
 $probe = @'
 import os, sys
@@ -181,6 +215,11 @@ import gaze_intent
 blink = gaze_intent.AdaptiveBlinkDetector()
 if not blink.ml_active: sys.exit("The adaptive blink model does not load: " + str(blink.fallback_reason))
 print("AdaptiveBlinkDetector loaded")
+sys.path.insert(0, os.path.join("ai_pipeline", "hand_kinematics"))
+from hand_tracker import HandTracker
+x, y, state = HandTracker(use_hand7=True, hand7_wire="encoded").process_frame(frame)
+if state != 0: sys.exit(f"The 7-gesture model reports {state} on a blank picture")
+print("7-gesture hand model loaded")
 import tkinter, cv2, sklearn, joblib, tl2cgen, PIL.ImageTk
 outside = sorted({m.__file__ for m in list(sys.modules.values()) if m is not sys.modules["__main__"] and getattr(m, "__file__", None)
                   and os.path.isabs(m.__file__) and not os.path.normcase(m.__file__).startswith(os.path.normcase(root))})

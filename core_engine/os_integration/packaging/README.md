@@ -69,6 +69,12 @@ once, and explain a failed start. `HandEyeTester.exe` also works from a build fo
   `requirements-runtime.txt` and what those need (`bundle_packages.py`). Anything else in `.venv`, such as torch or
   Jupyter, stays out, so the package has the same content on every build PC. matplotlib is in because MediaPipe imports it.
   A new import in the engine or the tester must be added to that file.
+* **Hand gestures.** `HandEye.exe` starts the engine with `--hand7-dll assets/hand7/hand_gesture_7class_c10.dll`, the
+  7-gesture model. The file (69 MB) is not in the repository: the script takes it from `assets\hand7` or
+  `out\downloads`, or downloads it from the `hand7-assets-v1` release, and accepts only the released SHA-256.
+  `HandEye.exe` checks the SHA-256 again at every start. If the file is missing or changed, it says so and starts
+  without hand gestures; pointing and the eyes still work. `HandEye.exe --legacy-hand` goes back to the older pinch and
+  fist model.
 * **Blink detection.** `HandEye.exe` starts the engine with `--blink-mode adaptive_ml` (`blink_adaptive_et.dll`, the
   adaptive model). The engine checks the file's SHA-256 and uses the hybrid detector if it is missing or changed;
   `engine.log` then has a `[warning]` line. To compare or go back: `HandEye.exe --blink-mode hybrid`. The engine's own
@@ -76,6 +82,6 @@ once, and explain a failed start. `HandEyeTester.exe` also works from a build fo
 * **Install folder.** MediaPipe crashes if its path contains non-English letters (tested with Arabic), so the installer
   and `HandEye.exe` both refuse such a folder. The default is Program Files, which also needs administrator approval.
 
-The script checks that no path of the build PC is left in the engine, and that both MediaPipe trackers run using only
-files inside the package. It never starts the engine, the camera or the mouse. The installer is not code-signed, so
+The script checks that no path of the build PC is left in the engine, and that both MediaPipe trackers and
+the 7-gesture model run using only files inside the package. It never starts the engine, the camera or the mouse. The installer is not code-signed, so
 Windows SmartScreen warns the first time it runs.

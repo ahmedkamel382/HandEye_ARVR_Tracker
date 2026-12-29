@@ -1,17 +1,21 @@
 // Deterministic TrayApp tests: a test sink, no window, no icon, no hook, no real mouse.
 
 #include "app_log.hpp"
+#include "../packaging/launcher/file_hash.hpp"
 #include "settings_model.hpp"
 #include "tray_app.hpp"
 
 #include "os_integration/input_sink.hpp"
 
+#include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <future>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace osi::app {
 
@@ -24,7 +28,12 @@ struct TrayAppTestAccess {
             app_.settings_, ScreenGeometry{{0, 0, 1920, 1080}, {0, 0, 1920, 1080}}, *app_.sink_);
         app_.controller_->set_active(true);
         app_.ready_ = true;
+        app_.play_ = [this](Sound which) { played.push_back(which); };
     }
+    void hotkey() { app_.handle(WM_HOTKEY, 1, 0); }
+    void toggle_button() { app_.on_command(10); } // IdToggle
+    void pause_event() { app_.handle(WM_APP + 2, 2, 0); } // what a pause gesture posts
+    void sounds(bool on) { app_.settings_.app.sounds = on; }
     void frames(HandGesture gesture, int count) {
         for (int i = 0; i < count; ++i) {
             FramePayload frame;
@@ -33,6 +42,9 @@ struct TrayAppTestAccess {
             app_.submit_frame(frame);
             t_ += 1.0 / 32.0;
         }
+    }
+    void frames(Hand7Class gesture, int count) {
+        frames(static_cast<HandGesture>(gesture == Hand7Class::None ? 0 : 100 + static_cast<int>(gesture)), count);
     }
     void stall() {
         app_.last_frame_at_ = 0.0; // long ago on the steady clock
@@ -72,6 +84,7 @@ struct TrayAppTestAccess {
     bool pending() const { return app_.controller_->release_pending(); }
 
     RecordingInputSink* sink = nullptr;
+    std::vector<Sound> played;
 
 private:
     TrayApp& app_;
@@ -381,7 +394,113 @@ void how_to_use_follows_the_settings() {
     s.gestures.wink_clicks = false;
     s.gestures.fist_action = FistAction::None;
     s.mapping.cursor_source = CursorSourceMode::HandOnly;
-    require(!has(s, L"Wink") && !has(s, L"Fist") && !has(s, L"Eyes") && has(s, L"Pinch"), "switched-off gestures are listed");
+    require(!has(s, L"Wink") && !has(s, L"Eyes") && has(s, L"Fist"), "switched-off gestures are listed");
+    require(has(s, L"Open palm") && has(s, L"Peace sign") && has(s, L"Thumb up or down"), "7-class gestures are missing");
+    s.hand7.palm_click = PalmClick::Off;
+    s.hand7.peace_right_click = s.hand7.like_dislike_scroll = false;
+    require(!has(s, L"Open palm") && !has(s, L"Peace sign") && !has(s, L"Thumb up or down"), "switched-off gestures are listed");
+    const auto three_class = how_to_use(s, true, HandModel::ThreeClass);
+    require(std::any_of(three_class.begin(), three_class.end(), [](const auto& row) { return row.first == L"Pinch"; }),
+            "the 3-class model has no pinch");
+}
+
+// The window does not scroll: 8 settings above the buttons, 10 lines of help on Home.
+void pages_fit_the_window() {
+    for (const SettingsPage& page : settings_pages()) {
+        require(page.controls.size() <= 8, "a page has more settings than fit");
+        for (const Control& c : page.controls) {
+            for (const auto& option : c.options) {
+                require(option.size() <= 15, "a choice's text is cut off");
+            }
+        }
+    }
+    Settings s;
+    s.hand7.palm_click = PalmClick::On;
+    s.gestures.closure_toggles_pause = true;
+    for (const bool hotkey : {true, false}) {
+        for (const HandModel model : {HandModel::Hand7, HandModel::ThreeClass}) {
+            require(how_to_use(s, hotkey, model).size() <= 10, "Home has more lines than fit");
+        }
+    }
+}
+
+void live_view_shows_7_class_gestures() {
+    TrayApp app(GetModuleHandleW(nullptr), TrayOptions{});
+    TrayAppTestAccess access(app);
+    access.pause();
+    for (const Hand7Class c : {Hand7Class::One, Hand7Class::Palm, Hand7Class::Fist, Hand7Class::Dislike, Hand7Class::Like,
+                               Hand7Class::Peace, Hand7Class::None}) {
+        access.frames(c, 3);
+        require(access.live().hand7 == c && access.live().model == HandModel::Hand7, "gesture not shown while paused");
+    }
+    require(access.sink->events.empty(), "input was sent while paused");
+}
+
+void user_toggles_make_a_sound() {
+    test_log();
+    TrayApp app(GetModuleHandleW(nullptr), TrayOptions{});
+    TrayAppTestAccess access(app);
+    access.pause();
+    require(access.played.empty(), "a sound nobody asked for");
+    access.hotkey();
+    require(access.active() && access.played == std::vector<Sound>{Sound::ControlOn}, "hotkey on");
+    access.hotkey();
+    require(!access.active() && access.played.back() == Sound::ControlOff && access.played.size() == 2, "hotkey off");
+    access.toggle_button();
+    require(access.active() && access.played.back() == Sound::ControlOn && access.played.size() == 3, "button on");
+    access.pause_event();
+    require(access.played.back() == Sound::ControlOff && access.played.size() == 4, "pausing with closed eyes is silent");
+}
+
+void startup_and_the_switch_are_silent() {
+    test_log();
+    TrayOptions options;
+    options.start_active = true;
+    TrayApp app(GetModuleHandleW(nullptr), options);
+    TrayAppTestAccess access(app);
+    access.pause();
+    access.startup();
+    require(access.active() && access.played.empty(), "a sound at startup");
+    access.sounds(false);
+    access.hotkey();
+    access.pause_event();
+    require(!access.active() && access.played.empty(), "sounds are switched off");
+}
+
+// HandEye.exe loads the hand model only when its SHA-256 is the released one.
+void launcher_recognises_a_changed_file() {
+    const auto path = std::filesystem::temp_directory_path() / ("handeye_hash_" + std::to_string(GetCurrentProcessId()));
+    const auto hash_of = [&path](const std::string& content) {
+        std::ofstream(path, std::ios::binary) << content;
+        return launcher::sha256_of(path);
+    };
+    const std::string empty = hash_of(""), abc = hash_of("abc"), long_text = hash_of(std::string((1 << 20) + 1, 'a')),
+                      full_block = hash_of(std::string(1 << 20, 'a'));
+    std::filesystem::remove(path);
+    require(empty == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "empty file");
+    require(abc == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "abc");
+    require(long_text.size() == 64 && long_text != full_block, "the last byte is not hashed");
+    require(launcher::sha256_of(path).empty(), "a missing file has a hash");
+}
+
+void sounds_are_valid_and_different() {
+    const auto on = make_sound(Sound::ControlOn), off = make_sound(Sound::ControlOff);
+    require(on != off && on == make_sound(Sound::ControlOn), "the sounds are not two fixed ones");
+    for (const auto& wav : {on, off}) {
+        const auto number = [&wav](std::size_t at) {
+            return wav[at] | wav[at + 1] << 8 | wav[at + 2] << 16 | static_cast<int>(wav[at + 3]) << 24;
+        };
+        require(std::string(wav.begin(), wav.begin() + 4) == "RIFF" && static_cast<std::size_t>(number(4)) + 8 == wav.size() &&
+                    static_cast<std::size_t>(number(40)) + 44 == wav.size() && number(24) == 44100,
+                "not a valid WAV file");
+        int loudest = 0;
+        for (std::size_t i = 44; i + 1 < wav.size(); i += 2) {
+            loudest = std::max(loudest, std::abs(static_cast<int>(static_cast<std::int16_t>(wav[i] | wav[i + 1] << 8))));
+        }
+        const auto sample = [&wav](std::size_t i) { return static_cast<int>(static_cast<std::int16_t>(wav[i] | wav[i + 1] << 8)); };
+        require(loudest > 3000 && loudest < 9000, "too quiet or too loud");
+        require(std::abs(sample(44)) < 50 && std::abs(sample(wav.size() - 2)) < 50, "clicks at the ends");
+    }
 }
 
 // The preview shows position and gestures while paused, and sends nothing.

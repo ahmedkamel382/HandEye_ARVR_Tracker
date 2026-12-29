@@ -30,6 +30,11 @@ struct FrameReport {
     bool gaze_calibrating = false;
     bool hand_held = false;           // the hand point used this frame is a cached HELD point, not a new observation
     std::uint32_t unknown_states = 0; // state integers outside the contract, treated as neutral
+    HandModel hand_model = HandModel::Unknown;
+    Hand7Class confirmed_hand7 = Hand7Class::None;
+    bool palm_clicked = false;          // Windows accepted a palm click this frame
+    bool hand7_max_hold_fired = false;  // the fist held the button too long; it was released
+    bool hand7_state_mismatch = false;  // a state that is not from the 7-class model; buttons were released
 };
 
 // Phase 4 of the frame's journey: stabilized X/Y + raw states in, OS mouse
@@ -88,6 +93,8 @@ public:
     [[nodiscard]] const Settings& settings() const noexcept { return settings_; }
     // Debounced gesture state after the last update (for testers and diagnostics).
     [[nodiscard]] HandGesture confirmed_hand() const noexcept { return gestures_.confirmed_hand(); }
+    [[nodiscard]] Hand7Class confirmed_hand7() const noexcept { return hand7_.confirmed(); }
+    [[nodiscard]] HandModel hand_model() const noexcept { return model_; }
     [[nodiscard]] EyeState confirmed_eye() const noexcept { return gestures_.confirmed_eye(); }
     [[nodiscard]] const ScreenMapper& mapper() const noexcept { return mapper_; }
 
@@ -102,9 +109,13 @@ private:
     Settings settings_;
     ScreenMapper mapper_;
     IInputSink& sink_;
-    GestureInterpreter gestures_;
+    GestureInterpreter gestures_; // the eyes, and the hand with the 3-class model
+    Hand7Interpreter hand7_;
+    HandModel model_;
     SourceSelector selector_;
-    CursorLock hand_lock_;
+    CursorLock hand_lock_;  // 3-class model
+    CursorLock fist_lock_;  // 7-class model: may drag
+    CursorLock aim_lock_;   // 7-class model: palm, peace and the thumbs hold the cursor still
     CursorLock gaze_lock_;
     SteadyZone gaze_steady_;
     double last_gaze_ = 0.0; // when gaze last had a position

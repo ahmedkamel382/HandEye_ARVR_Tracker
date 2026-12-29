@@ -38,7 +38,7 @@ endif()
 
 # ---------------------------------------------------------------- tests
 if(BUILD_TESTING)
-    add_executable(os_integration_tests tests/test_os_integration.cpp)
+    add_executable(os_integration_tests tests/test_os_integration.cpp tests/test_hand7.cpp)
     target_link_libraries(os_integration_tests PRIVATE os_integration)
     if(WIN32)
         target_link_libraries(os_integration_tests PRIVATE os_integration_win32)
@@ -68,9 +68,10 @@ if(WIN32 AND OSI_BUILD_APPS)
         app/main_window.cpp
         app/settings_model.cpp
         app/calibration_wizard.cpp
+        app/sounds.cpp
         app/app_log.cpp)
     target_include_directories(os_integration_tray PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/app")
-    target_link_libraries(os_integration_tray PUBLIC os_integration_win32 shell32 gdi32 ole32 dwmapi gdiplus)
+    target_link_libraries(os_integration_tray PUBLIC os_integration_win32 shell32 gdi32 ole32 dwmapi gdiplus winmm)
 
     add_executable(handeye_tray WIN32 app/tray_main.cpp)
     target_link_libraries(handeye_tray PRIVATE os_integration_tray)

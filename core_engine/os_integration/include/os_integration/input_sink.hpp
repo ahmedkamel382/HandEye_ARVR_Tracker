@@ -21,6 +21,8 @@ public:
 
     virtual bool move_to(PixelPoint pixel, AbsolutePoint absolute) noexcept = 0;
     virtual bool button(MouseButton button, ButtonAction action) noexcept = 0;
+    // Turns the wheel: positive scrolls up, 120 is one notch.
+    virtual bool scroll(std::int32_t delta) noexcept = 0;
 
     // Press and release. Implementations may submit both events atomically.
     virtual ClickResult click(MouseButton which) noexcept {
@@ -32,11 +34,12 @@ public:
 };
 
 struct SinkEvent {
-    enum class Kind { Move, Down, Up, Click };
+    enum class Kind { Move, Down, Up, Click, Scroll };
     Kind kind;
     PixelPoint pixel{0, 0};
     AbsolutePoint absolute{0, 0};
     MouseButton button = MouseButton::Left;
+    std::int32_t delta = 0; // Scroll
 };
 
 class RecordingInputSink final : public IInputSink {
@@ -48,6 +51,9 @@ public:
         const bool up = action == ButtonAction::Up;
         return record({up ? SinkEvent::Kind::Up : SinkEvent::Kind::Down, {0, 0}, {0, 0}, which}) &&
                !(up && fail_releases);
+    }
+    bool scroll(std::int32_t delta) noexcept override {
+        return record({SinkEvent::Kind::Scroll, {0, 0}, {0, 0}, MouseButton::Left, delta});
     }
     ClickResult click(MouseButton which) noexcept override {
         if (!record({SinkEvent::Kind::Click, {0, 0}, {0, 0}, which})) {

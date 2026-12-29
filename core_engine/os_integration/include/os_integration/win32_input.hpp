@@ -21,6 +21,7 @@ inline constexpr ULONG_PTR kInjectedInputTag = 0x48454F35;
 // Absolute move across the whole virtual desktop.
 INPUT make_move_input(AbsolutePoint absolute) noexcept;
 INPUT make_button_input(MouseButton button, ButtonAction action) noexcept;
+INPUT make_scroll_input(std::int32_t delta) noexcept;
 
 // Sends mouse input through SendInput. SendInput fails (returns 0) when
 // User Interface Privilege Isolation blocks it, e.g. while an elevated
@@ -29,6 +30,7 @@ class InputInjector final : public IInputSink {
 public:
     bool move_to(PixelPoint pixel, AbsolutePoint absolute) noexcept override;
     bool button(MouseButton button, ButtonAction action) noexcept override;
+    bool scroll(std::int32_t delta) noexcept override;
     // Down and up in a single SendInput call so no other input interleaves.
     // SendInput reports how many events it inserted, so a click whose release
     // was dropped is reported as PressedOnly and the controller releases it later.

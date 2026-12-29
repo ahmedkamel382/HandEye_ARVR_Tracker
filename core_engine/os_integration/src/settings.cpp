@@ -119,6 +119,28 @@ Field bool_field(const char* section, const char* key, Access access) {
 }
 
 template <typename Access>
+Field int_field(const char* section, const char* key, Access access, int min, int max) {
+    return {section, key,
+            [=](Settings& s, std::string_view text) -> std::string {
+                int value = 0;
+                const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
+                if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size()) {
+                    return "expected a whole number";
+                }
+                access(s) = value;
+                return {};
+            },
+            [=](const Settings& s) { return std::to_string(access(const_cast<Settings&>(s))); },
+            [=](const Settings& s) -> std::string {
+                const int v = access(const_cast<Settings&>(s));
+                if (v < min || v > max) {
+                    return std::string(key) + " must be >= " + std::to_string(min) + " and <= " + std::to_string(max);
+                }
+                return {};
+            }};
+}
+
+template <typename Access>
 Field region_field(const char* section, const char* key, Access access) {
     return {section, key,
             [=](Settings& s, std::string_view text) -> std::string {
@@ -273,6 +295,39 @@ const std::vector<Field>& fields() {
             return s.gestures.closure_toggles_pause;
         }));
 
+        f.push_back(enum_field(
+            "hand7", "hand_model",
+            [](Settings& s) -> HandModelChoice& { return s.hand7.hand_model; },
+            std::array<std::pair<HandModelChoice, const char*>, 3>{
+                {{HandModelChoice::Auto, "auto"},
+                 {HandModelChoice::Hand7, "hand7"},
+                 {HandModelChoice::ThreeClass, "legacy_3class"}}}));
+        f.push_back(enum_field(
+            "hand7", "palm_click_enabled",
+            [](Settings& s) -> PalmClick& { return s.hand7.palm_click; },
+            std::array<std::pair<PalmClick, const char*>, 3>{
+                {{PalmClick::FingerOnly, "finger_only"}, {PalmClick::On, "true"}, {PalmClick::Off, "false"}}}));
+        f.push_back(double_field("hand7", "palm_onset_seconds", [](Settings& s) -> double& { return s.hand7.palm_onset_seconds; }, 0.0, 10.0, true));
+        f.push_back(double_field("hand7", "palm_refractory_seconds", [](Settings& s) -> double& { return s.hand7.palm_refractory_seconds; }, 0.0, 10.0));
+        f.push_back(double_field("hand7", "palm_post_fist_lockout_seconds", [](Settings& s) -> double& { return s.hand7.palm_post_fist_lockout_seconds; }, 0.0, 10.0));
+        f.push_back(double_field("hand7", "palm_reacquire_guard_seconds", [](Settings& s) -> double& { return s.hand7.palm_reacquire_guard_seconds; }, 0.0, 10.0));
+        f.push_back(double_field("hand7", "palm_post_click_hold_seconds", [](Settings& s) -> double& { return s.hand7.palm_post_click_hold_seconds; }, 0.0, 2.0));
+        f.push_back(double_field("hand7", "palm_lookback_seconds", [](Settings& s) -> double& { return s.hand7.palm_lookback_seconds; }, 0.0, 1.0));
+        f.push_back(double_field("hand7", "fist_onset_seconds", [](Settings& s) -> double& { return s.hand7.fist_onset_seconds; }, 0.0, 10.0, true));
+        f.push_back(double_field("hand7", "fist_release_seconds", [](Settings& s) -> double& { return s.hand7.fist_release_seconds; }, 0.0, 10.0, true));
+        f.push_back(double_field("hand7", "fist_lookback_seconds", [](Settings& s) -> double& { return s.hand7.fist_lookback_seconds; }, 0.0, 1.0));
+        f.push_back(double_field("hand7", "max_hold_seconds", [](Settings& s) -> double& { return s.hand7.max_hold_seconds; }, 1.0, 600.0));
+        f.push_back(bool_field("hand7", "peace_right_click", [](Settings& s) -> bool& { return s.hand7.peace_right_click; }));
+        f.push_back(double_field("hand7", "peace_onset_seconds", [](Settings& s) -> double& { return s.hand7.peace_onset_seconds; }, 0.0, 10.0, true));
+        f.push_back(double_field("hand7", "peace_release_seconds", [](Settings& s) -> double& { return s.hand7.peace_release_seconds; }, 0.0, 10.0));
+        f.push_back(double_field("hand7", "peace_refractory_seconds", [](Settings& s) -> double& { return s.hand7.peace_refractory_seconds; }, 0.0, 10.0));
+        f.push_back(bool_field("hand7", "like_dislike_scroll",
+                               [](Settings& s) -> bool& { return s.hand7.like_dislike_scroll; }));
+        f.push_back(double_field("hand7", "scroll_onset_seconds", [](Settings& s) -> double& { return s.hand7.scroll_onset_seconds; }, 0.0, 10.0, true));
+        f.push_back(double_field("hand7", "scroll_period_seconds", [](Settings& s) -> double& { return s.hand7.scroll_period_seconds; }, 0.02, 10.0));
+        f.push_back(int_field("hand7", "scroll_wheel_delta",
+                              [](Settings& s) -> int& { return s.hand7.scroll_wheel_delta; }, 1, 10000));
+
         struct FilterSection {
             const char* section;
             decltype(&Settings::hand_filter) member;
@@ -331,10 +386,33 @@ const std::vector<Field>& fields() {
         f.push_back(double_field("app", "stale_input_seconds",
                                  [](Settings& s) -> double& { return s.app.stale_input_seconds; },
                                  0.0, 10.0, true));
+        f.push_back(bool_field("app", "sounds", [](Settings& s) -> bool& { return s.app.sounds; }));
         return f;
     }();
     return table;
 }
+
+// Two values that contradict each other although each is allowed.
+struct PairRule {
+    const char* problem;
+    bool (*broken)(const Hand7Settings&);
+    void (*reset)(Hand7Settings&); // both back to their defaults
+};
+
+constexpr PairRule kPairRules[] = {
+    {"fist_release_seconds must be longer than fist_onset_seconds",
+     [](const Hand7Settings& h) { return h.fist_release_seconds <= h.fist_onset_seconds; },
+     [](Hand7Settings& h) {
+         h.fist_onset_seconds = Hand7Settings{}.fist_onset_seconds;
+         h.fist_release_seconds = Hand7Settings{}.fist_release_seconds;
+     }},
+    {"palm_lookback_seconds must not be shorter than palm_onset_seconds",
+     [](const Hand7Settings& h) { return h.palm_lookback_seconds < h.palm_onset_seconds; },
+     [](Hand7Settings& h) {
+         h.palm_onset_seconds = Hand7Settings{}.palm_onset_seconds;
+         h.palm_lookback_seconds = Hand7Settings{}.palm_lookback_seconds;
+     }},
+};
 
 // Keys written by earlier versions that no longer mean anything. They are
 // skipped silently so old settings files load without warnings.
@@ -399,7 +477,18 @@ std::vector<std::string> validate(const Settings& settings) {
             problems.push_back("[" + std::string(field.section) + "] " + problem);
         }
     }
+    for (const PairRule& rule : kPairRules) {
+        if (rule.broken(settings.hand7)) {
+            problems.push_back(std::string("[hand7] ") + rule.problem);
+        }
+    }
     return problems;
+}
+
+bool palm_clicks(const Settings& settings) noexcept {
+    return settings.hand7.palm_click == PalmClick::On ||
+           (settings.hand7.palm_click == PalmClick::FingerOnly &&
+            settings.mapping.cursor_source == CursorSourceMode::HandOnly);
 }
 
 SettingsLoadResult parse_settings(std::string_view text) {
@@ -479,6 +568,12 @@ SettingsLoadResult parse_settings(std::string_view text) {
             }
         }
         result.settings = candidate;
+    }
+    for (const PairRule& rule : kPairRules) {
+        if (rule.broken(result.settings.hand7)) {
+            rule.reset(result.settings.hand7);
+            reject(std::string("[hand7] ") + rule.problem + " (using the default for both)");
+        }
     }
     // Existing INI files saved before speed_deadzone existed keep deadzone = 0.0
     // for their saved [gaze_filter] values until the user picks a preset or resets.

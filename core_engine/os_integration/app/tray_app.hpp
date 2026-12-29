@@ -2,6 +2,7 @@
 
 #include "calibration_wizard.hpp"
 #include "main_window.hpp"
+#include "sounds.hpp"
 
 #include "os_integration/os_controller.hpp"
 #include "os_integration/physical_input_guard.hpp"
@@ -81,7 +82,9 @@ private:
     LiveView live_view(); // never waits for the frame thread; then it is the previous view
     void on_command(UINT id);
     void apply_startup_activation();
+    void toggle(const char* reason); // the user switched control on or off: set_active, with a sound
     void set_active(bool active, const char* reason);
+    void sound(Sound which); // unless the user turned sounds off
     void refresh_status();
     void check_stale_input();
     void retry_stuck_buttons();
@@ -106,6 +109,7 @@ private:
     HHOOK hook_ = nullptr;
     bool hotkey_registered_ = false;
     bool shut_down_ = false;
+    std::function<void(Sound)> play_ = play_sound; // tests listen instead
 
     std::mutex mutex_;
     Settings settings_;

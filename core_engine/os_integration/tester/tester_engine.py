@@ -45,8 +45,8 @@ MODES: Dict[str, Mode] = {m.key: m for m in [
          None, None, "Engineer 1 (camera)"),
     Mode("index", "Index finger only", "The cursor follows your index fingertip. No gestures, no clicks. "
          "Uses Engineer 2's IndexFingerTracker.", "index", None, "Engineer 2"),
-    Mode("hand", "Hand + gestures", "Index fingertip moves the cursor, pinch = left button (hold to drag), "
-         "fist = right click. Uses Engineer 2's HandTracker.", "gesture", None, "Engineer 2"),
+    Mode("hand", "Hand + gestures", "Index fingertip moves the cursor, fist = left button (hold to drag), "
+         "open palm = click, peace sign = right click, thumb up or down = scroll. Uses Engineer 2's HandTracker.", "gesture", None, "Engineer 2"),
     Mode("gaze", "Gaze pointer", "The cursor follows where you look; winks click, eyes closed 1 s pauses. "
          "Uses Engineer 3's GazeIntent.", None, "pointer", "Engineer 3"),
     Mode("winks", "Blinks & winks only", "Only the eye states: left/right wink clicks and the eyes-closed pause. "
@@ -55,8 +55,10 @@ MODES: Dict[str, Mode] = {m.key: m for m in [
          "when visible, gaze otherwise.", "gesture", "pointer", "Engineers 2 + 3"),
 ]}
 
-HAND_STATES = {0: "neutral", 1: "pinch", 2: "fist"}
-HAND_FIST, EYES_CLOSED = 2, 3
+HAND7_NAMES = {0: "none", 1: "open palm", 2: "fist", 3: "thumb down", 4: "thumb up", 5: "peace sign", 6: "pointing"}
+# What the hand tracker reports: 1 and 2 come from the 3-gesture model, 100 + class from the 7-gesture model.
+HAND_STATES = {0: "neutral", 1: "pinch", 2: "fist", **{100 + k: name for k, name in HAND7_NAMES.items() if k}}
+HAND_FIST, EYES_CLOSED = 2, 3       # HAND_FIST: the 3-gesture model's, the only fist that can toggle pause
 EYE_STATES = {-1: "calibrating", 0: "neutral", 1: "left wink", 2: "right wink", 3: "eyes closed"}
 TRACKING_NAMES = {osi_capi.TRACKED: "tracked", osi_capi.HELD: "held", osi_capi.LOST: "lost"}
 
@@ -158,6 +160,7 @@ class TesterConfig:
     all_monitors: bool = False
     smoothing: bool = True
     clicks: bool = True
+    hand7: bool = True           # the 7-gesture model; False = the older 3-gesture one
     lowlight: bool = False       # HandTracker option; core_engine has no such stage
     roi_recovery: bool = False   # HandTracker option; core_engine has no such stage
     index_alpha: float = 1.0     # IndexFingerTracker's own smoothing; 1 = off, so the 1-Euro filter is the only one
@@ -166,7 +169,7 @@ class TesterConfig:
     show_trail: bool = True
 
 
-ENGINE_MATCH = dict(lowlight=False, roi_recovery=False, index_alpha=1.0, smoothing=True, clicks=True)
+ENGINE_MATCH = dict(hand7=True, lowlight=False, roi_recovery=False, index_alpha=1.0, smoothing=True, clicks=True)
 
 
 def engine_differences(config: TesterConfig, settings: Optional[str] = None) -> List[str]:
@@ -174,6 +177,8 @@ def engine_differences(config: TesterConfig, settings: Optional[str] = None) -> 
     mode = MODES[config.mode]
     found = []
     if mode.hand == "gesture":
+        if not config.hand7:
+            found.append("the older 3-gesture hand model is selected")
         if config.lowlight:
             found.append("low-light enhancement is on")
         if config.roi_recovery:
@@ -191,6 +196,19 @@ def engine_differences(config: TesterConfig, settings: Optional[str] = None) -> 
     if settings is not None and mode.key != "camera" and saved_all_monitors(settings) != config.all_monitors:
         found.append("the screen differs from screen_target in the settings")
     return found
+
+
+def controller_settings(settings: str, mode: Mode, hand_model: Optional[str]) -> str:
+    """The settings the controller gets: the user's, plus two facts only the tester knows. Never saved."""
+    doc = IniDoc(settings)
+    changed = False
+    if hand_model:                  # the model that was really loaded
+        doc.set("hand7", "hand_model", hand_model)
+        changed = True
+    if mode.hand and not mode.gaze and (doc.get("mapping", "cursor_source") or "hand_preferred") == "hand_preferred":
+        doc.set("mapping", "cursor_source", "hand_only")    # no eyes in this test: HandEye's "Finger only"
+        changed = True
+    return doc.text() if changed else settings
 
 
 def saved_all_monitors(settings: str) -> bool:
@@ -231,6 +249,8 @@ class Counters:
     left_click: int = 0
     right_click: int = 0
     middle_click: int = 0
+    scroll_up: int = 0
+    scroll_down: int = 0
     pauses: int = 0
     frames: int = 0
     refused: int = 0
@@ -353,12 +373,24 @@ class HandSource:
     def __init__(self, kind: str, config: TesterConfig):
         prepare_ai_imports()
         self.kind = kind
+        self.model: Optional[str] = None            # hand7.hand_model for the controller
+        self.model_fallback: Optional[str] = None   # why the 7-gesture model is not used
         if kind == "index":
             from index_tracker import IndexFingerTracker
             self.tracker = IndexFingerTracker(smoothing_alpha=max(0.01, min(1.0, config.index_alpha)))
         else:
             from hand_tracker import HandTracker
-            self.tracker = HandTracker(enable_lowlight=config.lowlight, enable_roi_recovery=config.roi_recovery)
+            options = dict(enable_lowlight=config.lowlight, enable_roi_recovery=config.roi_recovery)
+            self.tracker = None
+            if config.hand7:
+                try:
+                    self.tracker = HandTracker(use_hand7=True, hand7_wire="encoded", **options)
+                    self.model = "hand7"
+                except (OSError, RuntimeError) as error:    # the DLL is missing or not the right one
+                    self.model_fallback = str(error)
+            if self.tracker is None:
+                self.tracker = HandTracker(**options)
+                self.model = "legacy_3class"
         self._guards = _guard(self.tracker, ("detector", "roi_detector", "_detector"), _hand_accepted, _NO_HAND)
 
     @property
@@ -664,15 +696,9 @@ class TesterEngine:
                 if config_dirty:
                     if self._apply_config(state, config, settings, cv2):
                         settings_dirty = False      # a new controller already has these settings
-                if settings_dirty and state.controller:
-                    error = state.controller.apply_settings(settings)
-                    self.settings_error = error
-                    if error:
-                        self.event(f"Settings not applied: {error}")
-                    else:
-                        state.zone = IniDoc(settings)
-                        state.rebuild_smoothers(self.lib, config, settings)
-                        self.event("Settings applied")
+                        settings = self.settings_text()
+                if (config_dirty or settings_dirty) and state.controller:
+                    self._apply_settings(state, config, settings, settings_dirty)
                 if want_active is not None and state.controller and not self._stop.is_set():
                     state.controller.set_active(want_active)
                     if not want_active:
@@ -694,6 +720,21 @@ class TesterEngine:
                 self.event("WARNING: stopped with a mouse button still down: Windows refused every release. "
                            "Click the physical mouse to free it.")
             self._publish(running=False, frame=None, status="Stopped", recording=None, recorded_rows=0)
+
+    def _apply_settings(self, state: "_WorkerState", config: TesterConfig, settings: str, changed: bool) -> None:
+        """`changed`: the user changed them. Otherwise only the test or the hand model may have changed."""
+        text = controller_settings(settings, MODES[config.mode], getattr(state.hand, "model", None))
+        if not changed and text == state.controller_text:
+            return
+        state.controller_text = text
+        error = state.controller.apply_settings(text)
+        self.settings_error = error
+        if error:
+            self.event(f"Settings not applied: {error}")
+        elif changed:
+            state.zone = IniDoc(settings)
+            state.rebuild_smoothers(self.lib, config, settings)
+            self.event("Settings applied")
 
     def _watchdog(self, state: "_WorkerState", finished: threading.Event) -> None:
         """Safety that cannot wait for the worker, which may be blocked in a camera read or a tracker load."""
@@ -778,7 +819,8 @@ class TesterEngine:
                     cam_info = ""
             self.event(f"Camera {config.camera_index} opened{cam_info}")
         # Trackers (reloaded only when their options change)
-        hand_key = (mode.hand, config.lowlight, config.roi_recovery, round(config.index_alpha, 3)) if mode.hand else None
+        hand_key = (mode.hand, config.hand7, config.lowlight, config.roi_recovery,
+                    round(config.index_alpha, 3)) if mode.hand else None
         if hand_key != state.hand_key:
             if state.hand:
                 state.rejected_seen -= _rejected(state.hand)
@@ -788,6 +830,9 @@ class TesterEngine:
                 self._publish(status="Loading hand tracker...")
                 state.hand = HandSource(mode.hand, config)
                 self.event(f"Hand tracker loaded ({'IndexFingerTracker' if mode.hand == 'index' else 'HandTracker'})")
+                if getattr(state.hand, "model_fallback", None):
+                    self.event(f"The 7-gesture hand model could not be loaded ({state.hand.model_fallback}); "
+                               "using the older 3-gesture model")
             state.hand_key = hand_key
         if bool(mode.gaze) != (state.gaze is not None):
             if state.gaze:
@@ -808,15 +853,18 @@ class TesterEngine:
             if state.controller:
                 state.retire_controller()
             created = True
+            hand_model = getattr(state.hand, "model", None)
+            state.controller_text = controller_settings(settings, mode, hand_model)
             try:
-                state.controller = self.lib.controller(settings, config.all_monitors, config.real_mouse)
+                state.controller = self.lib.controller(state.controller_text, config.all_monitors, config.real_mouse)
             except ValueError as error:
                 # Never stop over settings: say why and carry on with the defaults.
                 self.event(f"These settings could not be used ({error}); using the defaults instead")
                 settings = self.lib.default_settings_ini()
                 with self._lock:
                     self._settings_ini = settings
-                state.controller = self.lib.controller(settings, config.all_monitors, config.real_mouse)
+                state.controller_text = controller_settings(settings, mode, hand_model)
+                state.controller = self.lib.controller(state.controller_text, config.all_monitors, config.real_mouse)
             self.settings_error = None
             state.zone = IniDoc(settings)
             # Real mouse always starts paused; the simulation starts active.
@@ -1000,18 +1048,33 @@ class TesterEngine:
         for action, button in report.actions:
             if action == osi_capi.ACTION_DOWN and button == "left":
                 c.left_down += 1
-                self.event("Left button DOWN (pinch)")
+                hand7 = report.hand_model == osi_capi.HAND_MODEL_HAND7
+                self.event(f"Left button DOWN ({'fist' if hand7 else 'pinch'})")
             elif action == osi_capi.ACTION_UP and button == "left":
                 c.left_up += 1
                 self.event("Left button UP")
             elif action == osi_capi.ACTION_CLICK:
                 setattr(c, f"{button}_click", getattr(c, f"{button}_click") + 1)
-                self.event(f"{button.capitalize()} CLICK")
+                self.event(f"{button.capitalize()} CLICK" +
+                           (" (open palm)" if report.palm_clicked and button == "left" else ""))
+            elif action in (osi_capi.ACTION_SCROLL_UP, osi_capi.ACTION_SCROLL_DOWN):
+                up = action == osi_capi.ACTION_SCROLL_UP
+                c.scroll_up += up
+                c.scroll_down += not up
+                now = time.perf_counter()
+                if state.last_scroll is None or state.last_scroll[0] != action or now - state.last_scroll[1] > 1.5:
+                    self.event(f"Scrolling {'UP' if up else 'DOWN'}")       # once, not for every notch
+                state.last_scroll = (action, now)
         if report.pause_toggled:
             c.pauses += 1
             self.event("Pause gesture: output paused (Activate or Space resumes)")
         if report.injection_failed:
             c.refused += 1
+        if report.hand7_max_hold_fired:
+            self.event("The fist held the button for too long: released (max_hold_seconds)")
+        if report.hand7_state_mismatch and not state.mismatch_warned:
+            state.mismatch_warned = True
+            self.event(f"WARNING: hand state {hand.state} does not belong to the selected hand model; it is ignored")
         if report.release_pending and not state.release_warned:
             self.event("WARNING: Windows refused a button release - retrying (tracker item #8)")
         elif state.release_warned and not report.release_pending:
@@ -1077,6 +1140,9 @@ class _WorkerState:
         self.gaze_smoother = Smoother(None)
         self.smoothing_available = False
         self.zone = IniDoc("")
+        self.controller_text: Optional[str] = None
+        self.last_scroll: Optional[Tuple[int, float]] = None    # (action, when), for the log
+        self.mismatch_warned = False
         self.last_report = osi_capi.Report()
         self.expected_cursor = None
         self.yield_until = 0.0
@@ -1165,6 +1231,9 @@ class _WorkerState:
 
 # ----------------------------------------------------------------------------- recording
 
+ACTION_NAMES = ("down", "up", "click", "pause", "scroll_up", "scroll_down")
+
+
 class CsvRecorder:
     COLUMNS = ["t", "mode", "hand_x", "hand_y", "hand_state", "hand_tracking", "hand_status", "hand_ms",
                "gaze_x", "gaze_y", "gaze_state", "yaw_deg", "pitch_deg", "gaze_ms",
@@ -1180,7 +1249,8 @@ class CsvRecorder:
 
     def write(self, t, mode, hand: HandObs, gaze: GazeObs, report: osi_capi.Report, fps: float):
         hp, gp, cur = hand.point, gaze.point, report.cursor
-        actions = ";".join(f"{['down', 'up', 'click', 'pause'][a]}:{b}" for a, b in report.actions)
+        actions = ";".join(ACTION_NAMES[a] + (f":{b}" if a < osi_capi.ACTION_SCROLL_UP else "")
+                           for a, b in report.actions)
         self._writer.writerow([
             f"{t:.4f}", mode, _fmt(hp[0] if hp else None), _fmt(hp[1] if hp else None), hand.state,
             TRACKING_NAMES.get(hand.tracking, ""), hand.status, f"{hand.ms:.1f}",
@@ -1234,10 +1304,12 @@ def draw_overlays(cv2, frame, config: TesterConfig, mode: Mode, hand: HandObs, g
             if config.show_trail:
                 state.trail.append(dot)
             colour = {osi_capi.TRACKED: GOOD, osi_capi.HELD: WARN}.get(hand.tracking, BAD)
-            if hand.state == 1:
+            if hand.state in (1, 101, 102):             # left button: pinch, open palm, fist
                 colour = (255, 255, 0)
-            elif hand.state == 2:
+            elif hand.state in (2, 105):                # right click: the older model's fist, peace sign
                 colour = (255, 0, 255)
+            elif hand.state in (103, 104):              # scroll: thumb
+                colour = ACCENT
             cv2.circle(out, px(dot), 10, colour, 2, cv2.LINE_AA)
             cv2.circle(out, px(dot), 3, colour, -1, cv2.LINE_AA)
         if config.show_trail and len(state.trail) > 1:

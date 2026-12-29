@@ -87,6 +87,15 @@ const wchar_t* seen(const LiveView& live) {
     }
     if (live.hand == HandGesture::Pinch) return L"Pinch";
     if (live.hand == HandGesture::Fist) return L"Fist";
+    switch (live.hand7) {
+    case Hand7Class::Palm: return L"Open palm";
+    case Hand7Class::Fist: return L"Fist";
+    case Hand7Class::Dislike: return L"Thumb down";
+    case Hand7Class::Like: return L"Thumb up";
+    case Hand7Class::Peace: return L"Peace sign";
+    case Hand7Class::One:
+    case Hand7Class::None: break; // pointing: what the cursor follows is shown below
+    }
     if (live.eye == EyeState::LeftWink) return L"Left wink";
     if (live.eye == EyeState::RightWink) return L"Right wink";
     if (live.eye == EyeState::SustainedClosure) return L"Both eyes closed";
@@ -112,7 +121,8 @@ std::vector<std::pair<MainWindow::Command, std::wstring>> page_buttons(int page)
 bool operator==(const LiveView& a, const LiveView& b) noexcept {
     return a.status == b.status && a.active == b.active && a.dry_run == b.dry_run && a.source == b.source &&
            a.cursor == b.cursor && a.screen.left == b.screen.left && a.screen.top == b.screen.top &&
-           a.screen.width == b.screen.width && a.screen.height == b.screen.height && a.hand == b.hand && a.eye == b.eye;
+           a.screen.width == b.screen.width && a.screen.height == b.screen.height && a.model == b.model &&
+           a.hand == b.hand && a.hand7 == b.hand7 && a.eye == b.eye;
 }
 
 MainWindow::MainWindow(HINSTANCE instance, Host host) : instance_(instance), host_(std::move(host)) {}
@@ -300,7 +310,7 @@ void MainWindow::tick() {
     if (now == live_ && !disarm) {
         return;
     }
-    const bool whole = disarm || now.active != live_.active || now.status != live_.status;
+    const bool whole = disarm || now.active != live_.active || now.status != live_.status || now.model != live_.model;
     live_ = now;
     if (whole) {
         if (disarm) {
@@ -402,6 +412,7 @@ void MainWindow::paint_navigation(HDC dc) {
         const int x = left + MulDiv(live_.cursor->x - live_.screen.left, w, live_.screen.width);
         const int y = top + MulDiv(live_.cursor->y - live_.screen.top, h, live_.screen.height);
         const bool gesture = live_.hand != HandGesture::Neutral ||
+                             (live_.hand7 != Hand7Class::None && live_.hand7 != Hand7Class::One) ||
                              (live_.eye != EyeState::Neutral && live_.eye != EyeState::Calibrating);
         const int radius = px(gesture ? 8 : 5);
         disc(dc, std::clamp(x, left + radius, left + w - radius), std::clamp(y, top + radius, top + h - radius), radius,
@@ -434,7 +445,7 @@ void MainWindow::paint_home(HDC dc) {
     int y = kRowsTop + 8;
     text(dc, L"HOW TO USE IT", box(kLeft, y, kRight, y + 20), 9, true, kDim);
     y += 26;
-    const auto rows = how_to_use(settings_, host_.hotkey);
+    const auto rows = how_to_use(settings_, host_.hotkey, live_.model);
     round_box(dc, box(kLeft, y, kRight, y + static_cast<int>(rows.size()) * 40 + 8), px(8), kPanel);
     y += 4;
     for (const auto& [action, effect] : rows) {

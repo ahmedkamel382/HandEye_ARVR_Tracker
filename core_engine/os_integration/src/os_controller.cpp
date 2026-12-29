@@ -23,6 +23,28 @@ CursorLock::Params hand_lock_params(const Settings& s) noexcept {
             s.stabilization.drag_threshold_px};
 }
 
+CursorLock::Params fist_lock_params(const Settings& s) noexcept {
+    return {s.hand7.fist_lookback_seconds, s.stabilization.post_click_hold_seconds, s.stabilization.drag_threshold_px,
+            s.hand7.fist_lookback_seconds};
+}
+
+CursorLock::Params aim_lock_params(const Settings& s) noexcept {
+    return {s.hand7.palm_lookback_seconds, s.hand7.palm_post_click_hold_seconds, 0.0};
+}
+
+Hand7Interpreter hand7_for(const Settings& s) noexcept {
+    return Hand7Interpreter(s.hand7, palm_clicks(s), s.gestures.max_gap_seconds);
+}
+
+HandModel chosen_model(const Settings& s) noexcept {
+    switch (s.hand7.hand_model) {
+    case HandModelChoice::Hand7: return HandModel::Hand7;
+    case HandModelChoice::ThreeClass: return HandModel::ThreeClass;
+    case HandModelChoice::Auto: break;
+    }
+    return HandModel::Unknown;
+}
+
 // Gaze never escapes a lock by moving: during a wink the iris ratio is
 // meaningless, so any apparent movement is noise.
 CursorLock::Params gaze_lock_params(const Settings& s) noexcept {
@@ -56,8 +78,12 @@ OsController::OsController(const Settings& settings, const ScreenGeometry& geome
       mapper_(geometry),
       sink_(sink),
       gestures_(settings.gestures),
+      hand7_(hand7_for(settings)),
+      model_(chosen_model(settings)),
       selector_(settings.mapping.cursor_source, settings.mapping.source_switch_seconds),
       hand_lock_(hand_lock_params(settings)),
+      fist_lock_(fist_lock_params(settings)),
+      aim_lock_(aim_lock_params(settings)),
       gaze_lock_(gaze_lock_params(settings)),
       gaze_steady_(settings.stabilization.gaze_steady_px) {}
 
@@ -79,6 +105,8 @@ FrameReport OsController::update(const FramePayload& frame) noexcept {
         report.active = active_;
         report.inhibited = inhibited_;
         report.release_pending = release_pending();
+        report.hand_model = model_;
+        report.confirmed_hand7 = hand7_.confirmed();
         return report;
     }
     has_timestamp_ = true;
@@ -86,8 +114,18 @@ FrameReport OsController::update(const FramePayload& frame) noexcept {
 
     // States are trusted even when DSP dropped the point this frame: the
     // Python trackers already report Neutral whenever they lose the target.
+    const std::int32_t hand_state = frame.hand.state;
+    if (model_ == HandModel::Unknown && frame.hand.tracking == TrackerState::Tracked) {
+        if (hand_state == 1 || hand_state == 2) {
+            model_ = HandModel::ThreeClass;
+        } else if (hand_state != 0 && hand7_from_wire(hand_state)) {
+            model_ = HandModel::Hand7;
+        }
+    }
     HandGesture hand_raw = HandGesture::Neutral;
-    if (const auto gesture = hand_gesture_from_int(frame.hand.state)) {
+    if (model_ == HandModel::Hand7) {
+        // read below
+    } else if (const auto gesture = hand_gesture_from_int(hand_state)) {
         hand_raw = *gesture;
     } else {
         ++report.unknown_states;
@@ -108,10 +146,30 @@ FrameReport OsController::update(const FramePayload& frame) noexcept {
     const bool calibrating = eye_raw == EyeState::Calibrating;
     report.gaze_calibrating = calibrating;
 
-    const ActionList actions = gestures_.update(hand_raw, eye_raw, t);
+    const auto hand_point = usable(frame.hand);
+    ActionList actions;
+    if (model_ != HandModel::ThreeClass) {
+        const auto seen = hand7_from_wire(hand_state);
+        if (seen || frame.hand.tracking != TrackerState::Tracked) {
+            // Without a position there is nothing to click on: as good as lost.
+            const TrackerState tracking = hand_point ? frame.hand.tracking : TrackerState::Lost;
+            actions = hand7_.update(seen.value_or(Hand7Class::None), tracking, can_output(), t);
+        } else if (model_ == HandModel::Hand7) {
+            // Not a state this model can send: no action may come from it, and none may stay unfinished.
+            ++report.unknown_states;
+            report.hand7_state_mismatch = true;
+            hand7_.abort();
+            if (!release_all_buttons()) {
+                report.injection_failed = true;
+            }
+        }
+        report.hand7_max_hold_fired = hand7_.max_hold_fired();
+    }
+    for (const Action& action : gestures_.update(hand_raw, eye_raw, t)) {
+        actions.push(action);
+    }
 
     // Map both channels every frame so each keeps its own history.
-    const auto hand_point = usable(frame.hand);
     const auto gaze_point = usable(frame.gaze);
     report.hand_held = hand_held && hand_point.has_value();
     std::optional<PixelPoint> hand_live;
@@ -131,8 +189,13 @@ FrameReport OsController::update(const FramePayload& frame) noexcept {
     const CursorSource source =
         selector_.update(hand_live.has_value(), gaze_live.has_value(), t);
     const bool pinch_held = gestures_.confirmed_hand() == HandGesture::Pinch;
-    const auto hand_out =
-        hand_lock_.update(hand_live, hand_raw != HandGesture::Neutral, pinch_held, t);
+    auto hand_out = hand_lock_.update(hand_live, hand_raw != HandGesture::Neutral, pinch_held, t);
+    if (model_ != HandModel::ThreeClass) {
+        const auto fist_out =
+            fist_lock_.update(hand_live, hand7_.fist_active(), hand7_.button_down(), t, hand7_.letting_go());
+        const auto aim_out = aim_lock_.update(hand_live, hand7_.click_or_scroll_active(), false, t);
+        hand_out = fist_lock_.locked() ? fist_out : aim_out;
+    }
     const bool eye_gesture = eye_raw != EyeState::Neutral && !calibrating;
     const auto gaze_out = gaze_lock_.update(gaze_live, eye_gesture, false, t);
 
@@ -215,6 +278,8 @@ FrameReport OsController::update(const FramePayload& frame) noexcept {
             switch (execute(action)) {
             case Outcome::Sent:
                 report.executed.push(action);
+                report.palm_clicked = report.palm_clicked || (hand7_.palm_clicked() && action.type == ActionType::Click &&
+                                                              action.button == MouseButton::Left);
                 break;
             case Outcome::Failed:
                 report.injection_failed = true;
@@ -229,6 +294,8 @@ FrameReport OsController::update(const FramePayload& frame) noexcept {
     report.active = active_;
     report.inhibited = inhibited_;
     report.release_pending = release_pending();
+    report.hand_model = model_;
+    report.confirmed_hand7 = hand7_.confirmed();
     return report;
 }
 
@@ -265,6 +332,17 @@ OsController::Outcome OsController::execute(const Action& action) noexcept {
             break;
         }
         return Outcome::Failed;
+    case ActionType::ScrollUp:
+    case ActionType::ScrollDown:
+        for (const bool down : held_) {
+            if (down) {
+                return Outcome::Skipped; // scrolling would drag along whatever the button holds
+            }
+        }
+        return sink_.scroll(action.type == ActionType::ScrollUp ? settings_.hand7.scroll_wheel_delta
+                                                                : -settings_.hand7.scroll_wheel_delta)
+                   ? Outcome::Sent
+                   : Outcome::Failed;
     case ActionType::TogglePause:
         break;
     }
@@ -277,6 +355,7 @@ void OsController::set_active(bool active) noexcept {
     }
     active_ = active;
     if (!can_output()) {
+        hand7_.suspend();
         release_all_buttons();
     }
     last_sent_.reset(); // resend the position on resume
@@ -291,6 +370,7 @@ void OsController::set_inhibited(bool inhibited) noexcept {
         refused_target_.reset(); // the real mouse or the wizard took over: nothing is owed
     }
     if (!can_output()) {
+        hand7_.suspend();
         release_all_buttons();
     }
     last_sent_.reset();
@@ -362,12 +442,20 @@ void OsController::apply_settings(const Settings& settings) {
     // A wink or fist that clicked something which changes a setting is still going on: it must not click again.
     GestureInterpreter gestures(settings.gestures);
     gestures.continue_from(gestures_);
+    Hand7Interpreter hand7 = hand7_for(settings);
+    hand7.continue_from(hand7_);
+    if (settings.hand7.hand_model != HandModelChoice::Auto) {
+        model_ = chosen_model(settings);
+    }
     selector_ = SourceSelector(settings.mapping.cursor_source, settings.mapping.source_switch_seconds);
     hand_lock_ = CursorLock(hand_lock_params(settings));
+    fist_lock_ = CursorLock(fist_lock_params(settings));
+    aim_lock_ = CursorLock(aim_lock_params(settings));
     gaze_lock_ = CursorLock(gaze_lock_params(settings));
     gaze_steady_ = SteadyZone(settings.stabilization.gaze_steady_px);
     reset_tracking_state();
     gestures_ = gestures;
+    hand7_ = hand7;
 }
 
 void OsController::set_screen_geometry(const ScreenGeometry& geometry) {
@@ -383,7 +471,10 @@ void OsController::set_screen_geometry(const ScreenGeometry& geometry) {
 void OsController::reset_tracking_state() noexcept {
     gestures_.reset();
     selector_.reset();
+    hand7_.suspend();
     hand_lock_.reset();
+    fist_lock_.reset();
+    aim_lock_.reset();
     gaze_lock_.reset();
     gaze_steady_.reset();
     last_sent_.reset();

@@ -1,0 +1,262 @@
+﻿# E2 -> Haitham (OS) Handoff: Hand7 7-Class C10 Model (Python + Spec)
+
+**Owner of this handoff:** Engineer 2 (Python / hand_kinematics / assets)  
+**Implementation owner (C++/UI/Tester/Packaging/CI):** Haitham (Engineer 5), with Karim for the small `core_engine` hook  
+**Base:** `origin/first-full-working-demo` (this document is intended for that branch)  
+**Status:** Python reference + assets + spec ready for Haitham; C++/OS integration NOT implemented in this branch.
+
+This is a single, clean, contradiction-free implementation guide. It contains only facts verified in this repo/recorded evidence, plus clearly labeled decisions for Haitham/Ahmed.
+
+## 0. Scope and guardrails (this branch)
+
+- Changed/added only:
+  - `ai_pipeline/hand_kinematics/**` (Python hand tracker/mapping reference + tests)
+  - `assets/hand7/**` (already present model artifacts/checksums/reports; no C10 DLL committed)
+  - `docs/internal/E2_HAND7_OS_HANDOFF_FOR_HAITHAM.md` (this file)
+- **No C/C++/packaging/CI edits** in this branch.
+- Existing Python/hand tests kept passing (see Verification section).
+
+## 1. Goal: what to remove / retire and what replaces it
+
+### What to retire from default product behavior
+- Retire the legacy 3-class hand model as the **default**: `Neutral / Pinch / Fist` (`assets/hand_gesture_rf.pkl`, static `hand_forest` path in C++).
+- Retire old 3-class default gesture/UI controls from the **active Hand settings UI** so the fixed `940x600` Hand page does not overflow or show confusing dormant sliders:
+  - Pinch click/drag controls (`pinch_onset_seconds`, `pinch_release_seconds`)
+  - legacy `fist_action` (right-click/middle-click/pause) as the 7-class default UI
+- Reason to state (documented): HaGRID has no `pinch` class, so the 7-class HaGRID model cannot emit Pinch. Removing pinch click/drag from the default product is a **product decision for Haitham and Ahmed** (Haitham chose the 3-class model for the demo precisely because of pinch drag). Fist hold-to-drag is the proposed replacement.
+
+### What replaces it (default proposal for Haitham)
+- 7-class HaGRID C10 model (`hand_gesture_7class_c10.dll`) as the default hand model.
+- 7-class policy + fail-closed wire contract (Section 4).
+- 7-class gesture semantics (Section 2).
+
+### Deletion vs dormant 3-class code (decision for Haitham & Ahmed)
+- Option A: keep 3-class code dormant behind an explicit CLI/debug flag only (not a broken GUI toggle).
+- Option B: delete 3-class C++ code completely.
+- This handoff does **not** make that decision.
+
+## 2. Proposed 7-class gesture plan (PC actions)
+
+### 2.1 Master table (all 7 classes)
+
+| Class | Name | PC action (proposed) | Cursor behavior | Timing/safety defaults (proposed) | Notes |
+|---:|---|---|---|---|---|
+| 0 | `no_gesture` | No action | Normal cursor movement (index fingertip landmark 8) | N/A | Safe default |
+| 6 | `one` | No action (recognized only) | Normal cursor movement (index fingertip landmark 8) | N/A | Reserved/no-op |
+| 2 | `fist` | **Hold-to-drag** (left mouse hold) | Cursor frozen for drag stability with look-back anchor + post-hold | Onset `0.10s` after N=5 policy confirmation; release `0.20s` after fist ends; max-hold watchdog `30.0s`; look-back `0.10s`; post-hold `0.15s` | `ButtonDown` on onset, `ButtonUp` on release/watchdog/safety. Immediately release on hand loss, pause, inhibit, or shutdown. |
+| 1 | `palm` | **One-shot Left Click** (see 2.2) | Cursor frozen at look-back anchor (anchor longer than onset); resume after short post-click hold | Onset `0.30s` after N=5 policy confirmation; refractory `>= 1.0s`; post-click hold `0.15s` (proposed) | One-shot only; never repeats while palm held; must leave palm class before refire. |
+| 5 | `peace` | One-shot Right Click (PR B candidate) | Cursor frozen (no 30 px escape unfreeze) | Onset `0.45s`, release `0.10s`, refractory `1.2s`, must release before re-firing | **Honest risk flag:** offline HaGRID C10 test matrix showed ~40% `two_up -> peace` leakage and 278 `no_gesture -> peace` frames. Haitham decides ON by default or behind toggle after live desktop testing. |
+| 4 | `like` | Vertical scroll up (PR B candidate) | Cursor frozen while active (no 30 px escape unfreeze) | Onset `0.20s`, release `0.10s`, 1 notch per `0.25s`, delta `+120` (`WHEEL_DELTA`, `MOUSEEVENTF_WHEEL`) | Stops immediately on release, hand loss, or pause. |
+| 3 | `dislike` | Vertical scroll down (PR B candidate) | Cursor frozen while active (no 30 px escape unfreeze) | Onset `0.20s`, release `0.10s`, 1 notch per `0.25s`, delta `-120` (`MOUSEEVENTF_WHEEL`) | Stops immediately on release, hand loss, or pause. |
+
+### 2.2 Palm (class 1) = LEFT CLICK (C' spec; replaces earlier freeze/pause ideas)
+
+**Requested/selected behavior:** Palm is a one-shot **Left Click**. No 3-second freeze. No palm pause/freeze behavior.
+
+Specification for Haitham:
+1. **Action:** one-shot Left Click (`ButtonDown` + `ButtonUp`, no hold).
+2. **Onset:** `0.30 s` after the N=5 policy confirmation (longer than fist onset).
+3. **Refractory:** `>= 1.0 s`.
+4. **Episode rule:** must leave the palm class (`state != palm`) before it can fire again; never repeats while the open hand is held.
+5. **Cursor stabilization:** cursor frozen with a look-back anchor longer than the onset (record cursor position when palm candidate first appears and use it, not the finger position at fire time); resume after a short post-click hold.
+6. **Mandatory interaction rules:**
+   - (a) No palm click while fist is held or for a configurable lockout after every fist release (default `1.0 s`), because opening the fist after a drag shows an open palm.
+   - (b) No palm click while paused, inhibited, hand lost, or when the hand was just (re)acquired (min `0.3 s` after Detected).
+   - (c) A palm click must not start a drag.
+   - (d) Physical-mouse and refused-move guards apply as for other actions.
+   - (e) Add a settings toggle for palm click (default ON in Finger-only mode; in Finger-and-eyes mode left wink already clicks, so Haitham decides the default) so users who rest an open hand can disable it.
+
+**Evidence to cite (single-user, label it):** replay data (single user, one camera, 7 runs, 218.1 s RELAXED+foreign exposure) should be re-run from the recorded CSVs by the evidence owner if CSVs are available: report false palm triggers/min at the chosen thresholds (expected from prior replay summary: 0 at enter >= 0.70 and 1 event / 0.275/min at <= 0.65, **only if re-confirmed**). Palm recall in replay: 599 palm frames (single-user). Offline HaGRID C10 reference (quantitative): palm recall 0.9114 on the test split at threshold 0.75; 12 of 14,681 `no_gesture` frames predicted palm (from existing hand7 evaluation artifacts). 
+
+**Limits (must be stated):** one user, one camera, 218 s, no live click-accuracy or rest-hand data, and the post-fist-release case was NOT measured live.
+
+### 2.3 Explicit UX question for Haitham â€” Left-click without Pinch
+
+- In multimodal mode (*Finger and eyes*), **Left Wink** handles effortless left-clicks while `fist` handles drag.
+- In **Finger only** mode (or when wink-clicks are off), a brief `fist` (`ButtonDown` + `ButtonUp` without moving `> 30 px`) acts as a slow left-click. **Estimate (computed from timing parameters, not measured):** ~`0.63 s` at 30 FPS / ~`0.80 s` at 20 FPS (`N=5` debounce + `0.10 s` onset + `0.20 s` release; actual latency depends on frame rate and model confidence).
+- C' adds **Palm = left click** as another hand left-click option; Haitham must decide defaults/mode interaction so users are not surprised (see Open Decisions).
+- Haitham should document/tune this clearly in UI.
+
+### 2.4 Eye gestures unchanged
+- **Left Wink, Right Wink, 1.0 s Eyes-Closed Pause** remain unchanged.
+
+## 3. Exact model artifacts, paths, checksums & runtime dependencies
+
+### 3.1 Primary model (C10 high-accuracy) â€” release asset, NOT in git
+- GitHub Release: `hand7-assets-v1` -> `hand_gesture_7class_c10.dll`
+- Size: `68,670,976` bytes (`65.49 MiB`) (release asset fact provided; verify by hash after download)
+- Direct download URL: `https://github.com/ahmedkamel382/HandEye_ARVR_Tracker/releases/download/hand7-assets-v1/hand_gesture_7class_c10.dll`
+- Expected SHA-256: `155FD14D81AB2D539F08E021B0F0744228350ACD4F24EC3E6BF08D9BF9C833D9` (also recorded in `assets/hand7/SHA256SUMS.txt` as release-only)
+- Expected repo/staged relative path: `assets/hand7/hand_gesture_7class_c10.dll`
+
+### 3.2 Committed compact fallback (S5) â€” in repo
+- Path: `assets/hand7/hand_gesture_7class_s5.dll`
+- Size: `34,679,808` bytes (`33.07 MiB`)
+- SHA-256: `F7509E56E482C30F390A02AEA513E32F812F50AAA8B0C8FF0344AF4373FBDEE2` (matches `assets/hand7/SHA256SUMS.txt`)
+
+### 3.3 Other committed hand7 assets (verified present)
+- `assets/hand7/model_c10.pkl` (SHA-256 in `assets/hand7/SHA256SUMS.txt`: `af63d1966e10ed25f36803f11137782cdb1d6e7f887b7333afc069c96115c1ef`)
+- `assets/hand7/model_s5.pkl` (SHA-256 in `assets/hand7/SHA256SUMS.txt`: `6ffb62e02a255465391735fcf9d7f875e661be6834cb9410d6b12a51e3f2ee74`)
+- Reports: `assets/hand7/c10_parity_report.json`, `assets/hand7/parity_report.json`, `assets/hand7/threshold_summary.json`, `assets/hand7/threshold_table.md`, `assets/hand7/val_test_metrics.json`, `assets/hand7/README.md`
+
+### 3.4 TL2cgen DLL C ABI (verified by existing assets/reports)
+- Exports: `predict`, `get_num_feature` (`24`), `get_num_target` (`1`), `get_num_class` (`7`), `get_threshold_type` (`"float64"`), `get_leaf_output_type` (`"float64"`).
+- Dependency: `KERNEL32.dll` only (per asset record).
+- Input: `double[24]` (same 24 kinematic 3D world-landmark features from `ai_pipeline/hand_kinematics/hand_features.py` / `core_engine/include/hand_math.hpp`).
+- C10 DLL already rounds features to `float32` internally â€” verified `4,300/4,300` parity, max abs err `4.44e-16` in `assets/hand7/c10_parity_report.json`.
+
+### 3.5 Required Python runtime files for packaging & HandEye Tester (DO NOT MISS)
+Haitham must include these when `use_hand7=True` is enabled:
+- `ai_pipeline/hand_kinematics/hand_tracker.py`
+- `ai_pipeline/hand_kinematics/hand_features.py`
+- `ai_pipeline/hand_kinematics/hand_preprocess.py` (verified present)
+- `ai_pipeline/hand_kinematics/index_tracker.py` (verified present)
+- **`ai_pipeline/hand_kinematics/hand7/hand7_mapping.py`** (required by `hand_tracker.py` when `use_hand7=True`)
+- `ai_pipeline/hand_kinematics/hand7/__init__.py` (if used by package layout; verify during packaging)
+
+Also stage the model DLL under `assets/hand7/` (C10 primary).
+
+## 4. Exact host policy math & proposed core <-> OS wire contract
+
+### 4.1 Host policy (reference: `ai_pipeline/hand_kinematics/hand7/hand7_mapping.py`)
+
+```text
+classes: 0=no_gesture, 1=palm, 2=fist, 3=dislike, 4=like, 5=peace, 6=one
+
+inputs: probabilities[7] (finite), optional debounce state
+constants:
+  DEFAULT_THRESHOLD = 0.80        (legacy-compatible)
+  DEFAULT_ENTER_THRESHOLD = 0.85  (single-user derived, C10 guided replay)
+  DEFAULT_STAY_THRESHOLD = 0.55   (single-user derived, C10 guided replay)
+  DEFAULT_DEBOUNCE = 5
+
+best = argmax(probabilities)  # first maximum
+confidence = probabilities[best]
+
+if stay_enabled and stable_raw_class > 0 and probabilities[stable_raw_class] >= stay_threshold:
+    raw = stable_raw_class      # hysteresis hold
+else:
+    raw = best if confidence >= enter_threshold else 0
+
+mapped_legacy = 2 if raw == 2 else 0           # legacy mode (default)
+mapped_wire   = 0 if raw == 0 else 100 + raw   # encoded mode (additive opt-in)
+
+state = debounce.update(mapped_legacy or mapped_wire)
+reset debounce on hand loss or non-finite features/probabilities
+```
+
+Compatibility note (Addition A): `HandTracker(use_hand7=True)` default output remains **legacy `{0,2}`** (`hand7_wire="legacy"`) until Haitham explicitly switches to encoded wire mode (`hand7_wire="encoded"`).
+
+### 4.2 Proposed fail-closed wire encoding for `FramePayload.hand.state`
+- `0` = no gesture
+- `100 + class` = `101..106` for classes 1..6
+- Reject raw/legacy `1..6` as invalid on the wire (`decode_state` returns `-1`) so legacy 3-class IDs can never be misread as palm/fist.
+- Proposed helper names (Python reference): `encode_state()` / `decode_state()` in `ai_pipeline/hand_kinematics/hand7/hand7_mapping.py`.
+
+### 4.3 Fail-closed startup / runtime behavior
+- If C10 DLL is missing or fails SHA-256/ABI verification: visible error, **gestures disabled**, **cursor movement continues**.
+- On wire mismatch (legacy/raw 1..6 or unknown encoded value): no new gesture action; only safe release behavior where needed.
+- On hand loss / non-finite features: reset debounce and emit no gesture action.
+
+## 5. Haitham's C++ / UI / Tester / Packaging implementation checklist
+
+> Names/paths below are verified against `first-full-working-demo` base where noted; items marked NOT FOUND are proposed additions.
+
+1. **`core_engine`**
+   - `core_engine/include/hand7_dll_model.hpp` (FOUND): add wire encoding/hysteresis policy support and fail-closed loading path.
+   - `core_engine/include/hand7_state_encoding.hpp` (NOT FOUND in base): add shared wire encode/decode helpers/constants (proposed).
+   - `core_engine/src/main.cpp` (FOUND): wire 7-class default selection, DLL SHA/path checks, `DisabledHandModel`-style fallback (name NOT FOUND in base; implement fail-closed equivalent), and encoded wire state emission.
+   - Policy: `enter=0.85`, `stay=0.55`, `N=5`, stay enabled for 7-class mode.
+
+2. **`os_integration`**
+   - `core_engine/os_integration/src/gesture_interpreter.cpp` (FOUND): 7-class interpreter (fist hold-to-drag, palm left click per C', peace/like/dislike as decided).
+   - `core_engine/os_integration/src/os_controller.cpp` (FOUND): wire decode/fail-closed mismatch handling, cursor-lock rules for non-drag gestures, safety releases on mismatch/loss/pause/inhibit/exit.
+   - `core_engine/os_integration/src/win32_input.cpp` (FOUND): `MOUSEEVENTF_WHEEL` scroll support.
+   - `core_engine/os_integration/src/settings.cpp` (FOUND): `settings_version` migration to v3 (preserve calibrated `gaze_region`), new hand7 settings.
+   - Freshness rule: `Held` frames must never start/confirm new actions or scroll (verify exact naming in code before implementation).
+
+3. **`app/` UI**
+   - `core_engine/os_integration/app/settings_model.cpp` (FOUND), `main_window.cpp` (FOUND), `tray_app.cpp` (FOUND): replace retired 3-class controls on Hand page so everything fits inside fixed `940x600`; expose palm/peace/scroll toggles as decided; update `how_to_use` and live preview labels.
+   - Do not leave broken dormant GUI toggle for 3-class if 3-class is dormant.
+
+4. **`capi/` & `tester/`**
+   - `core_engine/os_integration/capi/osi_capi.h` / `.cpp` (FOUND): add scroll action constants/events as needed (NOT FOUND in base: `OSI_ACTION_SCROLL_UP/DOWN`), implement `TeeSink::scroll()` (NOT FOUND in base).
+   - `core_engine/os_integration/tester/tester_engine.py` (FOUND): add `use_hand7` / `hand7_wire` selection and scroll counters/logging (NOT FOUND in base).
+
+5. **`packaging/` & `.github/workflows/`** (Haitham-owned; no edits in this branch)
+   - Download & SHA-verify C10 via `Invoke-WebRequest` (no `gh` CLI dependency in installer build step where appropriate).
+   - Stage `assets/hand7/hand_gesture_7class_c10.dll` AND `ai_pipeline/hand_kinematics/hand7/hand7_mapping.py`.
+   - Packaging probe must verify `HandTracker(use_hand7=True)` can load/validate the packaged DLL (or fail with clear error).
+
+## 6. Honest evidence summary & reproduction commands
+
+### 6.1 Evidence (labeled)
+- **Offline HaGRID (quantitative reference):** 23,807 unseen subjects, 29,109 test frames, C10 macro-F1 `0.8683` @ threshold `0.75`, `93.5%` of missed targets fail safely to `no_gesture`, `13.7 us` median latency (from recorded hand7 evaluation artifacts).
+- **Single-user live replay (single-user derived, not general proof):** 7 C10 guided runs, 7,499 frames, 589 fist / 599 palm frames; confidence plateau `0.70-0.94` -> chosen `enter = 0.85`, `stay = 0.55` (single user, one camera). Live recall is optimistic by construction.
+- **Palm click evidence for C':** offline C10 palm recall 0.9114 (test, threshold 0.75) and 12 of 14,681 `no_gesture` frames predicted palm (artifact-derived). Replay false-trigger note is single-user and must be re-run from recorded CSVs if/when used for final threshold claims.
+
+Do not state anything as verified that was not verified.
+
+### 6.2 Reproduction commands (repo-relative)
+Run from repo root:
+
+```powershell
+# Hand7 Python tests
+.\.venv\Scripts\python.exe -m pytest ai_pipeline/hand_kinematics/hand7/tests -q
+
+# Existing hand tracker checks (Python-only)
+.\.venv\Scripts\python.exe -m pytest ai_pipeline/hand_kinematics/tests/test_hand_input_validation.py -q
+.\.venv\Scripts\python.exe ai_pipeline/hand_kinematics/tests/check_index_tracker.py
+.\.venv\Scripts\python.exe ai_pipeline/hand_kinematics/tests/check_tracker_logic.py
+.\.venv\Scripts\python.exe ai_pipeline/hand_kinematics/tests/check_tracking_observability.py
+
+# Live Python diagnostic (requires camera + DLL/model assets as available)
+.\.venv\Scripts\python.exe ai_pipeline/hand_kinematics/hand7/live_test_hand7.py
+```
+
+## 7. Palm click live test plan (for Haitham)
+
+1. **Click lands on target:** point at a target, then open palm to click; verify the click lands on the intended target (cursor should be frozen at look-back anchor).
+2. **No click after drag release:** drag with fist, release by opening the hand; verify this does **NOT** produce a palm click (post-fist lockout).
+3. **Resting open hand:** leave hand open and idle for 10 s; verify at most **one** click fires.
+4. **Fast transitions:** test `one -> palm -> fist` and other quick transitions; verify no accidental click/drag.
+5. **Paused/inhibited/lost/reacquire:** verify no palm click while paused, inhibited, hand lost, or immediately after reacquire (<0.3 s guard).
+6. **Mode interaction:** test Finger-only and Finger-and-eyes (left wink) to confirm defaults are not surprising.
+
+## 8. Reference implementation (optional)
+
+An earlier, tested prototype exists as a patch set/zip that can be sent to Haitham (not included in this branch; no local machine paths). 
+
+Validated by that prototype (reported): `154/154` os_integration tests, `ctest 10/10`, package `+65.76 MiB` (C10 DLL).  
+Not validated by that prototype: no live camera/mouse end-to-end tests, installer not built/signed.
+
+This section is informational only; Haitham implements/owns C++/UI/packaging on `first-full-working-demo`.
+
+## 9. Open decisions for Haitham (numbered, one line each)
+
+1. **Palm click default ON/OFF per mode:** Finger-only default ON? Finger-and-eyes default OFF/ON given Left Wink already clicks?
+2. **Palm click timing defaults:** confirm onset `0.30s`, refractory `>=1.0s`, post-fist lockout `1.0s`, reacquire guard `0.3s`, post-click hold `0.15s`.
+3. **Earlier palm pause/freeze ideas:** dropped (recommendation: dropped). Pause stays via hotkey/tray/eyes-closed `1.0s`.
+4. **Peace right-click default:** keep peace right-click at all now that palm left click exists? If kept, ON by default or behind toggle?
+5. **3-class code fate:** delete completely or keep dormant behind explicit CLI/debug flag only (not GUI toggle).
+6. **Finger-only left-click UX:** rely on palm click, brief fist click, or both (and document clearly).
+
+## 10. Proposed PR title / description (for handoff PR, not opened)
+
+**Title:** `E2 handoff: 7-class hand7 C10 Python mapping + Haitham OS integration spec`
+
+**Description (draft):**
+- Adds/updates Python-only hand7 reference for Haitham: `hand7_mapping` encode/decode + hysteresis helpers and `HandTracker` additive `hand7_wire` mode (`legacy` default, `encoded` opt-in) with C10 default DLL path/fail-closed ABI checks.
+- Adds `docs/internal/E2_HAND7_OS_HANDOFF_FOR_HAITHAM.md` with full C++/UI/tester/packaging checklist, wire contract, artifact hashes/paths, evidence (labeled), palm-left-click spec, and open decisions.
+- No C++/packaging/CI changes. Existing hand Python tests pass.
+
+## 11. Self-audit checklist (for this branch)
+
+- `git diff --name-status origin/first-full-working-demo...HEAD` shows only `ai_pipeline/hand_kinematics/**`, `assets/hand7/**` (if changed), and `docs/internal/E2_HAND7_OS_HANDOFF_FOR_HAITHAM.md`.
+- No personal local machine paths in this doc.
+- No internal contradiction: palm is LEFT CLICK (one-shot), no 3s freeze, no palm pause-only recommendation.
+- Python 3.11-compatible syntax.
+
+
+
+

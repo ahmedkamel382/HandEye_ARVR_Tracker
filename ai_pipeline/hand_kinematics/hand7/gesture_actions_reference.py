@@ -1,0 +1,192 @@
+﻿"""Executable reference state machine for Hand7 PC actions (handoff to Haitham).
+
+This is a small, dependency-free reference for the intended OS-side semantics.
+It is NOT wired into core_engine/os_integration in this branch (Python-only
+handoff). Haitham/Karim can port the rules to C++.
+
+States consumed are Hand7 binary class ids 0..6 (already debounced by host policy)
+or encoded wire states 0/101..106 via decode_state().
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import List, Optional
+
+from hand7_mapping import decode_state
+
+
+@dataclass
+class Action:
+    kind: str   # "down", "up", "click_left", "click_right", "scroll"
+    button: str = "left"
+    delta: int = 0
+
+
+@dataclass
+class Config:
+    # Fist (hold-to-drag)
+    fist_onset_s: float = 0.10
+    fist_release_s: float = 0.20
+    fist_max_hold_s: float = 30.0
+    # Palm (one-shot left click) - C' spec
+    palm_click_enabled: bool = True
+    palm_onset_s: float = 0.30
+    palm_refractory_s: float = 1.0
+    palm_post_fist_lockout_s: float = 1.0
+    palm_reacquire_guard_s: float = 0.30
+    palm_post_click_hold_s: float = 0.15
+    # Optional PR B (defaults documented in handoff; off in this reference unless enabled)
+    peace_click_enabled: bool = False
+    peace_onset_s: float = 0.45
+    peace_refractory_s: float = 1.2
+    scroll_enabled: bool = False
+    scroll_onset_s: float = 0.20
+    scroll_period_s: float = 0.25
+    scroll_delta: int = 120
+
+
+class Hand7ActionReference:
+    """Reference action semantics for debounced Hand7 classes.
+
+    Notes:
+    - "confirmed class" here means the host policy has already debounced.
+    - Cursor freeze/look-back anchor positions are represented as opaque values;
+      the real OS layer owns actual cursor coordinates.
+    """
+
+    def __init__(self, config: Optional[Config] = None):
+        self.cfg = config or Config()
+        self.reset()
+
+    def reset(self) -> None:
+        self.confirmed = 0
+        self.candidate = 0
+        self.candidate_since = 0.0
+        self.fist_down = False
+        self.fist_down_since = 0.0
+        self.fist_released_since = -1.0
+        self.last_fist_release_t = -999.0
+        self.palm_fired_episode = False
+        self.last_palm_fire_t = -999.0
+        self.palm_candidate_since = -1.0
+        self.peace_fired_episode = False
+        self.last_peace_fire_t = -999.0
+        self.scroll_last_t = -999.0
+        self.paused = False
+        self.inhibited = False
+        self.hand_lost = True
+        self.last_acquired_t = -999.0
+
+    def set_paused(self, paused: bool) -> None:
+        self.paused = bool(paused)
+
+    def set_inhibited(self, inhibited: bool) -> None:
+        self.inhibited = bool(inhibited)
+
+    def on_hand_acquired(self, t: float) -> None:
+        self.hand_lost = False
+        self.last_acquired_t = t
+
+    def on_hand_lost(self, t: float) -> List[Action]:
+        actions: List[Action] = []
+        if self.fist_down:
+            actions.append(Action("up", "left"))
+        self.fist_down = False
+        self.fist_released_since = -1.0
+        self.palm_fired_episode = False
+        self.palm_candidate_since = -1.0
+        self.peace_fired_episode = False
+        self.candidate = 0
+        self.confirmed = 0
+        self.hand_lost = True
+        return actions
+
+    def _norm_class(self, state_or_class: int) -> int:
+        # Accept raw class 0..6 for convenience, or encoded wire 0/101..106.
+        if 0 <= int(state_or_class) <= 6:
+            return int(state_or_class)
+        decoded = decode_state(int(state_or_class))
+        return decoded if decoded >= 0 else 0
+
+    def update(self, t: float, state_or_class: int) -> List[Action]:
+        actions: List[Action] = []
+        cls = self._norm_class(state_or_class)
+
+        # Candidate timing is based on incoming debounced class.
+        if cls != self.candidate:
+            self.candidate = cls
+            self.candidate_since = t
+            if cls == 1:
+                self.palm_candidate_since = t
+            else:
+                self.palm_candidate_since = -1.0
+            if cls != 5:
+                self.peace_fired_episode = False
+            if cls != 1:
+                self.palm_fired_episode = False
+        confirmed = cls
+        self.confirmed = confirmed
+
+        # Fist drag logic (always active when not paused/inhibited/lost).
+        if self.hand_lost or self.paused or self.inhibited:
+            if self.fist_down:
+                actions.append(Action("up", "left"))
+                self.fist_down = False
+                self.last_fist_release_t = t
+            return actions
+
+        if confirmed == 2:
+            self.fist_released_since = -1.0
+            if (not self.fist_down) and (t - self.candidate_since >= self.cfg.fist_onset_s):
+                self.fist_down = True
+                self.fist_down_since = t
+                actions.append(Action("down", "left"))
+            elif self.fist_down and (t - self.fist_down_since >= self.cfg.fist_max_hold_s):
+                actions.append(Action("up", "left"))
+                self.fist_down = False
+                self.last_fist_release_t = t
+        else:
+            if self.fist_down:
+                if self.fist_released_since < 0:
+                    self.fist_released_since = t
+                if t - self.fist_released_since >= self.cfg.fist_release_s:
+                    actions.append(Action("up", "left"))
+                    self.fist_down = False
+                    self.last_fist_release_t = t
+                    self.fist_released_since = -1.0
+            else:
+                self.fist_released_since = -1.0
+
+        # Palm left click (C'): one-shot, never while fist held, lockout after fist release.
+        if self.cfg.palm_click_enabled:
+            palm_lockout = (t - self.last_fist_release_t) < self.cfg.palm_post_fist_lockout_s
+            reacquire_guard = (t - self.last_acquired_t) < self.cfg.palm_reacquire_guard_s
+            can_palm = (not self.fist_down) and (not palm_lockout) and (not reacquire_guard)
+            if confirmed == 1 and can_palm and not self.palm_fired_episode:
+                since = self.palm_candidate_since if self.palm_candidate_since >= 0 else self.candidate_since
+                if (t - since >= self.cfg.palm_onset_s) and ((t - self.last_palm_fire_t) >= self.cfg.palm_refractory_s):
+                    # Cursor must be frozen at look-back anchor in real OS layer.
+                    actions.append(Action("click_left", "left"))
+                    self.palm_fired_episode = True
+                    self.last_palm_fire_t = t
+            # leaving palm class clears episode (also handled by candidate change).
+
+        # Optional peace right click (PR B) - disabled by default in this reference.
+        if self.cfg.peace_click_enabled and not self.fist_down:
+            if confirmed == 5 and not self.peace_fired_episode:
+                if (t - self.candidate_since >= self.cfg.peace_onset_s) and ((t - self.last_peace_fire_t) >= self.cfg.peace_refractory_s):
+                    actions.append(Action("click_right", "right"))
+                    self.peace_fired_episode = True
+                    self.last_peace_fire_t = t
+
+        # Optional scroll (PR B) - disabled by default in this reference.
+        if self.cfg.scroll_enabled and not self.fist_down and confirmed in (3, 4):
+            if t - self.candidate_since >= self.cfg.scroll_onset_s:
+                if (t - self.scroll_last_t) >= self.cfg.scroll_period_s:
+                    delta = self.cfg.scroll_delta if confirmed == 4 else -self.cfg.scroll_delta
+                    actions.append(Action("scroll", "wheel", delta))
+                    self.scroll_last_t = t
+        elif confirmed not in (3, 4):
+            self.scroll_last_t = -999.0
+
+        return actions

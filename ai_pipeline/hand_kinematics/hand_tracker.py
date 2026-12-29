@@ -180,8 +180,12 @@ class HandTracker:
 
     def __init__(self, enable_lowlight: bool = True, enable_roi_recovery: bool = True,
                  predict_cursor: bool = False, use_hand7: bool = False,
-                 hand7_dll: Optional[str] = None):
+                 hand7_dll: Optional[str] = None,
+                 hand7_wire: str = "legacy"):
         self.use_hand7 = bool(use_hand7)
+        self.hand7_wire = str(hand7_wire or "legacy").lower()
+        if self.hand7_wire not in ("legacy", "encoded"):
+            raise ValueError("hand7_wire must be 'legacy' or 'encoded'")
         self.enable_lowlight = enable_lowlight
         self.enable_roi_recovery = enable_roi_recovery
         self.predict_cursor = predict_cursor
@@ -239,12 +243,26 @@ class HandTracker:
                 sys.path.insert(0, hand7_dir)
             from hand7_mapping import Debounce, classify as hand7_classify
             dll_path = hand7_dll or os.path.join(
-                assets_dir, 'hand7', 'hand_gesture_7class_s5.dll')
-            lib = ctypes.CDLL(os.path.abspath(dll_path))   # __cdecl C ABI
+                assets_dir, 'hand7', 'hand_gesture_7class_c10.dll')
+            dll_path = os.path.abspath(dll_path)
+            if not os.path.exists(dll_path):
+                raise FileNotFoundError(
+                    f"7-class hand model DLL not found: {dll_path}. "
+                    "Expected assets/hand7/hand_gesture_7class_c10.dll (or pass hand7_dll=...).")
+            try:
+                lib = ctypes.CDLL(dll_path)   # __cdecl C ABI
+            except Exception as e:
+                raise RuntimeError(f"Failed to load 7-class hand model DLL: {dll_path}: {e}") from e
+            required = ('predict', 'get_num_feature', 'get_num_target', 'get_num_class',
+                        'get_threshold_type', 'get_leaf_output_type')
+            missing = [name for name in required if not hasattr(lib, name)]
+            if missing:
+                raise RuntimeError(f"7-class hand model DLL missing exports {missing}: {dll_path}")
             lib.predict.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
             lib.get_num_feature.restype = ctypes.c_int32
             lib.get_num_target.restype = ctypes.c_int32
             lib.get_num_class.argtypes = [ctypes.POINTER(ctypes.c_int32)]
+            lib.get_num_class.restype = ctypes.c_int32
             lib.get_threshold_type.restype = ctypes.c_char_p
             lib.get_leaf_output_type.restype = ctypes.c_char_p
             n_class = (ctypes.c_int32 * 8)()
@@ -255,6 +273,8 @@ class HandTracker:
                 raise RuntimeError(f"hand7 DLL ABI mismatch: shape={shape} types={types}")
             self.hand7_lib = lib
             self.hand7_mapping = hand7_classify
+            # Legacy wire keeps backward-compatible 0/2 output by default (Addition A).
+            # Encoded wire exposes 0/101..106 for Haitham's C++/OS switch.
             self.hand7_debounce = Debounce()
 
         self._votes = deque(maxlen=self.SMOOTHING_FRAMES)
@@ -298,7 +318,15 @@ class HandTracker:
                 self.hand7_debounce.reset()
                 self.last_hand7_class = None
                 return 0, 0.0
-            state, confidence, raw = self.hand7_mapping(probs, self.hand7_debounce)
+            if getattr(self, 'hand7_wire', 'legacy') == 'encoded':
+                state, confidence, raw = self.hand7_mapping(
+                    probs, self.hand7_debounce,
+                    threshold=0.85, stay_enabled=True, stay_threshold=0.55,
+                    seven_class=True)
+            else:
+                # Default legacy output (0/2) for backward compatibility with the
+                # current OS layer/tests until Haitham switches the wire contract.
+                state, confidence, raw = self.hand7_mapping(probs, self.hand7_debounce)
             self.last_hand7_class = raw
             return state, confidence
         if self.rf is not None:

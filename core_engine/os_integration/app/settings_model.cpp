@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cwchar>
+#include <functional>
 
 namespace osi::app {
 namespace {
@@ -96,7 +97,8 @@ std::vector<SettingsPage> make_pages() {
         [](double v) { return v == 0.0 ? std::wstring(L"Off") : seconds(v); },
         [](Settings& s) -> double& { return s.app.physical_mouse_yield_seconds; }));
 
-    SettingsPage hand{L"Hand", L"Point with your index finger. Pinch to click, make a fist for the second action.", {}};
+    SettingsPage hand{L"Hand", L"Point with your index finger. Hold a fist to drag (left button); an open palm "
+                               L"pauses control. Peace right-click and like/dislike scroll stay off by default.", {}};
     Control reach{Control::Kind::Slider, L"Hand movement", L"Lower: small movements go far. Higher: more precise.",
                   {}, 20.0, 100.0, 5.0, percent};
     reach.get = [](const Settings& s) { return std::abs(s.mapping.hand_region.x_max - s.mapping.hand_region.x_min) * 100.0; };
@@ -121,6 +123,29 @@ std::vector<SettingsPage> make_pages() {
     hand.controls.push_back(slider(L"Fist must last", L"Longer means fewer accidental fists.", 0.1, 1.0, 0.05, seconds,
                                    [](Settings& s) -> double& { return s.gestures.fist_onset_seconds; }));
     hand.controls.back().enabled = [](const Settings& s) { return s.gestures.fist_action != FistAction::None; };
+
+    // Hand7 seven_class controls: the 7-class C10 model is the default; the
+    // 3-class Pinch/Fist model is a dormant legacy option. Controls stay visible
+    // and saved so every UI control round-trips.
+    hand.controls.push_back(choice(
+        L"Hand model", L"7-class C10 (default): fist drag, palm pause. 3-class Pinch/Fist is a dormant legacy option.",
+        {L"3-class Pinch/Fist (legacy)", L"7-class C10 (default)"},
+        [](const Settings& s) { return static_cast<double>(s.gestures.hand_model); },
+        [](Settings& s, double v) { s.gestures.hand_model = v > 0.5 ? HandModel::SevenClass : HandModel::ThreeClass; }));
+    auto add_h7 = [&](const wchar_t* label, const wchar_t* tip, double lo, double hi, double step,
+                      std::function<double&(Settings&)> get) {
+        hand.controls.push_back(slider(label, tip, lo, hi, step, seconds, std::move(get)));
+    };
+    add_h7(L"hand7 fist onset", L"After the 7-class policy confirms fist.", 0.0, 0.15, 0.05,
+           [](Settings& s) -> double& { return s.gestures.hand7.fist_onset_seconds; });
+    add_h7(L"hand7 fist release", L"Must exceed fist onset; longer prevents accidental drops.", 0.15, 0.60, 0.05,
+           [](Settings& s) -> double& { return s.gestures.hand7.fist_release_seconds; });
+    add_h7(L"hand7 palm pause", L"Open palm pauses control; palm never resumes.", 0.1, 2.0, 0.05,
+           [](Settings& s) -> double& { return s.gestures.hand7.palm_onset_seconds; });
+    add_h7(L"hand7 max hold", L"Watchdog releases a held mouse button after this long.", 5.0, 120.0, 5.0,
+           [](Settings& s) -> double& { return s.gestures.hand7.max_hold_seconds; });
+    add_h7(L"hand7 look-back", L"Cursor snap-back before a fist or palm.", 0.0, 0.5, 0.05,
+           [](Settings& s) -> double& { return s.gestures.hand7.lookback_fist_seconds; });
 
     SettingsPage eyes{L"Eyes", L"For looking up and down, tilt your head a little: the camera sees that much better.", {}};
     eyes.controls.push_back(slider(L"Steady zone", L"The cursor ignores eye movements smaller than this.", 0.0, 120.0, 5.0,
@@ -193,12 +218,23 @@ std::vector<std::pair<std::wstring, std::wstring>> how_to_use(const Settings& s,
     if (s.mapping.cursor_source != CursorSourceMode::HandOnly) {
         rows.emplace_back(L"Eyes", hand ? L"Move the cursor when no hand is visible" : L"Move the cursor");
     }
-    rows.emplace_back(L"Pinch", L"Left click; hold it to drag");
-    switch (s.gestures.fist_action) {
-    case FistAction::RightClick: rows.emplace_back(L"Fist", L"Right click"); break;
-    case FistAction::MiddleClick: rows.emplace_back(L"Fist", L"Middle click"); break;
-    case FistAction::TogglePause: rows.emplace_back(L"Fist", L"Pauses"); break;
-    case FistAction::None: break;
+    if (s.gestures.hand_model == HandModel::SevenClass) {
+        rows.emplace_back(L"Fist", L"Hold to drag (left button down)");
+        rows.emplace_back(L"Open palm", L"Pauses control; resume only with hotkey, tray or window");
+        if (s.gestures.hand7.peace_right_click) {
+            rows.emplace_back(L"Peace sign", L"Right click (one-shot)");
+        }
+        if (s.gestures.hand7.like_dislike_scroll) {
+            rows.emplace_back(L"Like / dislike", L"Scroll up / down while held");
+        }
+    } else {
+        rows.emplace_back(L"Pinch", L"Left click; hold it to drag");
+        switch (s.gestures.fist_action) {
+        case FistAction::RightClick: rows.emplace_back(L"Fist", L"Right click"); break;
+        case FistAction::MiddleClick: rows.emplace_back(L"Fist", L"Middle click"); break;
+        case FistAction::TogglePause: rows.emplace_back(L"Fist", L"Pauses"); break;
+        case FistAction::None: break;
+        }
     }
     if (s.gestures.wink_clicks) {
         rows.emplace_back(L"Wink", L"Left eye: left click. Right eye: right click");

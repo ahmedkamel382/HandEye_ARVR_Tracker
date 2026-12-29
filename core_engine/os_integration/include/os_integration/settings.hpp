@@ -17,7 +17,13 @@ enum class ScreenTarget : std::uint8_t { PrimaryMonitor, VirtualDesktop };
 
 // 1: gaze y = 0.5 + pitch/60 (files written before the Y-sign fix; they have no settings_version).
 // 2: gaze y = 0.5 - pitch/60. Version 1 gaze regions are converted on load (y -> 1 - y).
-inline constexpr int kSettingsVersion = 2;
+// 3: the 7-class C10 model (seven_class) is the default hand model; fist drag and palm pause are
+//    on, peace right-click and like/dislike scroll are off by default. All v1/v2 keys, including
+//    the dormant three_class pinch/fist-action keys, stay valid and are preserved; a v2 file loads
+//    silently as version 3 with the gaze region never rewritten. Every saved file is written as
+//    version 3 (the loader has no lower-version output); the v1.0.0 loader (newest version 2)
+//    refuses a version 3 file with an error and keeps defaults instead of guessing.
+inline constexpr int kSettingsVersion = 3;
 
 // Mirrors dsp::FilterConfig so this module does not depend on dsp_filter.
 // Hand defaults match dsp::kInitialHandConfig; gaze defaults match dsp::kTunedGazeConfig.
@@ -51,7 +57,7 @@ struct StabilizationSettings {
 };
 
 struct AppSettings {
-    int settings_version = kSettingsVersion; // the meaning of the saved values; always written as the current one
+    int settings_version = kSettingsVersion;
     bool start_active = false; // kept for old files; ignored at startup (only --active / --start-active)
     double physical_mouse_yield_seconds = 1.5;
     double stale_input_seconds = 0.5; // release buttons when frames stop arriving

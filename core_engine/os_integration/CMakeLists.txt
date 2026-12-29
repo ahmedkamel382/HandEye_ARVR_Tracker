@@ -22,7 +22,9 @@ add_library(os_integration STATIC
     src/settings.cpp
     src/os_controller.cpp
     src/calibration.cpp)
-target_include_directories(os_integration PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_include_directories(os_integration PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../include")
 target_compile_features(os_integration PUBLIC cxx_std_17)
 
 set(osi_local_targets os_integration)
@@ -86,7 +88,7 @@ if(WIN32 AND OSI_BUILD_APPS)
     add_executable(HandEye WIN32 packaging/launcher/handeye_launcher.cpp packaging/launcher/handeye.rc)
     target_compile_definitions(HandEye PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE ${osi_version_definitions})
     target_compile_features(HandEye PRIVATE cxx_std_17)
-    target_link_libraries(HandEye PRIVATE shell32 gdi32 dwmapi comctl32)
+    target_link_libraries(HandEye PRIVATE shell32 gdi32 dwmapi comctl32 os_integration_win32 user32 bcrypt)
     list(APPEND osi_local_targets HandEye)
 
     if(BUILD_TESTING)

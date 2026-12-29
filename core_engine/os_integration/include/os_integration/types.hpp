@@ -1,9 +1,12 @@
 #pragma once
 
+#include "hand7_state_encoding.hpp"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string>
 
 namespace osi {
 
@@ -49,6 +52,51 @@ struct ScreenGeometry {
 // State integers as returned by ai_pipeline/hand_kinematics/hand_tracker.py.
 enum class HandGesture : std::int32_t { Neutral = 0, Pinch = 1, Fist = 2 };
 
+enum class HandModel : std::uint8_t { ThreeClass, SevenClass };
+
+// Timing/safety settings for the seven_class path (the product default).
+// Defaults are single-user derived from the C10 guided replay. PR A gestures
+// (fist hold-to-drag, palm pause-only) are ON; PR B gestures (peace right-click,
+// like/dislike scroll) are OFF until their tests exist and pass.
+struct Hand7GestureSettings {
+    double fist_onset_seconds = 0.10;   // additional time after Hand7Policy confirms fist
+    double fist_release_seconds = 0.20; // > onset
+    double palm_onset_seconds = 0.55;   // ~0.80 s total with 5-frame policy at 20 FPS
+    double palm_release_seconds = 0.10;
+    double max_hold_seconds = 30.0;     // generous configurable watchdog
+    double lookback_fist_seconds = 0.10;
+    double lookback_palm_seconds = 0.10;
+    double post_hold_seconds = 0.15;
+    double glitch_tolerance_seconds = 0.05;
+    double max_gap_seconds = 0.25;
+    // PR B: peace right-click and like/dislike scroll are OFF by default. The
+    // timing values below only take effect when the matching switch is true;
+    // with the switch false the interpreter row stays disabled (onset = 0).
+    bool peace_right_click = false;
+    bool like_dislike_scroll = false;
+    double peace_onset_seconds = 0.45;
+    double peace_release_seconds = 0.10;
+    double peace_refractory_seconds = 1.2;
+    double scroll_onset_seconds = 0.20;
+    double scroll_release_seconds = 0.10;
+    double scroll_period_seconds = 0.25;
+    int scroll_wheel_delta = 120;        // WHEEL_DELTA units per notch
+    double lookback_peace_seconds = 0.10;
+    double lookback_scroll_seconds = 0.10;
+    // Optional override of the 7-class DLL path used by core_engine. Empty =
+    // the pinned assets/hand7/hand_gesture_7class_c10.dll (S5 can be selected
+    // here or with --hand7-dll).
+    std::string dll_path;
+};
+
+// Additive 7-class state integers from Hand7Policy in seven_class mode.
+// 0=no_gesture, 1=palm, 2=fist, 3=dislike, 4=like, 5=peace, 6=one.
+// Fist (2) = hold-to-drag and palm (1) = pause-only are always mapped. Peace (5)
+// and like/dislike (4/3) only act when their PR B switches are enabled.
+enum class Hand7Gesture : std::int32_t {
+    NoGesture = 0, Palm = 1, Fist = 2, Dislike = 3, Like = 4, Peace = 5, One = 6
+};
+
 // State integers as returned by ai_pipeline/gaze_intent/gaze_intent.py.
 enum class EyeState : std::int32_t {
     Calibrating = -1,
@@ -60,6 +108,7 @@ enum class EyeState : std::int32_t {
 
 // Unknown integers yield an empty optional; callers treat them as Neutral.
 std::optional<HandGesture> hand_gesture_from_int(std::int32_t value) noexcept;
+std::optional<Hand7Gesture> hand7_gesture_from_int(std::int32_t value) noexcept;
 std::optional<EyeState> eye_state_from_int(std::int32_t value) noexcept;
 
 // How fresh a tracker sample is. Mirrors core::TrackingState; the host maps it explicitly so this
@@ -98,7 +147,10 @@ inline constexpr std::size_t kMouseButtonCount = 3;
 
 enum class ButtonAction : std::uint8_t { Down, Up };
 
-enum class ActionType : std::uint8_t { ButtonDown, ButtonUp, Click, TogglePause };
+enum class ActionType : std::uint8_t { ButtonDown, ButtonUp, Click, TogglePause,
+                                       Pause = 4,       // append-only: pause-only (never resumes)
+                                       ScrollUp = 5,    // vertical wheel up (WHEEL_DELTA units)
+                                       ScrollDown = 6 }; // vertical wheel down
 
 struct Action {
     ActionType type = ActionType::Click;
@@ -106,7 +158,8 @@ struct Action {
 };
 
 inline bool operator==(Action a, Action b) noexcept {
-    return a.type == b.type && (a.type == ActionType::TogglePause || a.button == b.button);
+    return a.type == b.type && (a.type == ActionType::TogglePause || a.type == ActionType::Pause ||
+                                a.button == b.button);
 }
 
 // Fixed-capacity list so the per-frame path never allocates.

@@ -2,6 +2,7 @@
 
 #include "os_integration/types.hpp"
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -22,6 +23,15 @@ public:
     virtual bool move_to(PixelPoint pixel, AbsolutePoint absolute) noexcept = 0;
     virtual bool button(MouseButton button, ButtonAction action) noexcept = 0;
 
+    // Vertical mouse wheel. `delta` is in WHEEL_DELTA units (positive = up).
+    // Default no-op so existing sinks stay compatible.
+    virtual bool scroll(int /*delta*/) noexcept { return false; }
+
+    // Notified whenever the set of buttons held by this app changes, so the
+    // Win32 sink can persist the held-button ledger without coupling the
+    // portable controller to Win32. Recording/dry-run sinks ignore it.
+    virtual void held_buttons_changed(const std::array<bool, kMouseButtonCount>&) noexcept {}
+
     // Press and release. Implementations may submit both events atomically.
     virtual ClickResult click(MouseButton which) noexcept {
         if (!button(which, ButtonAction::Down)) {
@@ -32,11 +42,12 @@ public:
 };
 
 struct SinkEvent {
-    enum class Kind { Move, Down, Up, Click };
+    enum class Kind { Move, Down, Up, Click, Scroll };
     Kind kind;
     PixelPoint pixel{0, 0};
     AbsolutePoint absolute{0, 0};
     MouseButton button = MouseButton::Left;
+    int scroll_delta = 0; // WHEEL_DELTA units, positive = up
 };
 
 class RecordingInputSink final : public IInputSink {
@@ -54,6 +65,10 @@ public:
             return ClickResult::Refused;
         }
         return fail_releases ? ClickResult::PressedOnly : ClickResult::Clicked;
+    }
+    bool scroll(int delta) noexcept override {
+        SinkEvent e{SinkEvent::Kind::Scroll, {0, 0}, {0, 0}, MouseButton::Left, delta};
+        return record(e);
     }
 
     std::vector<SinkEvent> events;

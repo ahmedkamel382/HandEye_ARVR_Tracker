@@ -30,6 +30,9 @@ struct FrameReport {
     bool gaze_calibrating = false;
     bool hand_held = false;           // the hand point used this frame is a cached HELD point, not a new observation
     std::uint32_t unknown_states = 0; // state integers outside the contract, treated as neutral
+    bool palm_paused = false;         // additive: control paused by Hand7Gesture::Palm
+    bool hand7_max_hold_fired = false; // additive: configurable max-hold watchdog fired
+    bool hand7_state_mismatch = false; // core/OS handshake mismatch: gesture actions disabled
 };
 
 // Phase 4 of the frame's journey: stabilized X/Y + raw states in, OS mouse
@@ -89,6 +92,7 @@ public:
     // Debounced gesture state after the last update (for testers and diagnostics).
     [[nodiscard]] HandGesture confirmed_hand() const noexcept { return gestures_.confirmed_hand(); }
     [[nodiscard]] EyeState confirmed_eye() const noexcept { return gestures_.confirmed_eye(); }
+    [[nodiscard]] Hand7Gesture confirmed_hand7() const noexcept { return hand7_.confirmed(); }
     [[nodiscard]] const ScreenMapper& mapper() const noexcept { return mapper_; }
 
 private:
@@ -103,6 +107,8 @@ private:
     ScreenMapper mapper_;
     IInputSink& sink_;
     GestureInterpreter gestures_;
+    Hand7GestureInterpreter hand7_;
+    CursorLock hand7_palm_lock_;
     SourceSelector selector_;
     CursorLock hand_lock_;
     CursorLock gaze_lock_;

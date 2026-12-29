@@ -63,6 +63,10 @@ struct GestureSettings {
     double wink_onset_seconds = 0.25;
     double closure_onset_seconds = 1.0;
     bool closure_toggles_pause = true; // closing the eyes pauses control; resuming always needs an explicit command
+    // Product default: the 7-class C10 model. ThreeClass is kept only as an
+    // explicit dormant opt-in (hand_model = three_class / --hand-model-backend three-class).
+    HandModel hand_model = HandModel::SevenClass;
+    Hand7GestureSettings hand7; // seven_class timing/safety defaults (PR B switches off)
 };
 
 // Turns raw per-frame gesture states into edge-triggered mouse actions:
@@ -88,6 +92,72 @@ private:
     GestureSettings settings_;
     StateDebouncer hand_;
     StateDebouncer eye_;
+};
+
+// Table-driven 7-class interpreter: fist hold-to-drag and palm pause-only are
+// always active; peace right-click and like/dislike scroll are table rows that
+// stay disabled (onset 0) unless their switches in Hand7GestureSettings are on.
+// State-based: it receives Hand7Gesture plus timestamps; confidence hysteresis
+// lives in Hand7Policy upstream.
+struct Hand7ActionRow {
+    Hand7Gesture gesture = Hand7Gesture::NoGesture;
+    ActionType onset_action = ActionType::Click; // unused when onset_seconds <= 0
+    MouseButton button = MouseButton::Left;
+    double onset_seconds = 0.0;   // <= 0 disables the action
+    double release_seconds = 0.0; // for held buttons
+    double lookback_seconds = 0.10;
+    double post_hold_seconds = 0.15;
+};
+
+class Hand7GestureInterpreter {
+public:
+    static constexpr int kMaxStates = 7;
+    explicit Hand7GestureInterpreter(const Hand7GestureSettings& settings) noexcept;
+
+    ActionList update(Hand7Gesture raw, double timestamp_seconds) noexcept;
+    [[nodiscard]] Hand7Gesture confirmed() const noexcept {
+        return static_cast<Hand7Gesture>(confirmed_);
+    }
+    [[nodiscard]] bool button_down() const noexcept { return button_down_; }
+    [[nodiscard]] bool max_hold_fired() const noexcept { return max_hold_fired_; }
+    [[nodiscard]] double lookback_seconds(Hand7Gesture gesture) const noexcept;
+    [[nodiscard]] double post_hold_seconds() const noexcept { return settings_.post_hold_seconds; }
+    void reset() noexcept;
+    void force_release() noexcept; // external release (lost, pause, inhibit, shutdown)
+    void assume(Hand7Gesture gesture) noexcept;
+
+private:
+    Hand7GestureSettings settings_;
+    std::array<Hand7ActionRow, kMaxStates> rows_{};
+    int confirmed_ = 0;
+    int candidate_ = 0;
+    double candidate_since_ = 0.0;
+    double candidate_last_seen_ = 0.0;
+    bool has_history_ = false;
+    double state_started_ = 0.0;      // onset timer for confirmed candidate
+    // -1.0 means "not running": t == 0.0 is a valid timestamp.
+    double fist_since_ = -1.0;        // first raw fist frame (glitch-filtered)
+    double fist_last_seen_ = -1.0;
+    double palm_since_ = -1.0;
+    double palm_last_seen_ = -1.0;
+    double not_fist_since_ = -1.0;    // release debounce for held left button
+    double button_since_ = -1.0;      // watchdog timer
+    bool button_down_ = false;
+    bool max_hold_fired_ = false;
+    // Set when a fist-drag is safety-released while the fist is still held
+    // (pause, inhibit, settings apply, hand loss): a continued fist must end
+    // before it can press again, so a resume never restarts a drag by itself.
+    bool fist_suppressed_ = false;
+    bool palm_fired_ = false;         // one-shot per palm episode
+    // PR B: peace right-click (one-shot + refractory) and like/dislike scroll.
+    double peace_since_ = -1.0;
+    double peace_last_seen_ = -1.0;
+    double peace_last_fire_ = -1.0;
+    bool peace_fired_ = false;
+    double scroll_since_ = -1.0;
+    double scroll_last_seen_ = -1.0;
+    double last_scroll_at_ = -1.0;
+    int scroll_dir_ = 0;              // +1 like(scroll up), -1 dislike(scroll down)
 };
 
 } // namespace osi

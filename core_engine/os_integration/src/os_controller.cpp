@@ -19,8 +19,13 @@ const Settings& checked(const Settings& settings) {
 }
 
 CursorLock::Params hand_lock_params(const Settings& s) noexcept {
-    return {s.stabilization.anchor_lookback_seconds, s.stabilization.post_click_hold_seconds,
-            s.stabilization.drag_threshold_px};
+    const double lookback = s.gestures.hand_model == HandModel::SevenClass
+                                ? s.gestures.hand7.lookback_fist_seconds
+                                : s.stabilization.anchor_lookback_seconds;
+    const double post = s.gestures.hand_model == HandModel::SevenClass
+                            ? s.gestures.hand7.post_hold_seconds
+                            : s.stabilization.post_click_hold_seconds;
+    return {lookback, post, s.stabilization.drag_threshold_px};
 }
 
 // Gaze never escapes a lock by moving: during a wink the iris ratio is
@@ -56,12 +61,17 @@ OsController::OsController(const Settings& settings, const ScreenGeometry& geome
       mapper_(geometry),
       sink_(sink),
       gestures_(settings.gestures),
+      hand7_(settings.gestures.hand7),
+      hand7_palm_lock_({settings.gestures.hand7.lookback_palm_seconds,
+                        settings.gestures.hand7.post_hold_seconds,
+                        settings.stabilization.drag_threshold_px}),
       selector_(settings.mapping.cursor_source, settings.mapping.source_switch_seconds),
       hand_lock_(hand_lock_params(settings)),
       gaze_lock_(gaze_lock_params(settings)),
       gaze_steady_(settings.stabilization.gaze_steady_px) {}
 
 OsController::~OsController() {
+    hand7_.force_release();
     // Best effort: a refused release gets a few more chances before we go.
     for (int attempt = 0; attempt < 3 && !release_all_buttons(); ++attempt) {
     }
@@ -86,11 +96,31 @@ FrameReport OsController::update(const FramePayload& frame) noexcept {
 
     // States are trusted even when DSP dropped the point this frame: the
     // Python trackers already report Neutral whenever they lose the target.
+    const bool seven = settings_.gestures.hand_model == HandModel::SevenClass;
+    Hand7Gesture h7_raw = Hand7Gesture::NoGesture;
     HandGesture hand_raw = HandGesture::Neutral;
-    if (const auto gesture = hand_gesture_from_int(frame.hand.state)) {
-        hand_raw = *gesture;
+    if (seven) {
+        if (const auto g = hand7_gesture_from_int(frame.hand.state)) {
+            h7_raw = *g;
+        } else {
+            ++report.unknown_states;
+            // Fail-closed: legacy 0..2 (v1.0.0 core) and raw 0..6 ids are never
+            // interpreted as 7-class gestures (legacy 1 = Pinch != palm).
+            if (hand7_wire::is_legacy_or_raw(frame.hand.state)) {
+                report.hand7_state_mismatch = true;
+            }
+        }
     } else {
-        ++report.unknown_states;
+        if (const auto gesture = hand_gesture_from_int(frame.hand.state)) {
+            hand_raw = *gesture;
+        } else {
+            ++report.unknown_states;
+            // A new core's 100..106 states must not look like Pinch/Fist to an old OS layer.
+            if (frame.hand.state >= hand7_wire::kStateBase &&
+                frame.hand.state < hand7_wire::kStateBase + hand7_wire::kClassCount) {
+                report.hand7_state_mismatch = true;
+            }
+        }
     }
     EyeState eye_raw = EyeState::Neutral;
     if (const auto eye = eye_state_from_int(frame.gaze.state)) {
@@ -104,11 +134,45 @@ FrameReport OsController::update(const FramePayload& frame) noexcept {
     const bool hand_held = frame.hand.tracking == TrackerState::Held;
     if (hand_held) {
         hand_raw = gestures_.confirmed_hand();
+        h7_raw = hand7_.confirmed();
     }
     const bool calibrating = eye_raw == EyeState::Calibrating;
     report.gaze_calibrating = calibrating;
 
-    const ActionList actions = gestures_.update(hand_raw, eye_raw, t);
+    ActionList actions;
+    if (seven) {
+        if (frame.hand.tracking == TrackerState::Lost) {
+            // Fail-closed on hand loss: no hand gesture action (no click, scroll,
+            // pause, press) is produced from a lost hand. State and partial
+            // evidence are dropped; the next tracked frame starts a new episode.
+            hand7_.force_release();
+        } else {
+            actions = hand7_.update(h7_raw, t);
+        }
+        const ActionList eye_actions = gestures_.update(HandGesture::Neutral, eye_raw, t);
+        for (const Action& a : eye_actions) actions.push(a);
+        report.hand7_max_hold_fired = hand7_.max_hold_fired();
+        if (frame.hand.tracking == TrackerState::Lost ||
+            report.hand7_max_hold_fired) {
+            // Lost: release whatever is held. Watchdog: the interpreter already
+            // emitted ButtonUp and latches the release until the fist ends so a
+            // held fist cannot re-press.
+            release_all_buttons();
+        }
+    } else {
+        actions = gestures_.update(hand_raw, eye_raw, t);
+    }
+    if (report.hand7_state_mismatch) {
+        // Fail-closed handshake mismatch: allow only safety releases, never
+        // ButtonDown/Click/Pause from a core running a different gesture model.
+        ActionList safe;
+        for (std::size_t i = 0; i < actions.size(); ++i) {
+            if (actions[i].type == ActionType::ButtonUp) safe.push(actions[i]);
+        }
+        actions.clear();
+        for (std::size_t i = 0; i < safe.size(); ++i) actions.push(safe[i]);
+        hand7_.force_release();
+    }
 
     // Map both channels every frame so each keeps its own history.
     const auto hand_point = usable(frame.hand);
@@ -131,8 +195,26 @@ FrameReport OsController::update(const FramePayload& frame) noexcept {
     const CursorSource source =
         selector_.update(hand_live.has_value(), gaze_live.has_value(), t);
     const bool pinch_held = gestures_.confirmed_hand() == HandGesture::Pinch;
-    const auto hand_out =
-        hand_lock_.update(hand_live, hand_raw != HandGesture::Neutral, pinch_held, t);
+    std::optional<PixelPoint> hand_out;
+    if (seven) {
+        // Cursor freezes for active gesture rows only: fist and palm are always
+        // active; peace and like/dislike freeze only when their PR B switch is on
+        // (an inert row must not affect cursor movement).
+        const bool scroll_on = settings_.gestures.hand7.like_dislike_scroll;
+        const bool peace_on = settings_.gestures.hand7.peace_right_click;
+        const bool freeze = (h7_raw == Hand7Gesture::Fist || h7_raw == Hand7Gesture::Palm ||
+                             (scroll_on && (h7_raw == Hand7Gesture::Dislike || h7_raw == Hand7Gesture::Like)) ||
+                             (peace_on && h7_raw == Hand7Gesture::Peace));
+        const bool button_held = hand7_.button_down();
+        // Palm uses its own lock (PR A); other freeze gestures share hand_lock_.
+        if (h7_raw == Hand7Gesture::Palm) {
+            hand_out = hand7_palm_lock_.update(hand_live, freeze || button_held, button_held, t);
+        } else {
+            hand_out = hand_lock_.update(hand_live, freeze || button_held, button_held, t);
+        }
+    } else {
+        hand_out = hand_lock_.update(hand_live, hand_raw != HandGesture::Neutral, pinch_held, t);
+    }
     const bool eye_gesture = eye_raw != EyeState::Neutral && !calibrating;
     const auto gaze_out = gaze_lock_.update(gaze_live, eye_gesture, false, t);
 
@@ -152,9 +234,11 @@ FrameReport OsController::update(const FramePayload& frame) noexcept {
     // Safety policy: a gesture may pause control, but only an explicit command (hotkey, menu, Activate) resumes it.
     // So a pause gesture acts only while control is on, and never while inhibited.
     for (const Action& action : actions) {
-        if (action.type == ActionType::TogglePause && active_ && !inhibited_) {
+        if ((action.type == ActionType::TogglePause || action.type == ActionType::Pause) &&
+            active_ && !inhibited_) {
             set_active(false);
             report.pause_toggled = true;
+            if (action.type == ActionType::Pause) report.palm_paused = true;
         }
     }
 
@@ -200,16 +284,21 @@ FrameReport OsController::update(const FramePayload& frame) noexcept {
             }
             // The cursor is not where the user aimed: a press would land on
             // whatever is under its old position, and so would a drop.
+            // Scroll is not position-dependent, so it is allowed.
             if (!on_target) {
-                if (action.type != ActionType::ButtonUp) {
+                const bool scroll = (action.type == ActionType::ScrollUp ||
+                                     action.type == ActionType::ScrollDown);
+                if (action.type != ActionType::ButtonUp && !scroll) {
                     continue;
                 }
-                const std::size_t i = index(action.button);
-                if (target && held_[i] && !release_pending_[i]) {
-                    if (!drop_) {
-                        drop_ = PendingDrop{action.button, *target, t + kDropWaitSeconds};
+                if (action.type == ActionType::ButtonUp) {
+                    const std::size_t i = index(action.button);
+                    if (target && held_[i] && !release_pending_[i]) {
+                        if (!drop_) {
+                            drop_ = PendingDrop{action.button, *target, t + kDropWaitSeconds};
+                        }
+                        continue;
                     }
-                    continue;
                 }
             }
             switch (execute(action)) {
@@ -243,6 +332,7 @@ OsController::Outcome OsController::execute(const Action& action) noexcept {
         }
         // A refused press is not held, so no matching release will be sent.
         held = sink_.button(action.button, ButtonAction::Down);
+        sink_.held_buttons_changed(held_);
         return held ? Outcome::Sent : Outcome::Failed;
     case ActionType::ButtonUp:
         if (!held) {
@@ -265,7 +355,12 @@ OsController::Outcome OsController::execute(const Action& action) noexcept {
             break;
         }
         return Outcome::Failed;
+    case ActionType::ScrollUp:
+        return sink_.scroll(settings_.gestures.hand7.scroll_wheel_delta) ? Outcome::Sent : Outcome::Failed;
+    case ActionType::ScrollDown:
+        return sink_.scroll(-settings_.gestures.hand7.scroll_wheel_delta) ? Outcome::Sent : Outcome::Failed;
     case ActionType::TogglePause:
+    case ActionType::Pause:
         break;
     }
     return Outcome::Skipped;
@@ -278,6 +373,7 @@ void OsController::set_active(bool active) noexcept {
     active_ = active;
     if (!can_output()) {
         release_all_buttons();
+        hand7_.force_release();
     }
     last_sent_.reset(); // resend the position on resume
 }
@@ -292,6 +388,7 @@ void OsController::set_inhibited(bool inhibited) noexcept {
     }
     if (!can_output()) {
         release_all_buttons();
+        hand7_.force_release();
     }
     last_sent_.reset();
 }
@@ -303,6 +400,7 @@ void OsController::set_clicks_enabled(bool enabled) noexcept {
     clicks_enabled_ = enabled;
     if (!clicks_enabled_) {
         release_all_buttons();
+        hand7_.force_release();
     }
 }
 
@@ -316,6 +414,7 @@ bool OsController::release(MouseButton button) noexcept {
     if (sink_.button(button, ButtonAction::Up)) {
         held_[i] = false;
         release_pending_[i] = false;
+        sink_.held_buttons_changed(held_);
         return true;
     }
     release_pending_[i] = true;
@@ -358,10 +457,12 @@ bool OsController::button_held(MouseButton button) const noexcept {
 void OsController::apply_settings(const Settings& settings) {
     checked(settings);
     release_all_buttons();
+    hand7_.force_release();
     settings_ = settings;
     // A wink or fist that clicked something which changes a setting is still going on: it must not click again.
     GestureInterpreter gestures(settings.gestures);
     gestures.continue_from(gestures_);
+    hand7_ = Hand7GestureInterpreter(settings.gestures.hand7);
     selector_ = SourceSelector(settings.mapping.cursor_source, settings.mapping.source_switch_seconds);
     hand_lock_ = CursorLock(hand_lock_params(settings));
     gaze_lock_ = CursorLock(gaze_lock_params(settings));
@@ -373,6 +474,7 @@ void OsController::apply_settings(const Settings& settings) {
 void OsController::set_screen_geometry(const ScreenGeometry& geometry) {
     ScreenMapper mapper(geometry);
     release_all_buttons();
+    hand7_.force_release();
     mapper_ = mapper;
     if (refused_target_) {
         refused_target_ = mapper_.clamp(*refused_target_);
@@ -382,6 +484,7 @@ void OsController::set_screen_geometry(const ScreenGeometry& geometry) {
 
 void OsController::reset_tracking_state() noexcept {
     gestures_.reset();
+    hand7_.force_release();
     selector_.reset();
     hand_lock_.reset();
     gaze_lock_.reset();

@@ -67,7 +67,7 @@ struct Controller {
 int main() {
     run_test("version_and_default_settings", [] {
         require(osi_version() == OSI_CAPI_VERSION, "version mismatch");
-        require(OSI_CAPI_VERSION == 4, "this branch ships C interface version 4");
+        require(OSI_CAPI_VERSION == 5, "this branch ships C interface version 5");
         const std::string ini = default_ini();
         require(ini.find("[gestures]") != std::string::npos && ini.find("pinch_onset_seconds") != std::string::npos,
                 "default INI incomplete");
@@ -101,7 +101,11 @@ int main() {
         require(osi_drain_events(c.handle, events, 16) == 0, "drain did not clear");
     });
     run_test("pinch_reports_actions_and_confirmed_state", [] {
-        Controller c;
+        // Legacy 3-class Pinch/Fist states are only understood by the dormant
+        // explicit three_class mode; the default is seven_class (wire 100+class).
+        std::string ini = default_ini();
+        ini += "\n[gestures]\nhand_model = three_class\n";
+        Controller c(ini.c_str());
         osi_set_active(c.handle, 1);
         osi_report report{};
         const osi_tracker g = none();
@@ -116,8 +120,33 @@ int main() {
         require(down && report.confirmed_hand == 1, "pinch not reported");
         require(osi_release_all(c.handle) == 1, "release failed in record mode");
     });
-    run_test("apply_settings_live", [] {
+    run_test("default_seven_class_rejects_legacy_and_accepts_wire_fist", [] {
         Controller c;
+        osi_set_active(c.handle, 1);
+        osi_report report{};
+        const osi_tracker g = none();
+        int actions = 0;
+        for (int i = 0; i < 16; ++i) {
+            const osi_tracker h = hand(0.5, 0.5, 1); // raw legacy Pinch: fail-closed under seven_class
+            osi_update(c.handle, i * kDt, &h, &g, &report);
+            actions += report.action_count;
+        }
+        require(actions == 0, "legacy raw state acted under the seven_class default");
+        bool down = false;
+        for (int i = 16; i < 40; ++i) {
+            const osi_tracker h = hand(0.5, 0.5, 102); // 100 + class 2 (fist)
+            osi_update(c.handle, i * kDt, &h, &g, &report);
+            for (int a = 0; a < report.action_count; ++a) {
+                down |= report.action_type[a] == OSI_ACTION_BUTTON_DOWN && report.action_button[a] == 0;
+            }
+        }
+        require(down, "seven_class fist wire state did not press the left button");
+        require(osi_release_all(c.handle) == 1, "release failed in record mode");
+    });
+    run_test("apply_settings_live", [] {
+        std::string ini = default_ini();
+        ini += "\n[gestures]\nhand_model = three_class\n";
+        Controller c(ini.c_str());
         char error[256] = {};
         require(osi_apply_settings_ini(c.handle, "[gestures]\nfist_action = none\n", error, sizeof(error)) == 1,
                 std::string("valid settings refused: ") + error);

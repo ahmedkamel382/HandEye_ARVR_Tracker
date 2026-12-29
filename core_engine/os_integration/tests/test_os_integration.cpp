@@ -22,6 +22,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #if defined(OSI_HAVE_TRAY)
@@ -111,6 +112,10 @@ Settings unit_regions() {
     Settings settings;
     settings.mapping.hand_region = {0.0, 0.0, 1.0, 1.0};
     settings.mapping.gaze_region = {0.0, 0.0, 1.0, 1.0};
+    // The product default is SevenClass (asserted in the settings tests). The
+    // legacy gesture/controller tests below feed the 3-class wire states (0/1/2)
+    // and therefore opt into the dormant three_class path explicitly.
+    settings.gestures.hand_model = HandModel::ThreeClass;
     return settings;
 }
 
@@ -2024,7 +2029,7 @@ int main() {
         Settings calibrated;
         calibrated.mapping.gaze_region = {0.71, 0.28, 0.29, 0.62};
         const std::string text = serialize_settings(calibrated);
-        require(text.find("settings_version = 2") != std::string::npos, "version not written");
+        require(text.find("settings_version = 3") != std::string::npos, "version not written");
         for (int round = 0; round < 3; ++round) {
             const auto loaded = parse_settings(text);
             require(loaded.migrated.empty(), "a current file was converted");
@@ -2037,7 +2042,7 @@ int main() {
         require_region(loaded.settings.mapping.hand_region, {0.1, 0.1, 0.9, 0.9}, 1e-12);
     });
     run_test("settings_from_a_newer_version_are_refused", [] {
-        const auto loaded = parse_settings("[app]\nsettings_version = 3\n");
+        const auto loaded = parse_settings("[app]\nsettings_version = 4\n");
         require(!loaded.error.empty(), "a file from a newer version was accepted");
     });
     // ---- migration acceptance (Engineer 4 request, 25 Nov) ----
@@ -2265,6 +2270,476 @@ int main() {
         }
         require(!c.active(), "closure_toggles_pause did not toggle pause when clicks disabled");
     });
+
+    // --------------------------------------------------- PR A: hand7 seven_class
+    run_test("hand7: enum range, settings version rule and migration", [] {
+        require(hand7_gesture_from_int(0) && *hand7_gesture_from_int(0) == Hand7Gesture::NoGesture, "hand7 0");
+        require(hand7_gesture_from_int(101) && *hand7_gesture_from_int(101) == Hand7Gesture::Palm, "hand7 101");
+        require(hand7_gesture_from_int(102) && *hand7_gesture_from_int(102) == Hand7Gesture::Fist, "hand7 102");
+        require(hand7_gesture_from_int(106) && *hand7_gesture_from_int(106) == Hand7Gesture::One, "hand7 106");
+        require(!hand7_gesture_from_int(107), "hand7 107 must be rejected");
+        require(!hand7_gesture_from_int(-1), "hand7 -1 must be rejected");
+        for (int legacy = 1; legacy <= 6; ++legacy) {
+            require(!hand7_gesture_from_int(legacy), "legacy/raw id must be rejected");
+            require(hand7_wire::is_legacy_or_raw(legacy), "legacy/raw classification");
+        }
+        require(!hand7_gesture_from_int(10), "unknown state must be rejected");
+        // Final OS7 consolidation: the product default is the 7-class C10 model.
+        // ThreeClass is only a dormant explicit opt-in (hand_model = three_class).
+        Settings def;
+        require(def.gestures.hand_model == HandModel::SevenClass, "code default must be seven_class");
+        // PR B (peace right-click, like/dislike scroll) is OFF by default.
+        require(!def.gestures.hand7.peace_right_click, "peace right-click must default OFF");
+        require(!def.gestures.hand7.like_dislike_scroll, "like/dislike scroll must default OFF");
+        const std::string v3 = serialize_settings(def);
+        require(v3.find("settings_version = 3") != std::string::npos, "v3 settings version");
+        require(v3.find("hand_model = seven_class") != std::string::npos, "v3 writes seven_class default");
+        require(v3.find("peace_right_click = false") != std::string::npos, "v3 writes peace switch false");
+        require(v3.find("like_dislike_scroll = false") != std::string::npos, "v3 writes scroll switch false");
+        require(v3.find("[hand7]") != std::string::npos, "v3 writes [hand7]");
+        Settings seven = def;
+        seven.gestures.hand_model = HandModel::SevenClass;
+        require(parse_settings(v3).error.empty(), "v3 must parse cleanly");
+        require(parse_settings(serialize_settings(seven)).error.empty(), "seven_class must parse cleanly");
+        // v2 -> v3: silent migration; gaze/blink/DSP keys and the dormant three_class
+        // keys (pinch_onset/release, fist_action) all survive; gaze region is not Y-flipped again.
+        const std::string v2 =
+            "[app]\nsettings_version = 2\n"
+            "[gestures]\nwink_clicks = false\n"
+            "pinch_onset_seconds = 0.07\n"
+            "pinch_release_seconds = 0.09\n"
+            "fist_action = middle_click\n"
+            "[mapping]\ngaze_region = 0.71 0.28 0.29 0.62\n"
+            "[gaze_filter]\nmin_cutoff_hz = 3.0\n";
+        const auto migrated = parse_settings(v2);
+        require(migrated.error.empty() && migrated.warnings.empty(),
+                "v2 migration must be silent: " + migrated.error +
+                    (migrated.warnings.empty() ? "" : (" warnings=" + migrated.warnings.front())));
+        require(migrated.settings.app.settings_version == 3, "migrated version");
+        require_region(migrated.settings.mapping.gaze_region, {0.71, 0.28, 0.29, 0.62}, 1e-12);
+        require(!migrated.settings.gestures.wink_clicks, "blink/wink keys preserved");
+        require(std::abs(migrated.settings.gaze_filter.min_cutoff_hz - 3.0) < 1e-9, "DSP keys preserved");
+        require(std::abs(migrated.settings.gestures.pinch_onset_seconds - 0.07) < 1e-9 &&
+                    std::abs(migrated.settings.gestures.pinch_release_seconds - 0.09) < 1e-9 &&
+                    migrated.settings.gestures.fist_action == FistAction::MiddleClick,
+                "dormant three_class keys must be preserved, not dropped");
+        require(migrated.settings.gestures.hand_model == HandModel::SevenClass,
+                "v2 file without hand_model takes the new seven_class default");
+        // Explicit three_class opt-in still round-trips unchanged.
+        Settings three = def;
+        three.gestures.hand_model = HandModel::ThreeClass;
+        const auto three_loaded = parse_settings(serialize_settings(three));
+        require(three_loaded.warnings.empty() &&
+                    three_loaded.settings.gestures.hand_model == HandModel::ThreeClass,
+                "explicit three_class must stay selectable");
+    });
+
+    run_test("hand7: fist drag, hysteresis release, palm pause and watchdog", [] {
+        Settings s = unit_regions();
+        s.gestures.hand_model = HandModel::SevenClass;
+        s.gestures.hand7.fist_onset_seconds = 0.10;
+        s.gestures.hand7.fist_release_seconds = 0.20;
+        s.gestures.hand7.palm_onset_seconds = 0.55;
+        s.gestures.hand7.max_hold_seconds = 1.0;
+        Hand7GestureInterpreter h7(s.gestures.hand7);
+        double t = 0.0;
+        bool down = false, up = false, pause = false;
+        for (int i = 0; i < 6; ++i, t += kDt)
+            for (const Action& a : h7.update(Hand7Gesture::Fist, t)) {
+                if (a.type == ActionType::ButtonDown) down = true;
+            }
+        require(down && h7.button_down(), "fist must emit ButtonDown");
+        for (int i = 0; i < 40; ++i, t += kDt)
+            for (const Action& a : h7.update(Hand7Gesture::Fist, t))
+                if (a.type == ActionType::ButtonUp) up = true;
+        require(h7.max_hold_fired(), "max_hold watchdog must fire");
+        require(up, "watchdog must emit ButtonUp");
+        h7.reset(); t = 0.0;
+        for (int i = 0; i < 40; ++i, t += kDt) {
+            const Hand7Gesture g = i < 25 ? Hand7Gesture::Palm : Hand7Gesture::NoGesture;
+            for (const Action& a : h7.update(g, t))
+                if (a.type == ActionType::Pause) pause = true;
+        }
+        require(pause, "palm must emit Pause only");
+        // A gap > max_gap_seconds (e.g. between replay steps) must restart evidence, not stall it.
+        h7.reset();
+        h7.update(Hand7Gesture::NoGesture, 0.0);
+        bool gap_down = false;
+        for (int i = 0; i < 10; ++i) {
+            for (const Action& a : h7.update(Hand7Gesture::Fist, 5.0 + i * 0.1))
+                if (a.type == ActionType::ButtonDown) gap_down = true;
+        }
+        require(gap_down, "fist after a >0.25 s gap must still press");
+        require(parse_settings(serialize_settings(s)).settings.gestures.hand7.fist_release_seconds
+                > s.gestures.hand7.fist_onset_seconds, "release > onset");
+    });
+
+    run_test("hand7: controller seven_class dispatch, release-on-lost and cursor freeze", [] {
+        Settings s = unit_regions();
+        s.gestures.hand_model = HandModel::SevenClass;
+        RecordingInputSink sink;
+        OsController c(s, kFullHd, sink);
+        c.set_active(true);
+        double t = 0.0;
+        auto seven_frame = [&](Hand7Gesture g, std::optional<NormalizedPoint> p, TrackerState tr) {
+            FramePayload f;
+            f.timestamp_seconds = t; t += kDt;
+            f.hand = {p, hand7_wire::encode(static_cast<std::int32_t>(g)), tr};
+            return f;
+        };
+        for (int i = 0; i < 10; ++i) c.update(seven_frame(Hand7Gesture::NoGesture, kCentre, TrackerState::Tracked));
+        for (int i = 0; i < 6; ++i) c.update(seven_frame(Hand7Gesture::Fist, NormalizedPoint{0.9, 0.9}, TrackerState::Tracked));
+        require(c.button_held(MouseButton::Left), "seven_class fist must hold left button");
+        // Lost must always release and stop cursor movement.
+        c.update(seven_frame(Hand7Gesture::NoGesture, std::nullopt, TrackerState::Lost));
+        require(!c.button_held(MouseButton::Left), "hand lost must release held button");
+        const auto moves = count(sink, SinkEvent::Kind::Move);
+        c.update(seven_frame(Hand7Gesture::NoGesture, std::nullopt, TrackerState::Lost));
+        require(count(sink, SinkEvent::Kind::Move) == moves, "cursor must stay when hand lost");
+        // Palm pause-only, never resumes.
+        for (int i = 0; i < 25; ++i) c.update(seven_frame(Hand7Gesture::Palm, kCentre, TrackerState::Tracked));
+        require(!c.active(), "palm must pause");
+        for (int i = 0; i < 10; ++i) c.update(seven_frame(Hand7Gesture::NoGesture, kCentre, TrackerState::Tracked));
+        require(!c.active(), "palm release must never resume");
+    });
+
+    run_test("hand7: a continued fist is not pressed again after a safety release", [] {
+        // Pause/resume, inhibit, settings apply and hand loss release a held drag.
+        // A fist that is still held afterwards must end first, so resuming never
+        // restarts a drag by itself (same guarantee as the legacy continued pinch).
+        Settings s = unit_regions();
+        s.gestures.hand_model = HandModel::SevenClass;
+        RecordingInputSink sink;
+        OsController c(s, kFullHd, sink);
+        c.set_active(true);
+        double t = 0.0;
+        auto seven_frame = [&](Hand7Gesture g, std::optional<NormalizedPoint> p, TrackerState tr) {
+            FramePayload f;
+            f.timestamp_seconds = t; t += kDt;
+            f.hand = {p, hand7_wire::encode(static_cast<std::int32_t>(g)), tr};
+            return f;
+        };
+        for (int i = 0; i < 4; ++i) c.update(seven_frame(Hand7Gesture::NoGesture, kCentre, TrackerState::Tracked));
+        for (int i = 0; i < 8; ++i) c.update(seven_frame(Hand7Gesture::Fist, kCentre, TrackerState::Tracked));
+        require(c.button_held(MouseButton::Left) && count(sink, SinkEvent::Kind::Down) == 1, "setup: fist must press");
+        // Pause while the fist is still held: the button is released and stays released on resume.
+        c.set_active(false);
+        require(!c.button_held(MouseButton::Left) && count(sink, SinkEvent::Kind::Up) == 1, "pause must release the drag");
+        c.set_active(true);
+        for (int i = 0; i < 16; ++i) c.update(seven_frame(Hand7Gesture::Fist, kCentre, TrackerState::Tracked));
+        require(!c.button_held(MouseButton::Left) && count(sink, SinkEvent::Kind::Down) == 1,
+                "a continued fist must not press again after resume");
+        // Same across an inhibit (real mouse / wizard took over).
+        for (int i = 0; i < 12; ++i) c.update(seven_frame(Hand7Gesture::NoGesture, kCentre, TrackerState::Tracked));
+        for (int i = 0; i < 8; ++i) c.update(seven_frame(Hand7Gesture::Fist, kCentre, TrackerState::Tracked));
+        require(c.button_held(MouseButton::Left) && count(sink, SinkEvent::Kind::Down) == 2, "a new fist must press again");
+        c.set_inhibited(true);
+        require(!c.button_held(MouseButton::Left), "inhibit must release the drag");
+        c.set_inhibited(false);
+        for (int i = 0; i < 16; ++i) c.update(seven_frame(Hand7Gesture::Fist, kCentre, TrackerState::Tracked));
+        require(!c.button_held(MouseButton::Left) && count(sink, SinkEvent::Kind::Down) == 2,
+                "a continued fist must not press again after inhibit");
+        // Same after the hand is lost and comes back in the same fist pose.
+        c.update(seven_frame(Hand7Gesture::Fist, std::nullopt, TrackerState::Lost));
+        c.update(seven_frame(Hand7Gesture::Fist, std::nullopt, TrackerState::Lost));
+        // A fresh fist after an open hand (or any clearly non-fist gesture) presses again.
+        for (int i = 0; i < 12; ++i) c.update(seven_frame(Hand7Gesture::NoGesture, kCentre, TrackerState::Tracked));
+        for (int i = 0; i < 8; ++i) c.update(seven_frame(Hand7Gesture::Fist, kCentre, TrackerState::Tracked));
+        require(c.button_held(MouseButton::Left) && count(sink, SinkEvent::Kind::Down) == 3,
+                "a new fist after an open hand must press again");
+    });
+
+    run_test("hand7: mismatch matrix (old/new core vs old/new OS layer)", [] {
+        auto run_matrix = [&](HandModel os_model, const std::vector<std::int32_t>& wire_states) {
+            Settings s = unit_regions();
+            s.gestures.hand_model = os_model;
+            RecordingInputSink sink;
+            OsController c(s, kFullHd, sink);
+            c.set_active(true);
+            double t = 0.0;
+            bool mismatch = false, any_bad_action = false, paused_flag = false;
+            const std::size_t moves_before = count(sink, SinkEvent::Kind::Move);
+            for (int round = 0; round < 3; ++round) {
+                for (std::int32_t state : wire_states) {
+                    FramePayload f;
+                    f.timestamp_seconds = t; t += kDt;
+                    f.hand = {kCentre, state, TrackerState::Tracked};
+                    const FrameReport r = c.update(f);
+                    if (r.hand7_state_mismatch) mismatch = true;
+                    if (r.palm_paused) paused_flag = true;
+
+                    for (const Action& a : r.executed) {
+                        if (a.type == ActionType::ButtonDown || a.type == ActionType::Click ||
+                            a.type == ActionType::Pause || a.type == ActionType::TogglePause) {
+                            any_bad_action = true;
+                        }
+                    }
+                }
+            }
+            return std::make_tuple(mismatch, any_bad_action,
+                                   count(sink, SinkEvent::Kind::Down),
+                                   count(sink, SinkEvent::Kind::Click),
+                                   count(sink, SinkEvent::Kind::Move) > moves_before,
+                                   c.active(), paused_flag);
+        };
+        // core seven (101 palm, 102 fist) + OS three (v1.0.0 layer): must not press/click/pause.
+        auto m1 = run_matrix(HandModel::ThreeClass, {101, 102, 101, 102});
+        require(std::get<0>(m1), "core seven + OS three: mismatch detected");
+        require(!std::get<1>(m1) && std::get<2>(m1) == 0 && std::get<3>(m1) == 0,
+                "core seven + OS three: no ButtonDown/Click/Pause");
+        require(std::get<4>(m1) && std::get<5>(m1), "core seven + OS three: cursor still works");
+        // core three (1 Pinch, 2 Fist) + OS seven: legacy 1 must NOT read as palm/ButtonDown.
+        auto m2 = run_matrix(HandModel::SevenClass, {1, 2, 1, 2});
+        require(std::get<0>(m2), "core three + OS seven: mismatch detected");
+        require(!std::get<1>(m2) && std::get<2>(m2) == 0 && std::get<3>(m2) == 0,
+                "core three + OS seven: no ButtonDown/Click/Pause");
+        require(std::get<4>(m2) && std::get<5>(m2), "core three + OS seven: cursor still works");
+        // raw 7-class binary ids 1..6 into OS seven: also rejected (not wire-encoded).
+        auto m3 = run_matrix(HandModel::SevenClass, {1, 2, 3, 4, 5, 6});
+        require(std::get<0>(m3) && !std::get<1>(m3), "raw ids into OS seven rejected");
+        // Matching builds: seven+seven produces fist drag and palm pause.
+        auto m4 = run_matrix(HandModel::SevenClass, {102, 102, 102, 102, 102, 102, 102, 102,
+                                                    101, 101, 101, 101, 101, 101, 101, 101,
+                                                    101, 101, 101, 101, 101, 101, 101, 101,
+                                                    101, 101, 101, 101, 101, 101, 101, 101});
+        require(!std::get<0>(m4), "matching seven builds: no mismatch");
+        require(std::get<2>(m4) > 0, "matching seven builds: fist produces ButtonDown");
+        require(!std::get<5>(m4) && std::get<6>(m4), "matching seven builds: palm pauses");
+        // Matching legacy builds unchanged: three+three Pinch still presses.
+        auto m5 = run_matrix(HandModel::ThreeClass, {1, 1, 1, 1, 1, 1, 1, 1});
+        require(!std::get<0>(m5), "matching three builds: no mismatch");
+        require(std::get<2>(m5) > 0, "matching three builds: Pinch produces ButtonDown");
+    });
+
+    // --------------------------------------------------- PR B: peace + scroll (gated OFF by default)
+    run_test("hand7 PR B: peace right-click OFF by default; one-shot, 1.2 s refractory, release before refire", [] {
+        require(!Hand7GestureSettings{}.peace_right_click, "peace switch default off");
+        require(!Hand7GestureSettings{}.like_dislike_scroll, "scroll switch default off");
+        struct Fired { double t; Action action; };
+        auto feed = [](Hand7GestureInterpreter& h, Hand7Gesture g, double& t, int frames, std::vector<Fired>& out) {
+            for (int i = 0; i < frames; ++i, t += kDt) {
+                for (const Action& a : h.update(g, t)) out.push_back({t, a});
+            }
+        };
+        // Default (OFF): holding peace for 2.4 s produces nothing.
+        {
+            Hand7GestureInterpreter h(Hand7GestureSettings{});
+            double t = 0.0;
+            std::vector<Fired> out;
+            feed(h, Hand7Gesture::NoGesture, t, 4, out);
+            feed(h, Hand7Gesture::Peace, t, 76, out);
+            feed(h, Hand7Gesture::NoGesture, t, 10, out);
+            require(out.empty(), "peace must be inert while peace_right_click is off");
+        }
+        Hand7GestureSettings s;
+        s.peace_right_click = true;
+        s.peace_onset_seconds = 0.45;
+        s.peace_refractory_seconds = 1.2;
+        Hand7GestureInterpreter h(s);
+        double t = 0.0;
+        std::vector<Fired> out;
+        feed(h, Hand7Gesture::NoGesture, t, 4, out);
+        // Hold peace 22 frames (0.6875 s): exactly one right click after the 0.45 s onset.
+        const double hold_start = t;
+        feed(h, Hand7Gesture::Peace, t, 22, out);
+        require(out.size() == 1, "held peace must fire exactly once, got " + std::to_string(out.size()));
+        require(out[0].action.type == ActionType::Click && out[0].action.button == MouseButton::Right,
+                "peace must emit a right click");
+        const double first = out[0].t;
+        // The onset is measured from the first peace frame (frame quantised by kDt).
+        require(first - hold_start >= s.peace_onset_seconds - 1e-9 &&
+                    first - hold_start <= s.peace_onset_seconds + 2 * kDt + 1e-9,
+                "peace onset timing: " + std::to_string(first - hold_start));
+        // Release (4 frames), then make peace again at once and hold 0.625 s (>= onset):
+        // still inside the 1.2 s refractory measured from the first click -> no second click.
+        feed(h, Hand7Gesture::NoGesture, t, 4, out);
+        feed(h, Hand7Gesture::Peace, t, 20, out);
+        require(out.size() == 1, "peace must not re-fire inside the 1.2 s refractory");
+        require(t - first < s.peace_refractory_seconds, "second hold must end inside the refractory window");
+        // Release again, wait until the refractory has elapsed, then hold: fires again.
+        feed(h, Hand7Gesture::NoGesture, t, 4, out);
+        while (t - first < s.peace_refractory_seconds) feed(h, Hand7Gesture::NoGesture, t, 1, out);
+        feed(h, Hand7Gesture::Peace, t, 26, out);
+        require(out.size() == 2, "peace must fire again after release + refractory, got " + std::to_string(out.size()));
+        require(out[1].t - first >= s.peace_refractory_seconds - 1e-9, "second click must respect the refractory");
+        require(out[1].action.type == ActionType::Click && out[1].action.button == MouseButton::Right,
+                "second peace click must also be a right click");
+        // A single continuous hold longer than onset + refractory still fires only once
+        // (release-before-refire; holding is not enough).
+        h.reset();
+        t = 0.0;
+        std::vector<Fired> held;
+        feed(h, Hand7Gesture::Peace, t, 96, held); // 3.0 s
+        require(held.size() == 1, "a continuous 3 s peace hold must fire only once, got " +
+                                      std::to_string(held.size()));
+    });
+
+    run_test("hand7 PR B: controller peace - no action on hand loss, new episode after loss + refractory", [] {
+        Settings s = unit_regions();
+        s.gestures.hand_model = HandModel::SevenClass;
+        s.gestures.hand7.peace_right_click = true;
+        RecordingInputSink sink;
+        OsController c(s, kFullHd, sink);
+        c.set_active(true);
+        double t = 0.0;
+        auto frame = [&](Hand7Gesture g, std::optional<NormalizedPoint> p, TrackerState tr) {
+            FramePayload f;
+            f.timestamp_seconds = t;
+            t += kDt;
+            f.hand = {p, hand7_wire::encode(static_cast<std::int32_t>(g)), tr};
+            return f;
+        };
+        for (int i = 0; i < 6; ++i) c.update(frame(Hand7Gesture::NoGesture, kCentre, TrackerState::Tracked));
+        const std::size_t clicks_before = count(sink, SinkEvent::Kind::Click);
+        // Peace while tracked: one right click.
+        for (int i = 0; i < 20; ++i) c.update(frame(Hand7Gesture::Peace, kCentre, TrackerState::Tracked));
+        require(count(sink, SinkEvent::Kind::Click) == clicks_before + 1, "tracked peace must right-click once");
+        const auto click_at = find_event(sink, SinkEvent::Kind::Click);
+        require(click_at && sink.events[*click_at].button == MouseButton::Right,
+                "peace click must be the right button");
+        // Hand lost while the state integer still says peace: no action at all.
+        const std::size_t clicks_before_loss = count(sink, SinkEvent::Kind::Click);
+        const std::size_t downs_before_loss = count(sink, SinkEvent::Kind::Down);
+        for (int i = 0; i < 40; ++i) c.update(frame(Hand7Gesture::Peace, std::nullopt, TrackerState::Lost));
+        require(count(sink, SinkEvent::Kind::Click) == clicks_before_loss &&
+                    count(sink, SinkEvent::Kind::Down) == downs_before_loss,
+                "hand loss must never produce a peace click or press");
+        // Fresh peace after the loss is a new episode and fires again once the refractory has passed.
+        for (int i = 0; i < 25; ++i) c.update(frame(Hand7Gesture::Peace, kCentre, TrackerState::Tracked));
+        require(count(sink, SinkEvent::Kind::Click) == clicks_before_loss + 1,
+                "peace must fire again after hand loss + release + refractory");
+    });
+
+    run_test("hand7 PR B: like/dislike scroll OFF by default; rate limit, direction, stop on release", [] {
+        struct Fired { double t; Action action; };
+        auto feed = [](Hand7GestureInterpreter& h, Hand7Gesture g, double& t, int frames, std::vector<Fired>& out) {
+            for (int i = 0; i < frames; ++i, t += kDt) {
+                for (const Action& a : h.update(g, t)) out.push_back({t, a});
+            }
+        };
+        // Default (OFF): like and dislike do nothing.
+        {
+            Hand7GestureInterpreter h(Hand7GestureSettings{});
+            double t = 0.0;
+            std::vector<Fired> out;
+            feed(h, Hand7Gesture::NoGesture, t, 4, out);
+            feed(h, Hand7Gesture::Like, t, 48, out);
+            feed(h, Hand7Gesture::Dislike, t, 48, out);
+            require(out.empty(), "scroll must be inert while like_dislike_scroll is off");
+        }
+        Hand7GestureSettings s;
+        s.like_dislike_scroll = true;
+        s.scroll_onset_seconds = 0.20;
+        s.scroll_period_seconds = 0.25;
+        Hand7GestureInterpreter h(s);
+        double t = 0.0;
+        std::vector<Fired> out;
+        // Like held for 32 frames (1.0 s): first scroll after onset 0.20 s, then one per 0.25 s -> 4.
+        feed(h, Hand7Gesture::Like, t, 32, out);
+        require(out.size() == 4, "like scroll rate-limited count, got " + std::to_string(out.size()));
+        for (std::size_t i = 0; i < out.size(); ++i) {
+            require(out[i].action.type == ActionType::ScrollUp, "like must scroll up");
+            require(out[i].t >= s.scroll_onset_seconds - 1e-9, "no scroll before onset");
+            if (i > 0) require(out[i].t - out[i - 1].t >= s.scroll_period_seconds - 1e-9,
+                               "scroll period violated at " + std::to_string(out[i].t));
+        }
+        // Release: holding nothing must not scroll any more.
+        std::vector<Fired> release;
+        feed(h, Hand7Gesture::NoGesture, t, 32, release);
+        require(release.empty(), "release must stop scrolling");
+        // Dislike: scrolls down at the same rate limit.
+        std::vector<Fired> down;
+        feed(h, Hand7Gesture::Dislike, t, 16, down);
+        require(down.size() == 2, "dislike count, got " + std::to_string(down.size()));
+        for (const Fired& f : down) require(f.action.type == ActionType::ScrollDown, "dislike must scroll down");
+        // Release then Like again: scrolling restarts after onset.
+        std::vector<Fired> rel2;
+        feed(h, Hand7Gesture::NoGesture, t, 8, rel2);
+        std::vector<Fired> again;
+        feed(h, Hand7Gesture::Like, t, 8, again);
+        require(again.size() == 1 && again[0].action.type == ActionType::ScrollUp,
+                "scroll must restart after release");
+    });
+
+    run_test("hand7 PR B: controller scroll - configured delta, stop on release, hand loss and palm pause", [] {
+        Settings s = unit_regions();
+        s.gestures.hand_model = HandModel::SevenClass;
+        s.gestures.hand7.like_dislike_scroll = true;
+        s.gestures.hand7.scroll_wheel_delta = 240;
+        RecordingInputSink sink;
+        OsController c(s, kFullHd, sink);
+        c.set_active(true);
+        double t = 0.0;
+        auto frame = [&](Hand7Gesture g, std::optional<NormalizedPoint> p, TrackerState tr) {
+            FramePayload f;
+            f.timestamp_seconds = t;
+            t += kDt;
+            f.hand = {p, hand7_wire::encode(static_cast<std::int32_t>(g)), tr};
+            return f;
+        };
+        auto scroll_events = [&sink] {
+            std::vector<SinkEvent> v;
+            for (const SinkEvent& e : sink.events) if (e.kind == SinkEvent::Kind::Scroll) v.push_back(e);
+            return v;
+        };
+        for (int i = 0; i < 8; ++i) c.update(frame(Hand7Gesture::NoGesture, kCentre, TrackerState::Tracked));
+        // Like held 24 frames (0.75 s): onset 0.20 s + 0.25 s rate limit -> 3 notches of +240.
+        for (int i = 0; i < 24; ++i) c.update(frame(Hand7Gesture::Like, kCentre, TrackerState::Tracked));
+        auto ev = scroll_events();
+        require(ev.size() == 3, "like must scroll 3 times in 0.75 s, got " + std::to_string(ev.size()));
+        for (const SinkEvent& e : ev) require(e.scroll_delta == 240, "scroll delta must come from settings");
+        // Release: no more scrolling.
+        for (int i = 0; i < 16; ++i) c.update(frame(Hand7Gesture::NoGesture, kCentre, TrackerState::Tracked));
+        require(scroll_events().size() == 3, "scroll must stop on release");
+        // Dislike: negative delta, rate limited.
+        for (int i = 0; i < 16; ++i) c.update(frame(Hand7Gesture::Dislike, kCentre, TrackerState::Tracked));
+        ev = scroll_events();
+        require(ev.size() == 5, "dislike must scroll twice in 0.5 s, got " + std::to_string(ev.size()));
+        require(ev[3].scroll_delta == -240 && ev[4].scroll_delta == -240, "dislike must scroll down by -delta");
+        // Hand loss: a lost hand never scrolls, even if the state integer says like.
+        for (int i = 0; i < 16; ++i) c.update(frame(Hand7Gesture::NoGesture, kCentre, TrackerState::Tracked));
+        const std::size_t before_loss = scroll_events().size();
+        for (int i = 0; i < 40; ++i) c.update(frame(Hand7Gesture::Like, std::nullopt, TrackerState::Lost));
+        require(scroll_events().size() == before_loss, "scroll must stop on hand loss");
+        // Palm pause (palm is always on): once paused, like must not scroll.
+        for (int i = 0; i < 30; ++i) c.update(frame(Hand7Gesture::Palm, kCentre, TrackerState::Tracked));
+        require(!c.active(), "palm must pause control");
+        for (int i = 0; i < 20; ++i) c.update(frame(Hand7Gesture::NoGesture, kCentre, TrackerState::Tracked));
+        const std::size_t before_paused = scroll_events().size();
+        for (int i = 0; i < 32; ++i) c.update(frame(Hand7Gesture::Like, kCentre, TrackerState::Tracked));
+        require(scroll_events().size() == before_paused, "scroll must not run while paused by palm");
+    });
+
+    run_test("hand7 PR B: settings switches default off, round-trip and validate", [] {
+        const Settings def;
+        require(!def.gestures.hand7.peace_right_click && !def.gestures.hand7.like_dislike_scroll,
+                "settings defaults must keep PR B off");
+        require(parse_settings(serialize_settings(def)).warnings.empty(), "defaults serialize cleanly");
+        const auto loaded = parse_settings(
+            "[hand7]\npeace_right_click = true\nlike_dislike_scroll = true\nscroll_wheel_delta = 60\n");
+        require(loaded.warnings.empty(), loaded.warnings.empty() ? "" : loaded.warnings.front());
+        require(loaded.settings.gestures.hand7.peace_right_click && loaded.settings.gestures.hand7.like_dislike_scroll,
+                "switches must be selectable from the settings file");
+        require(loaded.settings.gestures.hand7.scroll_wheel_delta == 60, "wheel delta key");
+        const auto bad = parse_settings("[hand7]\nscroll_wheel_delta = 0\npeace_right_click = maybe\n");
+        require(bad.warnings.size() == 2, "bad wheel delta/bool must warn");
+        require(bad.settings.gestures.hand7.scroll_wheel_delta == def.gestures.hand7.scroll_wheel_delta,
+                "bad wheel delta keeps default");
+        require(!bad.settings.gestures.hand7.peace_right_click, "bad bool keeps default");
+        Settings invalid;
+        invalid.gestures.hand7.scroll_wheel_delta = 0;
+        require(!validate(invalid).empty(), "programmatic zero wheel delta must be invalid");
+    });
+
+#if defined(OSI_HAVE_WIN32)
+    run_test("hand7: held-button ledger decision helper", [] {
+        require(win32::ledger_should_release(1, false, true, 100, 200, true), "dead PID + physical down");
+        require(!win32::ledger_should_release(0, false, true, 100, 200, true), "mask 0");
+        require(!win32::ledger_should_release(1, true, true, 100, 200, true), "PID alive");
+        require(!win32::ledger_should_release(1, false, false, 100, 200, true), "boot invalid");
+        require(!win32::ledger_should_release(1, false, true, 100, 200, false), "physical up");
+    });
+#endif
 
     std::cout << "SUMMARY passed=" << passes << " failed=" << failures << '\n';
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;

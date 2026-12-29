@@ -262,6 +262,12 @@ const std::vector<Field>& fields() {
                  {FistAction::RightClick, "right_click"},
                  {FistAction::MiddleClick, "middle_click"},
                  {FistAction::TogglePause, "toggle_pause"}}}));
+        f.push_back(enum_field(
+            "gestures", "hand_model",
+            [](Settings& s) -> HandModel& { return s.gestures.hand_model; },
+            std::array<std::pair<HandModel, const char*>, 2>{
+                {{HandModel::ThreeClass, "three_class"},
+                 {HandModel::SevenClass, "seven_class"}}}));
         f.push_back(bool_field("gestures", "wink_clicks", [](Settings& s) -> bool& { return s.gestures.wink_clicks; }));
         f.push_back(seconds_field("gestures", "wink_onset_seconds", [](Settings& s) -> double& {
             return s.gestures.wink_onset_seconds;
@@ -272,6 +278,69 @@ const std::vector<Field>& fields() {
         f.push_back(bool_field("gestures", "closure_toggles_pause", [](Settings& s) -> bool& {
             return s.gestures.closure_toggles_pause;
         }));
+        f.push_back(seconds_field("hand7", "fist_onset_seconds",
+                                  [](Settings& s) -> double& { return s.gestures.hand7.fist_onset_seconds; }, 5.0));
+        f.push_back(seconds_field("hand7", "fist_release_seconds",
+                                  [](Settings& s) -> double& { return s.gestures.hand7.fist_release_seconds; }, 5.0));
+        f.push_back(seconds_field("hand7", "palm_onset_seconds",
+                                  [](Settings& s) -> double& { return s.gestures.hand7.palm_onset_seconds; }, 5.0));
+        f.push_back(seconds_field("hand7", "palm_release_seconds",
+                                  [](Settings& s) -> double& { return s.gestures.hand7.palm_release_seconds; }, 5.0));
+        f.push_back(seconds_field("hand7", "max_hold_seconds",
+                                  [](Settings& s) -> double& { return s.gestures.hand7.max_hold_seconds; }, 600.0));
+        f.push_back(seconds_field("hand7", "lookback_fist_seconds",
+                                  [](Settings& s) -> double& { return s.gestures.hand7.lookback_fist_seconds; }, 2.0));
+        f.push_back(seconds_field("hand7", "lookback_palm_seconds",
+                                  [](Settings& s) -> double& { return s.gestures.hand7.lookback_palm_seconds; }, 2.0));
+        f.push_back(seconds_field("hand7", "post_hold_seconds",
+                                  [](Settings& s) -> double& { return s.gestures.hand7.post_hold_seconds; }, 2.0));
+        // PR B: both switches default to false; the timing keys below only take
+        // effect when the matching switch is enabled by the user.
+        f.push_back(bool_field("hand7", "peace_right_click",
+                               [](Settings& s) -> bool& { return s.gestures.hand7.peace_right_click; }));
+        f.push_back(bool_field("hand7", "like_dislike_scroll",
+                               [](Settings& s) -> bool& { return s.gestures.hand7.like_dislike_scroll; }));
+        f.push_back(seconds_field("hand7", "peace_onset_seconds",
+                                  [](Settings& s) -> double& { return s.gestures.hand7.peace_onset_seconds; }, 5.0));
+        f.push_back(seconds_field("hand7", "peace_release_seconds",
+                                  [](Settings& s) -> double& { return s.gestures.hand7.peace_release_seconds; }, 5.0));
+        f.push_back(seconds_field("hand7", "peace_refractory_seconds",
+                                  [](Settings& s) -> double& { return s.gestures.hand7.peace_refractory_seconds; }, 10.0));
+        f.push_back(seconds_field("hand7", "scroll_onset_seconds",
+                                  [](Settings& s) -> double& { return s.gestures.hand7.scroll_onset_seconds; }, 5.0));
+        f.push_back(seconds_field("hand7", "scroll_release_seconds",
+                                  [](Settings& s) -> double& { return s.gestures.hand7.scroll_release_seconds; }, 5.0));
+        f.push_back(seconds_field("hand7", "scroll_period_seconds",
+                                  [](Settings& s) -> double& { return s.gestures.hand7.scroll_period_seconds; }, 10.0));
+        f.push_back({"hand7", "scroll_wheel_delta",
+                     [](Settings& s, std::string_view text) -> std::string {
+                         double v = 0.0;
+                         if (!parse_double(text, v) || !std::isfinite(v) || v < 1.0 || v > 10000.0) {
+                             return "expected a number between 1 and 10000";
+                         }
+                         s.gestures.hand7.scroll_wheel_delta = static_cast<int>(v);
+                         return {};
+                     },
+                     [](const Settings& s) { return std::to_string(s.gestures.hand7.scroll_wheel_delta); },
+                     [](const Settings& s) -> std::string {
+                         const int v = s.gestures.hand7.scroll_wheel_delta;
+                         return (v >= 1 && v <= 10000) ? std::string{} : std::string("scroll_wheel_delta must be 1..10000");
+                     }});
+        f.push_back(seconds_field("hand7", "lookback_peace_seconds",
+                                  [](Settings& s) -> double& { return s.gestures.hand7.lookback_peace_seconds; }, 2.0));
+        f.push_back(seconds_field("hand7", "lookback_scroll_seconds",
+                                  [](Settings& s) -> double& { return s.gestures.hand7.lookback_scroll_seconds; }, 2.0));
+        f.push_back({"hand7", "dll_path",
+                     [](Settings& s, std::string_view text) -> std::string {
+                         const std::string path(trim(text));
+                         if (path.find('\0') != std::string::npos) {
+                             return "expected a file path";
+                         }
+                         s.gestures.hand7.dll_path = path;
+                         return {};
+                     },
+                     [](const Settings& s) { return s.gestures.hand7.dll_path; },
+                     [](const Settings&) { return std::string{}; }});
 
         struct FilterSection {
             const char* section;
@@ -338,8 +407,14 @@ const std::vector<Field>& fields() {
 
 // Keys written by earlier versions that no longer mean anything. They are
 // skipped silently so old settings files load without warnings.
+// v2 -> v3 note: the dormant three_class keys (pinch_onset_seconds,
+// pinch_release_seconds, fist_action) are NOT retired. They are still active
+// fields so an explicit three_class file keeps behaving exactly as before and
+// a v2 file migrates silently with every value preserved. The gaze Y sign is
+// never rewritten again either (v2 and v3 share the corrected convention).
 bool retired_key(std::string_view section, std::string_view key) {
-    return section == "app" && key == "udp_port"; // development UDP bridge, removed
+    if (section == "app" && key == "udp_port") return true; // development UDP bridge, removed
+    return false;
 }
 
 const Field* find_field(std::string_view section, std::string_view key) {
@@ -398,6 +473,22 @@ std::vector<std::string> validate(const Settings& settings) {
         if (!problem.empty()) {
             problems.push_back("[" + std::string(field.section) + "] " + problem);
         }
+    }
+    const auto& h7 = settings.gestures.hand7;
+    if (h7.fist_release_seconds <= h7.fist_onset_seconds) {
+        problems.push_back("[hand7] fist_release_seconds must exceed fist_onset_seconds");
+    }
+    if (h7.max_hold_seconds < 1.0) {
+        problems.push_back("[hand7] max_hold_seconds must be >= 1.0");
+    }
+    if (h7.peace_onset_seconds < 0.0 || h7.peace_release_seconds < 0.0) {
+        problems.push_back("[hand7] peace onset/release must be >= 0");
+    }
+    if (h7.scroll_period_seconds <= 0.0) {
+        problems.push_back("[hand7] scroll_period_seconds must be > 0");
+    }
+    if (h7.scroll_wheel_delta < 1 || h7.scroll_wheel_delta > 10000) {
+        problems.push_back("[hand7] scroll_wheel_delta must be 1..10000");
     }
     return problems;
 }
@@ -486,8 +577,10 @@ SettingsLoadResult parse_settings(std::string_view text) {
         result.settings.gaze_filter.speed_deadzone = 0.0;
     }
     // Which gaze Y convention the file was saved in. settings_version says so directly. Without it, a file that
-    // has gaze_calibrated came from a build after the Y-sign fix (version 2); anything else is from before (1).
-    const int version = saw_version ? result.settings.app.settings_version : (saw_gaze_calibrated ? 2 : 1);
+    // has gaze_calibrated came from a build after the Y-sign fix (version 2+); anything else is from before (1).
+    // Version 1 files (no settings_version, before the Y-sign fix) are converted
+    // once. Versions 2 and 3 share the corrected Y convention: never rewrite it.
+    const int version = saw_version ? result.settings.app.settings_version : (saw_gaze_calibrated ? 3 : 1);
     if (result.error.empty() && saw_gaze_region) {
         InputRegion& gaze = result.settings.mapping.gaze_region;
         const InputRegion default_gaze = MappingSettings{}.gaze_region;
@@ -513,6 +606,9 @@ SettingsLoadResult parse_settings(std::string_view text) {
         }
     }
     if (result.error.empty()) {
+        // v2 files migrate silently to version 3 after the one-time gaze Y-sign
+        // conversion (v1 only): every v2 key, including pinch/fist_action, is kept
+        // and the gaze region is never rewritten again. Saving always writes v3.
         result.settings.app.settings_version = kSettingsVersion;
     }
     return result;

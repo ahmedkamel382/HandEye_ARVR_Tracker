@@ -23,7 +23,7 @@
 extern "C" {
 #endif
 
-#define OSI_CAPI_VERSION 4 /* 4: osi_filter_create_ex; 3: osi_set_clicks_enabled; 2: osi_filter_update/reset */
+#define OSI_CAPI_VERSION 5 /* 5: append-only hand7 report fields; 4: osi_filter_create_ex; 3: osi_set_clicks_enabled; 2: osi_filter_update/reset */
 #define OSI_MAX_ACTIONS 8
 #define OSI_MAX_EVENTS 256
 
@@ -46,6 +46,7 @@ extern "C" {
 #define OSI_ACTION_BUTTON_UP 1
 #define OSI_ACTION_CLICK 2
 #define OSI_ACTION_TOGGLE_PAUSE 3
+#define OSI_ACTION_PAUSE 4 /* pause-only, never resumes (hand7 palm) */
 
 /* Event kinds from osi_drain_events (osi::SinkEvent::Kind). */
 #define OSI_EVENT_MOVE 0
@@ -81,6 +82,12 @@ typedef struct osi_report {
     int32_t unknown_states;
     int32_t confirmed_hand;   /* debounced gesture after this frame */
     int32_t confirmed_eye;
+    /* Append-only in v5; existing field order unchanged. */
+    int32_t hand_model;             /* 0 three_class, 1 seven_class */
+    int32_t confirmed_hand7;        /* 0..6 in seven_class mode */
+    int32_t palm_paused;            /* 1 when this frame paused via palm */
+    int32_t hand7_max_hold_fired;   /* 1 when max-hold watchdog released a button */
+    int32_t hand7_state_mismatch;   /* 1 when core/OS hand state encoding disagrees (gesture actions disabled) */
 } osi_report;
 
 typedef struct osi_event {

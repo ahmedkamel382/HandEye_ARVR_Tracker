@@ -20,7 +20,8 @@ constexpr UINT_PTR kStatusTimer = 1;
 constexpr int kToggleHotkey = 1;
 constexpr UINT kTrayIconId = 1;
 
-enum Event : WPARAM { FirstFrame = 1, GesturePause, InjectionBlocked, ReleaseBlocked };
+enum Event : WPARAM { FirstFrame = 1, GesturePause, PalmPause, InjectionBlocked, ReleaseBlocked, Hand7StateMismatch,
+                      HandModelUnavailable };
 
 enum MenuId : UINT {
     IdStatus = 1,
@@ -333,7 +334,13 @@ void TrayApp::submit_frame(const FramePayload& frame) noexcept {
         report = controller_->update(frame);
         live_.source = report.source;
         live_.cursor = report.cursor;
-        live_.hand = controller_->confirmed_hand();
+        // In the default seven_class mode the legacy 3-class interpreter only sees
+        // Neutral; show the 7-class fist as "Fist" in the live view so the main
+        // window still tells the user a held-button gesture is recognised.
+        live_.hand = settings_.gestures.hand_model == HandModel::SevenClass
+                         ? (controller_->confirmed_hand7() == Hand7Gesture::Fist ? HandGesture::Fist
+                                                                                  : HandGesture::Neutral)
+                         : controller_->confirmed_hand();
         live_.eye = controller_->confirmed_eye();
         live_.gaze = frame.gaze.state == static_cast<std::int32_t>(EyeState::Neutral) ? fresh_point(frame.gaze) : std::nullopt;
         live_.gaze_seconds = frame.timestamp_seconds;
@@ -359,7 +366,10 @@ void TrayApp::submit_frame(const FramePayload& frame) noexcept {
         post_event(FirstFrame);
     }
     if (report.pause_toggled) {
-        post_event(GesturePause); // a gesture only ever pauses (OsController::update)
+        post_event(report.palm_paused ? PalmPause : GesturePause); // a gesture only ever pauses
+    }
+    if (report.hand7_state_mismatch && !mismatch_reported_.exchange(true)) {
+        post_event(Hand7StateMismatch); // log/notify once; gesture actions are disabled
     }
     if (post_release_blocked) {
         post_event(ReleaseBlocked); // once per stuck episode; the UI timer keeps retrying
@@ -379,6 +389,12 @@ void TrayApp::submit_frame(const FramePayload& frame) noexcept {
 void TrayApp::request_exit() noexcept {
     if (const HWND target = post_target_.load()) {
         PostMessageW(target, WM_CLOSE, 0, 0);
+    }
+}
+
+void TrayApp::report_hand_model_unavailable() noexcept {
+    if (!hand_model_notice_posted_.exchange(true)) {
+        post_event(HandModelUnavailable);
     }
 }
 
@@ -527,6 +543,26 @@ LRESULT TrayApp::handle(UINT message, WPARAM wparam, LPARAM lparam) {
         case GesturePause:
             AppLog::info("control paused by a gesture (sustained eye closure or fist)");
             notify(L"Control paused", L"Press Ctrl+Alt+P or use the tray menu to resume.");
+            break;
+        case PalmPause:
+            AppLog::info("control paused by palm gesture (hand7 seven_class); palm never resumes");
+            notify(L"Control paused by palm",
+                   L"Open palm paused mouse control. Press Ctrl+Alt+P or use the tray menu to resume.");
+            break;
+        case Hand7StateMismatch:
+            AppLog::error("hand gesture state mismatch: core_engine and os_integration disagree on the hand model; "
+                          "gesture actions disabled, cursor movement still active");
+            notify(L"Hand model mismatch",
+                   L"core_engine and OS integration use different hand gesture states. "
+                   L"Gesture actions are disabled; cursor movement still works. Check the packaged profile and launcher.");
+            break;
+        case HandModelUnavailable:
+            AppLog::error("hand gesture model unavailable; gesture actions DISABLED, cursor movement still active "
+                          "(see engine.log for the DLL error)");
+            notify(L"Hand gestures unavailable",
+                   L"The 7-class hand gesture model could not be loaded. Gesture actions are disabled; "
+                   L"cursor movement still works. Reinstall HandEye to repair the model file.",
+                   true);
             break;
         case ReleaseBlocked:
             retry_stuck_buttons();

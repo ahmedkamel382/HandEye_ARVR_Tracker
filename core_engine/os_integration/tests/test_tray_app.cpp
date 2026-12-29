@@ -26,10 +26,17 @@ struct TrayAppTestAccess {
         app_.ready_ = true;
     }
     void frames(HandGesture gesture, int count) {
+        // These tests use Pinch as "a held button". Under the product default
+        // (seven_class) that held-button gesture is a fist, sent on the wire as
+        // 100 + class (102); raw legacy states are rejected fail-closed.
+        std::int32_t state = static_cast<std::int32_t>(gesture);
+        if (gesture == HandGesture::Pinch && app_.settings_.gestures.hand_model == HandModel::SevenClass) {
+            state = hand7_wire::encode(static_cast<std::int32_t>(Hand7Gesture::Fist));
+        }
         for (int i = 0; i < count; ++i) {
             FramePayload frame;
             frame.timestamp_seconds = t_;
-            frame.hand = {NormalizedPoint{0.5, 0.5}, static_cast<std::int32_t>(gesture)};
+            frame.hand = {NormalizedPoint{0.5, 0.5}, state};
             app_.submit_frame(frame);
             t_ += 1.0 / 32.0;
         }
@@ -231,7 +238,9 @@ void release_event_rearms_for_each_stuck_episode() {
         access.frames(HandGesture::Pinch, 8);
         require(!access.event_posted(), "flag set before anything was stuck");
         access.sink->fail_releases = true;
-        access.frames(HandGesture::Neutral, 8);
+        // Fist release takes 0.20 s after the end of the gesture (+ glitch filter),
+        // so give the neutral state enough frames to actually request ButtonUp.
+        access.frames(HandGesture::Neutral, 12);
         require(access.pending() && access.event_posted(), "stuck episode not flagged");
         access.timer_retry();
         require(access.event_posted(), "flag cleared while still stuck");
@@ -377,11 +386,26 @@ void how_to_use_follows_the_settings() {
         return false;
     };
     Settings s;
-    require(has(s, L"Wink") && has(s, L"Fist") && has(s, L"Eyes") && has(s, L"Index finger"), "defaults");
+    // Default: 7-class C10 model -> fist hold-to-drag and palm pause; no Pinch row;
+    // PR B (peace right-click, like/dislike scroll) is off by default.
+    require(has(s, L"Wink") && has(s, L"Fist") && has(s, L"Open palm") && has(s, L"Eyes") &&
+                has(s, L"Index finger"),
+            "seven_class defaults");
+    require(!has(s, L"Pinch") && !has(s, L"Peace sign") && !has(s, L"Like / dislike"),
+            "seven_class default must not list dormant/PR B gestures");
+    s.gestures.hand7.peace_right_click = true;
+    s.gestures.hand7.like_dislike_scroll = true;
+    require(has(s, L"Peace sign") && has(s, L"Like / dislike"), "PR B rows appear only when enabled");
+    // Dormant three_class keeps the legacy Pinch / fist_action rows.
+    Settings legacy;
+    legacy.gestures.hand_model = HandModel::ThreeClass;
+    require(has(legacy, L"Pinch") && has(legacy, L"Fist") && !has(legacy, L"Open palm"), "legacy three_class listing");
     s.gestures.wink_clicks = false;
-    s.gestures.fist_action = FistAction::None;
+    s.gestures.hand7.peace_right_click = false;
+    s.gestures.hand7.like_dislike_scroll = false;
     s.mapping.cursor_source = CursorSourceMode::HandOnly;
-    require(!has(s, L"Wink") && !has(s, L"Fist") && !has(s, L"Eyes") && has(s, L"Pinch"), "switched-off gestures are listed");
+    require(!has(s, L"Wink") && !has(s, L"Eyes") && has(s, L"Fist") && has(s, L"Open palm"),
+            "switched-off eye gestures are not listed");
 }
 
 // The preview shows position and gestures while paused, and sends nothing.
@@ -392,7 +416,8 @@ void live_view_works_while_paused() {
     access.frames(HandGesture::Pinch, 8);
     const LiveView view = access.live();
     require(view.status == AppStatus::Paused && !view.active, "status");
-    require(view.source == CursorSource::Hand && view.cursor && view.hand == HandGesture::Pinch, "hand not shown");
+    // Default seven_class: the tester "Pinch" helper is sent as a fist on the wire.
+    require(view.source == CursorSource::Hand && view.cursor && view.hand == HandGesture::Fist, "hand not shown");
     require(access.sink->events.empty(), "input was sent while paused");
     require(access.live_while_busy() == view, "the UI thread needs the frame thread's lock");
     access.eyes(EyeState::Neutral, 20);

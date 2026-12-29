@@ -63,6 +63,10 @@ public:
     // Asks run() to return. Safe to call from any thread.
     void request_exit() noexcept;
 
+    // Visible fail-closed notice: the 7-class hand model could not be loaded, so
+    // gesture actions are disabled while cursor movement continues. Any thread.
+    void report_hand_model_unavailable() noexcept;
+
 private:
     friend struct TrayAppTestAccess; // tests/test_tray_app.cpp
 
@@ -126,6 +130,8 @@ private:
     bool stuck_button_notified_ = false; // UI thread only
     std::atomic<bool> release_event_posted_{false};
     std::atomic<bool> unknown_state_logged_{false};
+    std::atomic<bool> mismatch_reported_{false};
+    std::atomic<bool> hand_model_notice_posted_{false};
 
     LiveView last_view_; // UI thread only
     std::unique_ptr<MainWindow> window_;

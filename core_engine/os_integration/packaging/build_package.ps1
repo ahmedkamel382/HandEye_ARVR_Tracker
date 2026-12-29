@@ -211,8 +211,8 @@ if ((Get-FileHash -LiteralPath $stagedC10 -Algorithm SHA256).Hash -ne $Hand7Expe
 if (-not (Test-Path "$Stage\os_integration_hand7.ini")) { throw 'Staged hand7 seven_class profile is missing.' }
 $stagedProfile = Get-Content -Raw "$Stage\os_integration_hand7.ini"
 if ($stagedProfile -notmatch 'hand_model = seven_class') { throw 'Staged profile does not select the 7-class hand model.' }
-if ($stagedProfile -notmatch 'peace_right_click = false' -or $stagedProfile -notmatch 'like_dislike_scroll = false') {
-    throw 'Staged profile must keep PR B (peace right-click, like/dislike scroll) OFF.'
+if ($stagedProfile -notmatch 'peace_right_click = true' -or $stagedProfile -notmatch 'like_dislike_scroll = true') {
+    throw 'Staged profile must enable PR B (peace right-click, like/dislike scroll) by default.'
 }
 
 # The engine refuses any other adaptive blink model and would quietly use the hybrid detector instead.

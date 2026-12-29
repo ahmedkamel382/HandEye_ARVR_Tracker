@@ -355,6 +355,26 @@ jobs:
           .\build\core_engine.exe --selftest-hand-forest core_engine/generated/hand_forest/parity_cases.csv
           if ($LASTEXITCODE -ne 0) { throw "Hand forest self-test failed with exit code $LASTEXITCODE" }
 
+      - name: Download hand7 C10 DLL (default 7-class model)
+        shell: pwsh
+        env:
+          HAND7_C10_SHA256: 155FD14D81AB2D539F08E021B0F0744228350ACD4F24EC3E6BF08D9BF9C833D9
+        run: |
+          $dest = "assets/hand7/hand_gesture_7class_c10.dll"
+          if (-not (Test-Path $dest)) {
+            New-Item -ItemType Directory -Force -Path (Split-Path $dest) | Out-Null
+            $url = "https://github.com/ahmedkamel382/HandEye_ARVR_Tracker/releases/download/hand7-assets-v1/hand_gesture_7class_c10.dll"
+            Write-Host "Downloading $url"
+            Invoke-WebRequest -Uri $url -OutFile $dest -UseBasicParsing
+          } else {
+            Write-Host "C10 DLL already present at $dest"
+          }
+          $actual = (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash
+          if ($actual -ne $env:HAND7_C10_SHA256) {
+            throw "C10 DLL SHA-256 mismatch: expected $env:HAND7_C10_SHA256 got $actual"
+          }
+          Write-Host "C10 DLL SHA-256 verified: $actual"
+
       - name: Run AI Bridge, MediaPipe Landmarker & Blink Mode Preflight (--check)
         shell: pwsh
         run: |

@@ -55,8 +55,9 @@ void resize(double& lo, double& hi, double span) {
 }
 
 // Degrees to each side. One unit of the gaze region is 60 degrees.
-Control gaze_reach(std::wstring label, std::wstring help, double max, double InputRegion::*lo, double InputRegion::*hi) {
-    Control c{Control::Kind::Slider, std::move(label), std::move(help), {}, 2.0, max, 0.5, degrees};
+Control gaze_reach(std::wstring label, std::wstring help, double min, double max,
+                   double InputRegion::*lo, double InputRegion::*hi) {
+    Control c{Control::Kind::Slider, std::move(label), std::move(help), {}, min, max, 0.5, degrees};
     c.get = [lo, hi](const Settings& s) {
         return std::abs(s.mapping.gaze_region.*hi - s.mapping.gaze_region.*lo) * 30.0;
     };
@@ -125,10 +126,10 @@ std::vector<SettingsPage> make_pages() {
     SettingsPage eyes{L"Eyes", L"For looking up and down, tilt your head a little: the camera sees that much better.", {}};
     eyes.controls.push_back(slider(L"Steady zone", L"The cursor ignores eye movements smaller than this.", 0.0, 120.0, 5.0,
                                    pixels_or_off, [](Settings& s) -> double& { return s.stabilization.gaze_steady_px; }));
-    eyes.controls.push_back(gaze_reach(L"Look left and right", L"How far you look to reach the side of the screen.", 30.0,
-                                       &InputRegion::x_min, &InputRegion::x_max));
-    eyes.controls.push_back(gaze_reach(L"Look up and down", L"How far you look to reach the top or the bottom.", 20.0,
-                                       &InputRegion::y_min, &InputRegion::y_max));
+    eyes.controls.push_back(gaze_reach(L"Look left and right", L"How far you look to reach the side of the screen.",
+                                       2.0, 30.0, &InputRegion::x_min, &InputRegion::x_max));
+    eyes.controls.push_back(gaze_reach(L"Look up and down", L"How far you look to reach the top or the bottom.",
+                                       1.0, 20.0, &InputRegion::y_min, &InputRegion::y_max));
     eyes.controls.push_back(toggle(L"Click by winking", L"Left eye: left click. Right eye: right click.",
                                    [](Settings& s) -> bool& { return s.gestures.wink_clicks; }));
     eyes.controls.push_back(slider(L"Wink must last", L"Longer means normal blinks click less often.", 0.05, 0.8, 0.05,

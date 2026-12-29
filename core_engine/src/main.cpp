@@ -148,7 +148,7 @@ struct Config {
     std::string selftest_hand;              // same, hand forest
     std::string hand_forest = "auto";       // auto | treelite | sklearn
     std::string hand_model;                 // explicit hand .pkl (scikit-learn backend); default assets/hand_gesture_rf.pkl
-    bool        hand7 = false;              // --hand7: use the 7-class DLL backend (raw probs, fist-only OS trigger)
+    bool        hand7 = false;              // --hand7: use the 7-class DLL backend (raw probs, sends all six gestures)
     std::string hand7_dll;                  // optional explicit path to the 7-class DLL
     bool        check = false;              // --check: diagnose the environment, then exit
     std::string os      = "log";            // log (dry run) | win32 (real mouse)
